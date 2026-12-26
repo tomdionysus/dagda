@@ -61,6 +61,7 @@
 #include "dagda/store/repair.h"
 #include "dagda/store/storage_pool.h"
 #include "dagda/store/storage_server.h"
+#include "dagda/store/unkept.h"
 #include "dannan/context.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/contract/time_source.h"
@@ -799,6 +800,8 @@ class DAGDA_EXPORT Node {
   ConvergenceState convergence_state() const DANNAN_EXCLUDES(_converged_mutex);
   // The metadata and membership events so far: each is a round's demand.
   uint64_t convergence_events() const;
+  // What this node answers from when asked whether it keeps a CONTROL object, its own collector included.
+  store::UnkeptReplica unkept_replica() const;
   // One GC pass on the provider registered now. `forced`: due whatever the node's
   // activity and quiet window; `metadata_dirty` holds garbage marking either way
   // (Macha's !metadata_dirty). Whether the collector is settled: its sweep complete
@@ -936,6 +939,8 @@ class DAGDA_EXPORT Node {
   std::unique_ptr<store::DistributedStore> _store;
   std::unique_ptr<heads::Spaces> _spaces;
   std::unique_ptr<store::AvailabilityService> _availability;
+  // Asks the members before a CONTROL object goes sooner than the grace. Outlives the collector.
+  std::unique_ptr<store::UnkeptSurvey> _unkept_survey;
   // The maintenance thread's time beside user access, which the collector, repair and the local
   // stages share, and whose turn it is. Before repair, which is paid from it. Like repair, theirs
   // alone who hold _maintenance_mutex.

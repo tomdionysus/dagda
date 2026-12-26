@@ -127,6 +127,7 @@ add_executable(dagda_tests
   store_sealing_test.cpp
   store_state_layout_test.cpp
   store_storage_pool_test.cpp
+  store_unkept_test.cpp
   store_unreferenced_test.cpp
   store_write_behind_test.cpp
 )

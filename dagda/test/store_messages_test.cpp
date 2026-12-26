@@ -142,6 +142,28 @@ TEST(StoreMessages, ABoolReplyIsOneByte) {
   EXPECT_THROW(decode_bool(Bytes{}), dannan::net::DecodeError);
 }
 
+// unkept_objects_reply: the members the answering node counts, in order, then a byte an id. What does
+// not say yes or no plainly is no answer.
+TEST(StoreMessages, AnUnkeptReplyIsItsMembersThenAByteAnId) {
+  dannan::identity::NodeId first{}, second{};
+  first.bytes.back() = 1;
+  second.bytes.back() = 2;
+  const UnkeptAnswer answer{{second, first}, {true, false}};
+  const auto expected = "00000002" + hex(first.bytes) + hex(second.bytes) + "000000020100";
+  EXPECT_EQ(hex(encode_unkept(answer)), expected);
+  EXPECT_EQ(decode_unkept(unhex(expected), 2), answer);
+  EXPECT_THROW(decode_unkept(unhex(expected), 3), dannan::net::DecodeError);
+  EXPECT_THROW(decode_unkept(unhex(expected + "00"), 2), dannan::net::DecodeError);
+  EXPECT_THROW(decode_unkept(unhex("ffffffff" + hex(first.bytes)), 2), dannan::net::DecodeError);
+  EXPECT_THROW(decode_unkept(unhex("00000002" + hex(second.bytes) + hex(first.bytes) + "000000020100"), 2), dannan::net::DecodeError);
+  EXPECT_THROW(decode_unkept(unhex("00000002" + hex(first.bytes) + hex(first.bytes) + "000000020100"), 2), dannan::net::DecodeError);
+  EXPECT_THROW(decode_unkept(unhex("00000000"
+                                   "000000020102"),
+                             2),
+               dannan::net::DecodeError);
+  EXPECT_THROW(decode_ids(encode_ids(std::vector<ObjectId>(max_unkept_batch + 1, id_a)), max_unkept_batch), dannan::net::DecodeError);
+}
+
 // have_objects and have_control_objects, and their replies.
 TEST(StoreMessages, PresenceIsACountThenIdsAndACountThenBytes) {
   const std::vector<ObjectId> ids{id_a, id_b};
@@ -306,8 +328,12 @@ TEST(StoreMessages, EachTypeIsItsNamesNumber) {
       {"dagda/have_control_objects_reply", have_control_objects_reply},
       {"dagda/have_valid_objects_reply", have_valid_objects_reply},
       {"dagda/trie_diff_reply", trie_diff_reply},
+      {"dagda/object_claims", object_claims},
+      {"dagda/object_claims_reply", object_claims_reply},
+      {"dagda/unkept_objects", unkept_objects},
+      {"dagda/unkept_objects_reply", unkept_objects_reply},
   };
-  EXPECT_EQ(named.size(), 27u);
+  EXPECT_EQ(named.size(), 31u);
   std::set<dannan::net::MessageType> seen;
   for (const auto& [name, type] : named) {
     EXPECT_EQ(type, dannan::net::message_type(name)) << name;

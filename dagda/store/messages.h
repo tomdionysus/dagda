@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -80,6 +81,10 @@ inline constexpr MessageType get_objects_reply = dannan::net::message_type("dagd
 // of the node that sent it.
 inline constexpr MessageType object_claims = dannan::net::message_type("dagda/object_claims");
 inline constexpr MessageType object_claims_reply = dannan::net::message_type("dagda/object_claims_reply");
+// Whether the peer keeps nothing of some CONTROL objects: asked of every member before one of them
+// goes sooner than the grace (unkept.h).
+inline constexpr MessageType unkept_objects = dannan::net::message_type("dagda/unkept_objects");
+inline constexpr MessageType unkept_objects_reply = dannan::net::message_type("dagda/unkept_objects_reply");
 
 // Replies.
 inline constexpr MessageType bool_reply = dannan::net::message_type("dagda/bool_reply");
@@ -108,6 +113,8 @@ inline constexpr uint32_t max_offer_batch = 4096;
 inline constexpr uint32_t max_fetch_batch = max_offer_batch;
 // The dots one object_claims_reply carries, unless the first object alone has more.
 inline constexpr size_t max_claims_reply = 65536;
+// The ids one unkept_objects carries.
+inline constexpr uint32_t max_unkept_batch = 256;
 
 /// Registers every store type's wire rules (not their handlers) on `routes`,
 /// each by its name. Before the node starts: Dannan refuses registration after.
@@ -202,6 +209,22 @@ DAGDA_EXPORT std::vector<ObjectId> decode_ids(std::span<const uint8_t> payload, 
 /// each. Throws dannan::net::DecodeError unless it answers `expected` ids.
 DAGDA_EXPORT Bytes encode_presence(const std::vector<bool>& present);
 DAGDA_EXPORT std::vector<bool> decode_presence(std::span<const uint8_t> payload, size_t expected);
+
+/// unkept_objects_reply: u32 count and the members the answering node counts, in id order, then u32
+/// count and a byte for each id asked: 1 when nothing on that node keeps the object. The request is
+/// encode_ids, at most max_unkept_batch.
+struct DAGDA_EXPORT UnkeptAnswer {
+  /// The members the answering node counts, itself among them.
+  std::set<dannan::identity::NodeId> members;
+  /// For each id asked, in order: whether nothing there keeps it.
+  std::vector<bool> unkept;
+  /// Equal when both are.
+  bool operator==(const UnkeptAnswer&) const = default;
+};
+DAGDA_EXPORT Bytes encode_unkept(const UnkeptAnswer& answer);
+/// Throws dannan::net::DecodeError for members out of order, a byte past 1, or an answer of other
+/// than `expected` ids.
+DAGDA_EXPORT UnkeptAnswer decode_unkept(std::span<const uint8_t> payload, size_t expected);
 
 /// have_valid_objects_reply: u32 count, then a byte each: 1 held and read
 /// back intact, 0 not held, 2 cannot say now. Any other byte reads as

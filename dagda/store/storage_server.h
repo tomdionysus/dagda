@@ -31,6 +31,7 @@
 #include "dagda/store/persistent_cache.h"
 #include "dagda/store/remove.h"
 #include "dagda/store/storage_pool.h"
+#include "dagda/store/unkept.h"
 #include "dannan/context.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/net/scheduler.h"
@@ -101,7 +102,7 @@ struct DAGDA_EXPORT StorageServerAdmission {
 // DATA credit for its class and a DATA slot of the device reserve across the
 // device operation, as Macha's handlers held their lease; one on the CONTROL
 // store or the claims (put_control_object, get_control_object,
-// have_control_objects, retain_objects) holds a control slot and never DATA
+// have_control_objects, retain_objects, unkept_objects) holds a control slot and never DATA
 // credit (law 1). A trie question reads the state device only and takes
 // neither. A read or write of DATA (get_object, get_objects,
 // put_object, remove_objects) waits up to data_wait and is then refused 503
@@ -115,6 +116,10 @@ struct DAGDA_EXPORT StorageServerAdmission {
 // holdings_seeding while a disk is being seeded, 410 snapshot_gone for a
 // snapshot no longer pinned, 413 prefix_too_large for a records question
 // past a leaf.
+//
+// Whether this node keeps nothing of some CONTROL objects (unkept_objects, unkept.h)
+// is answered with the members this node counts; 503 inventory_behind when it cannot
+// tell.
 //
 // The types must be registered (message::register_types) before the node
 // starts; the server binds its handlers on construction and unbinds them,
@@ -140,6 +145,9 @@ class DAGDA_EXPORT StorageServer {
     // As DistributedStore::Stores: whether the inventory is still the owner's
     // state. None: it is taken as current.
     const InventoryCurrency* currency = nullptr;
+    // What this node answers unkept_objects from. None: it answers none of them
+    // (503 unkept_unknown), and the asker's objects wait their whole grace.
+    std::optional<UnkeptReplica> unkept{};
   };
 
   StorageServer(dannan::Context& context, Stores stores, StorageServerOptions options = {}, StorageServerAdmission admission = {});
@@ -187,6 +195,7 @@ class DAGDA_EXPORT StorageServer {
   PersistentBlockCache* const _cache;
   const contract::ObjectLedger* const _ledger;
   const InventoryCurrency* const _currency;
+  const std::optional<UnkeptReplica> _unkept;
   OfferBook* const _offers;
   const StorageServerOptions _options;
   const StorageServerAdmission _admission;

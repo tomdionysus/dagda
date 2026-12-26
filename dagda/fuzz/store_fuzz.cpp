@@ -131,6 +131,16 @@ const Registration presence(
     },
     [] { return std::vector<Bytes>{message::encode_presence({true, false, true})}; });
 
+const Registration unkept(
+    "store_unkept",
+    [](std::span<const uint8_t> data) {
+      try {
+        (void)message::decode_unkept(data, expected_answers);
+      } catch (const DecodeError&) {
+      }
+    },
+    [] { return std::vector<Bytes>{message::encode_unkept({{sample_node(1), sample_node(2)}, {true, false, true}})}; });
+
 const Registration validity(
     "store_validity",
     [](std::span<const uint8_t> data) {

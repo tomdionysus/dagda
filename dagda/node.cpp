@@ -630,6 +630,8 @@ void Node::open() {
   _availability = std::make_unique<store::AvailabilityService>(
       _context, *_ledger, [this](std::span<const ledger::ObjectClasses> learnt) { _data->learn_classes(learnt); }, availability);
 
+  _unkept_survey = std::make_unique<store::UnkeptSurvey>(_context, _options.store.control_call);
+
   step("open repair");
   auto repair = _options.repair;
   repair.extent_size = store_options.extent_size;
@@ -645,8 +647,9 @@ void Node::open() {
   server.extent_size = store_options.extent_size;
   server.domain = _options.domain;
   _server = std::make_unique<store::StorageServer>(
-      _context, store::StorageServer::Stores{*_data, *_control, *_claims, _cache.get(), _ledger.get(), _activity.get(), &_store->offers(), &_currency}, server,
-      store::StorageServerAdmission{_credit.get(), _io.get()});
+      _context,
+      store::StorageServer::Stores{*_data, *_control, *_claims, _cache.get(), _ledger.get(), _activity.get(), &_store->offers(), &_currency, unkept_replica()},
+      server, store::StorageServerAdmission{_credit.get(), _io.get()});
   if (_options.front) {
     // The server outlives its routes: its destructor unbinds them, waiting
     // for the calls in flight, before it goes.
@@ -794,6 +797,7 @@ void Node::stop() {
     for (auto* exchange : _spaces->exchanges()) exchange->begin_stop();
   if (_store) _store->begin_stop();
   if (_availability) _availability->begin_stop();
+  if (_unkept_survey) _unkept_survey->begin_stop();
   stop_maintenance();
   {
     dannan::contract::Lock lock(_health->mutex);
@@ -942,12 +946,23 @@ bool Node::Currency::by_claims() const {
 
 bool Node::reachability_present_locked() const { return _reachability && (_reachability->has_owner() || _register_reachability->open_spaces() > 0); }
 
+store::UnkeptReplica Node::unkept_replica() const {
+  return {*_claims, *_ledger, _currency, [holds = _holds.get()](const store::ObjectId& id) { return holds->held(id); }, _options.garbage_grace, pass_wall()};
+}
+
 void Node::ensure_collector_locked() {
   if (_collector) return;
   ledger::CollectorOptions options;
   static_cast<ledger::CollectorBudgets&>(options) = _options.maintenance.collector;
   options.garbage_grace = _options.garbage_grace;
   options.held_here = [holds = _holds.get()](const store::ObjectId& id) { return holds->held(id); };
+  // What was claimed here and is wholly released may go sooner, once no other member keeps it; what
+  // no claim here ever named waits its grace.
+  options.control_sooner = [mine = unkept_replica()](const store::ObjectId& id) {
+    const auto state = mine.claims.claims(contract::RetentionClass::control, id);
+    return !state.removed.empty() && state.adds.empty() && !store::put_again_within(state, mine.put_again_grace, static_cast<uint64_t>(mine.wall.unix_ms()));
+  };
+  options.control_unkept = [survey = _unkept_survey.get()](const std::vector<store::ObjectId>& ids) { return survey->unkept(ids); };
   // With no owner, nothing says an object this node never claimed is not an owner's yet to
   // come: only what was claimed here and is now released goes.
   if (!_reachability->has_owner()) {

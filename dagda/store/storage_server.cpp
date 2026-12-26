@@ -46,7 +46,7 @@ const std::vector<dannan::net::MessageType>& StorageServer::served() {
       message::get_control_object, message::put_control_object, message::put_object_deferred,  message::object_durability_barrier,
       message::retain_objects,     message::have_objects,       message::have_control_objects, message::have_valid_objects,
       message::trie_diff,          message::durability_covered, message::remove_objects,       message::offer_objects,
-      message::get_objects,        message::object_claims,
+      message::get_objects,        message::object_claims,      message::unkept_objects,
   };
   return types;
 }
@@ -59,6 +59,7 @@ StorageServer::StorageServer(dannan::Context& context, Stores stores, StorageSer
       _cache(stores.cache),
       _ledger(stores.ledger),
       _currency(stores.currency),
+      _unkept(std::move(stores.unkept)),
       _offers(stores.offers),
       _options(options),
       _admission(admission),
@@ -239,6 +240,18 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
       }
       for (const auto& id : ids) present.push_back(_data.has(id));
       return reply(message::have_objects_reply, message::encode_presence(present));
+    }
+    if (type == message::unkept_objects) {
+      const auto ids = message::decode_ids(request.payload, message::max_unkept_batch);
+      if (!_unkept) return Handled::failed(503, "unkept_unknown", "this server was not given what it takes to tell");
+      const auto slot = admit_control();
+      if (!slot) return busy();
+      std::string why;
+      auto unkept = unkept_here(*_unkept, ids, why);
+      if (!unkept) return Handled::failed(503, "inventory_behind", why);
+      message::UnkeptAnswer answer{_context.nodes().members(), std::move(*unkept)};
+      answer.members.insert(_context.identity().id());
+      return reply(message::unkept_objects_reply, message::encode_unkept(answer));
     }
     if (type == message::offer_objects) {
       // Repair's offer: what is held from the index, then whether a copy could be

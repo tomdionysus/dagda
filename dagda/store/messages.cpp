@@ -69,6 +69,9 @@ void register_types(dannan::Routes& routes) {
   // Answered from the ledger: the control lane, as a claim is made on it.
   add(routes, object_claims, "dagda/object_claims", Lanes::control, Frames::any);
   add(routes, object_claims_reply, "dagda/object_claims_reply", Lanes::control, Frames::any);
+  // Answered from the claims and the inventory, reading no object.
+  add(routes, unkept_objects, "dagda/unkept_objects", Lanes::control, Frames::any);
+  add(routes, unkept_objects_reply, "dagda/unkept_objects_reply", Lanes::control, Frames::any);
   add(routes, bool_reply, "dagda/bool_reply", Lanes::both, Frames::any);
   add(routes, object_reply, "dagda/object_reply", Lanes::data, Frames::any);
   add(routes, control_object_reply, "dagda/control_object_reply", Lanes::control, Frames::any);
@@ -273,6 +276,10 @@ std::vector<bool> decode_presence(std::span<const uint8_t> payload, size_t expec
   reader.finish();
   return out;
 }
+
+Bytes encode_unkept(const UnkeptAnswer&) { return {}; }
+
+UnkeptAnswer decode_unkept(std::span<const uint8_t>, size_t) { return {}; }
 
 Bytes encode_validity(const std::vector<Validity>& answers) {
   Writer writer;

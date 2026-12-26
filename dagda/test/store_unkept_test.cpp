@@ -1,0 +1,226 @@
+//
+// Dagda - The Distributed Object Store
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+// Step 7 (c): the question asked before a CONTROL object goes sooner than the grace. From the
+// design: every member that is not retired is asked, and so is every node present; a claim, a
+// reader's hold, a put within the grace or the inventory keeps the object; a node that cannot tell
+// gives no answer; one member silent, or one that counts a member nobody asked, leaves every object
+// its whole grace.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "dagda/store/messages.h"
+#include "dagda/store/unkept.h"
+#include "dagda/test/fixtures/cluster.h"
+#include "dagda/test/fixtures/reachability.h"
+#include "dagda/test/fixtures/store.h"
+
+namespace dagda::store {
+namespace {
+
+using namespace std::chrono_literals;
+using contract::RetentionClass;
+using dannan::identity::NodeId;
+using dannan::net::Handled;
+using test::Cluster;
+using test::ClusterNode;
+
+ObjectId numbered_id(uint64_t n) { return object_id(test::numbered(n)); }
+
+// A currency that says what a case gives it, by the number of times it is asked.
+class Scripted final : public InventoryCurrency {
+ public:
+  std::optional<std::string> behind(const contract::InventoryHorizon&) const override {
+    ++asked;
+    return answer ? answer(asked) : std::nullopt;
+  }
+  bool by_claims() const override { return no_state; }
+  std::function<std::optional<std::string>(int)> answer;
+  bool no_state = false;
+  mutable int asked = 0;
+};
+
+// Three nodes, each with an owner whose inventory is published and names no CONTROL object but
+// those a case gives.
+struct Members {
+  std::vector<std::unique_ptr<test::TestProvider>> owners;
+  Cluster cluster;
+  ClusterNode& a = cluster.add("a");
+  ClusterNode& b = cluster.add("b");
+  ClusterNode& c = cluster.add("c");
+  std::optional<UnkeptSurvey> survey;
+
+  void start() {
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    for (auto* node : {&a, &b, &c}) publish(*node);
+    survey.emplace(a.context(), 5000ms);
+  }
+  void publish(ClusterNode& node, std::vector<ObjectId> control = {}) {
+    auto& owner = *owners.emplace_back(std::make_unique<test::TestProvider>());
+    owner.answer.complete = true;
+    owner.answer.control = std::move(control);
+    node.dagda_node().register_reachability(domain::domain_v1, owner);
+    ASSERT_TRUE(node.dagda_node().publish_inventory());
+  }
+};
+
+// What a node says of itself.
+struct Alone {
+  std::unique_ptr<test::TestProvider> owner = std::make_unique<test::TestProvider>();
+  Cluster cluster;
+  ClusterNode& a = cluster.add("a");
+  Scripted currency;
+  std::set<ObjectId> held;
+  std::string why;
+
+  void start(std::vector<ObjectId> referenced = {}) {
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    owner->answer.complete = true;
+    owner->answer.control = std::move(referenced);
+    a.dagda_node().register_reachability(domain::domain_v1, *owner);
+    ASSERT_TRUE(a.dagda_node().publish_inventory());
+  }
+  std::optional<std::vector<bool>> ask(const std::vector<ObjectId>& ids) {
+    const UnkeptReplica replica{a.claims(), a.ledger(), currency, [this](const ObjectId& id) { return held.contains(id); }, 60000ms, cluster.ports().wall()};
+    return unkept_here(replica, ids, why);
+  }
+  uint64_t now() { return static_cast<uint64_t>(cluster.ports().wall().unix_ms()); }
+  // Claimed here once and released.
+  void released(const ObjectId& id) {
+    a.claims().retain(RetentionClass::control, id, {a.id(), 1});
+    ASSERT_EQ(a.claims().release_observed(RetentionClass::control, {id}, {{a.id(), 1}}), 1u);
+  }
+};
+
+TEST(StoreUnkept, AClaimAHoldAFreshPutAndTheInventoryEachKeepAnObject) {
+  const auto claimed = numbered_id(1), held = numbered_id(2), put_again = numbered_id(3), named = numbered_id(4), free = numbered_id(5),
+             unknown = numbered_id(6), put_long_ago = numbered_id(7);
+  Alone node;
+  node.start({named});
+  node.a.claims().retain(RetentionClass::control, claimed, {node.a.id(), 1});
+  for (const auto& id : {held, put_again, named, free, put_long_ago}) node.released(id);
+  node.held.insert(held);
+  ASSERT_TRUE(node.a.claims().put_again(RetentionClass::control, put_again, node.now()));
+  ASSERT_TRUE(node.a.claims().put_again(RetentionClass::control, put_long_ago, node.now() - 3600000));
+
+  const auto said = node.ask({claimed, held, put_again, named, free, unknown, put_long_ago});
+  ASSERT_TRUE(said) << node.why;
+  EXPECT_EQ(*said, (std::vector<bool>{false, false, false, false, true, true, true}));
+  EXPECT_EQ(node.currency.asked, 2) << "asked before the judgement and after it";
+}
+
+TEST(StoreUnkept, ANodeThatCannotTellGivesNoAnswer) {
+  const auto id = numbered_id(11);
+  Alone node;
+  node.start();
+  node.released(id);
+
+  node.currency.answer = [](int) { return "behind"; };
+  EXPECT_FALSE(node.ask({id}));
+  EXPECT_EQ(node.why, "behind");
+
+  // The state moves while the answer is being made.
+  node.currency.asked = 0;
+  node.currency.answer = [](int asked) -> std::optional<std::string> { return asked == 1 ? std::nullopt : std::optional<std::string>("moved"); };
+  EXPECT_FALSE(node.ask({id}));
+  EXPECT_EQ(node.why, "moved");
+
+  node.currency.answer = {};
+  node.currency.no_state = true;
+  EXPECT_FALSE(node.ask({id})) << "neither an owner nor a space open: it may hold a head it has not opened";
+}
+
+TEST(StoreUnkept, APutLaterThanTheClockCountsAsFresh) {
+  contract::ClaimStore::Claims claims;
+  EXPECT_FALSE(put_again_within(claims, 1000ms, 5000)) << "never put again";
+  claims.put_again_ms = 5000;
+  EXPECT_TRUE(put_again_within(claims, 1000ms, 5999));
+  EXPECT_FALSE(put_again_within(claims, 1000ms, 6000));
+  EXPECT_TRUE(put_again_within(claims, 1000ms, 4000)) << "the clock went back";
+}
+
+TEST(StoreUnkept, WhatNoMemberKeepsIsUnkeptAndWhatOneKeepsIsNot) {
+  const auto free = numbered_id(21), claimed_on_b = numbered_id(22), named_on_c = numbered_id(23);
+  Members at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  at.b.claims().retain(RetentionClass::control, claimed_on_b, {at.b.id(), 1});
+  ASSERT_NO_FATAL_FAILURE(at.publish(at.c, {named_on_c}));
+  EXPECT_EQ(at.survey->unkept({free, claimed_on_b, named_on_c}), std::vector<ObjectId>{free});
+  EXPECT_EQ(at.b.calls_of(message::unkept_objects), 1u);
+  EXPECT_EQ(at.c.calls_of(message::unkept_objects), 1u);
+  EXPECT_EQ(at.a.calls_of(message::unkept_objects), 0u) << "its own answer is the caller's";
+}
+
+TEST(StoreUnkept, OneMemberSilentKeepsThemAll) {
+  Members at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  at.c.interpose([](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (type == message::unkept_objects) return Handled::failed(503, "silenced", "this case's");
+    return std::nullopt;
+  });
+  EXPECT_TRUE(at.survey->unkept({numbered_id(31)}).empty());
+  EXPECT_EQ(at.c.calls_of(message::unkept_objects), 1u);
+}
+
+TEST(StoreUnkept, OneThatCountsAMemberNobodyAskedKeepsThemAll) {
+  Members at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  NodeId stranger{};
+  stranger.bytes.back() = 9;
+  std::set<NodeId> counted{at.a.id(), at.b.id(), at.c.id()};
+  const auto answers = [&counted](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (type != message::unkept_objects) return std::nullopt;
+    return Handled::processed({message::unkept_objects_reply, message::encode_unkept({counted, {true}}), {}});
+  };
+  const auto id = numbered_id(41);
+  at.b.interpose(answers);
+  EXPECT_EQ(at.survey->unkept({id}), std::vector<ObjectId>{id}) << "it counts those that were asked";
+  counted.insert(stranger);
+  EXPECT_TRUE(at.survey->unkept({id}).empty());
+}
+
+TEST(StoreUnkept, AMoreThanOneBatchIsAskedInBatches) {
+  Members at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  std::vector<ObjectId> ids;
+  for (uint64_t n = 0; n < message::max_unkept_batch + 1; ++n) ids.push_back(numbered_id(1000 + n));
+  at.b.claims().retain(RetentionClass::control, ids.back(), {at.b.id(), 1});
+  const auto unkept = at.survey->unkept(ids);
+  ids.pop_back();
+  EXPECT_EQ(unkept, ids);
+  EXPECT_EQ(at.b.calls_of(message::unkept_objects) + at.c.calls_of(message::unkept_objects), 3u) << "the second peer is asked only of what the first let go";
+}
+
+TEST(StoreUnkept, OnceStoppedNothingIsAskedAndNothingIsUnkept) {
+  Members at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  at.survey->begin_stop();
+  EXPECT_TRUE(at.survey->unkept({numbered_id(51)}).empty());
+  EXPECT_EQ(at.cluster.calls_of(message::unkept_objects), 0u);
+}
+
+TEST(StoreUnkept, ANodeAloneAsksNobody) {
+  Alone node;
+  node.start();
+  UnkeptSurvey survey(node.a.context(), 5000ms);
+  const auto id = numbered_id(61);
+  EXPECT_EQ(survey.unkept({id}), std::vector<ObjectId>{id});
+}
+
+}  // namespace
+}  // namespace dagda::store
