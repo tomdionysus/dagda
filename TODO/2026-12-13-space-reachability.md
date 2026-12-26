@@ -55,6 +55,11 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
   - An object put again after its last value was replaced counts as never named: the whole grace.
   - A commit made under a hold keeps it, whatever the caller does with its own handle, until the commit has landed or can no
     longer land: a commit past its caller's deadline may still land (Ilmarinen, 2026-12-26).
+  - **Replaced before the space was declared** (Ilmarinen's need, 2026-12-26; proposed, not yet proved in the code): the
+    space's own claim for the commit that introduced the object is the record that it was named, when the head's clock covers
+    that commit's dot. The declaration ends that claim; if no standing value names the object, its value was replaced, and it
+    waits only the window, counted from the declaring commit, with every member's answer as for any other. A claim whose commit
+    never landed, or a host's own claim with no commit behind it, proves nothing: the whole grace.
   - DATA on other nodes is kept by the grace, not by the hold: the shorter wait is for CONTROL only, and only it asks the members.
 - `references()` and `shape()` must agree for the same value; a commit whose value says one and whose leaf reads as the
   other is refused, so that a codec's mistake is found at the write and not by the collector.
@@ -77,6 +82,8 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
    And the late commit: the caller times out and drops its hold, the objects come due, the commit lands: all it names is there.
 9. A cluster turned on node by node: builds that can and cannot, the head off; on; then the one that cannot is refused by name.
 10. A codec whose `references()` and `shape()` differ over a CONTROL id: the commit is refused, naming the key.
+11. Objects replaced before the declaration: claimed by a landed commit, they go after the window from the declaring commit once
+    every member answered; claimed by a commit that never landed, or by a host's claim only, kept for the whole grace.
 
 ## Dependants (swept 2026-12-13, read only)
 

@@ -223,7 +223,9 @@ MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE
    - **Settled: superseded CONTROL objects go sooner than the 30-day grace** (the maintainer, 2026-12-26; Decisions). Tests, each
      red first: every member answered it holds no reference (or was retired), and one is unheard (kept); never named
      (kept 30 days); a reader on an older value past the window gets the named "gone, read again" and its retry succeeds.
-     No host waits on it: Ilmarinen's limit is being raised and its 0.1.3 stops writing both whole indexes. It waits for the declaration's shape.
+     **Ilmarinen waits for it** (the maintainer chose step 7 over an offline tool, relayed by Ilmarinen, 2026-12-26): the live nodes need
+     the CONTROL compaction and the objects replaced before the declaration gone too (the shape, "Replaced before the space was
+     declared"; to prove in the code first: that the claims of 0.7.0's commits still stand and say which commit made them).
 7. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
    "founded and empty" differs from "not founded".
    Nor how a host tells a put refused by a removal (`conflict` set, `found->tombstone`) from a stale condition, and that
