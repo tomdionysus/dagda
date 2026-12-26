@@ -198,11 +198,13 @@ TEST(SpaceFounding, AnActStoppedAfterAnyOfItsRequestsIsFinishedFromAnotherNode) 
 TEST(SpaceFounding, AMemberWhoseDiskIsReplacedBetweenItsBindingAndItsOpeningIsNotOpened) {
   AgreeNodes nodes(3, 3);
   for (size_t i = 0; i < 3; ++i) nodes.start(i, false);
-  // Both others asked and bound, neither opened.
+  // Both others asked and bound, neither opened. The node that runs the act opens its own store with
+  // no request that could be held back, once every store is bound.
   nodes.pass_founding(4);
   ASSERT_NE(nodes.act(0).result, Result::founded);
   nodes.pass_founding(std::nullopt);
-  for (size_t i = 0; i < 3; ++i) ASSERT_FALSE(nodes.store(i).ready()) << "node " << i;
+  ASSERT_TRUE(nodes.store(0).ready());
+  for (size_t i = 1; i < 3; ++i) ASSERT_FALSE(nodes.store(i).ready()) << "node " << i;
   nodes.replace_disk(2);
   nodes.start(2, false);
   nodes.redeliver_founding(2);
