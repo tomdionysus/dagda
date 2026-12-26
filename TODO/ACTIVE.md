@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:44Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:46Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -29,16 +29,16 @@ build node C, to start when `run45b.exit` is there (red 3 of 3, then green with 
 headers: `control` last in `TreeReferences` and `TreeRecordShape`, `TreeNodeChild::named`, the census counting both. A codec whose two
 answers differ on CONTROL is refused by `Tree::encode_record`, naming the key; a difference in DATA is not, as hosts may have one.
 Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
-**Step 7, holds: the ids, red commit made, not compiled or run** (`329e5fc84`, feature/space-references, local; decision below, "How a hold
-is made"). `ledger/holds.{h,cpp}` with an inert body, `CollectorOptions::held_here` and `for_commit`'s hold unused; five cases must fail:
-`LedgerHolds.*` (2), `LedgerCollector.AHeldDataObject...` and `AHeldControlObject...`, `HeadsControlNodeStore.ACommitHoldsEachNode...`.
-**Next, in this order:** (a) its code: the two bodies, both `held` lambdas in `collector.cpp`, the node store, a `Holds` owned by `Node`
-over the pool's claim locks and handed to `Spaces`, `Collector` and the members' answer; (b) red then code for a commit whose own node is gone
-under its claim (11f's second case); (c) the head a hold was opened on, kept by the provider as one more standing head (7);
-(d) a merge's hold (11e); (e) a commit's hold until it can no longer land, and an object loose, packed or not reached (8, 11d);
-(f) the host's noun in the header's fourth revision; then `run7e.sh` with its trees. Found: a commit's tree build does not renew the age of a node already held, so it is
-open to the sweep until the commit claims it, and a claim on a node gone by then does not refuse the commit (read 21:41Z); the hold
-closes the first and the claim's answer the second (design, "The gap in a tree build", forced test 11f).
+**Step 7, holds: a commit's tree and the node's own sweeps written, not compiled or run** (feature/space-references, local; decision
+below, "How a hold is made"). Red `329e5fc84`, code `4d4af0b24`: `ledger/holds.{h,cpp}`, `CollectorOptions::held_here`, `for_commit`'s hold;
+five cases: `LedgerHolds.*` (2), `LedgerCollector.AHeldDataObject...` and `AHeldControlObject...`, `HeadsControlNodeStore.ACommitHoldsEachNode...`.
+Red `0d16fd2ee`, code `bb4d44d78`: `Node::holds()`, the spaces' `HeldNodes` (a merge's nodes too, as it uses the same store); two cases:
+`NodeDeclaredSpaces.WhatARunningOperationHolds...` and `ACommitHoldsItsTree...`. All seven must fail in their red tree.
+**Next, in this order:** (a) red then code for a commit whose own node is gone under its claim (11f's second case; only nodes the
+commit itself put count, by its hold, so a head put back to an old root that another node holds is not refused); (b) the head a hold was
+opened on, kept by the provider as one more standing head (7); (c) what a merge brings that it did not put (11e); (d) a commit's hold
+until it can no longer land, and an object loose, packed or not reached (8, 11d); (e) a member's answer counting its holds, with the
+sooner window; (f) the host's noun in the header's fourth revision; then `run7e.sh` with its trees.
 **Step 7, the declaration: written, not compiled or run** (same branch, local). `57b800a3b` is the red commit (the fields, the fixtures,
 nine cases `HeadsDeclaration.*`), `86e4ec6da` the code: `HeadFields::values_say_references`, the option in `SpaceSpec`,
 `TreeRecordShape::says_all`, `TreeShape::first_unsaid`, `Space::check_declaration` at every place a head is made or admitted.
