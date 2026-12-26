@@ -6,15 +6,15 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 20:17Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 20:22Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
 maintainer directly. The release of it is Dagda 0.9.0, contract version 10, the one release; every tag, bump or
 announcement waits for fresh yeses.
 
-**Next, in order.** (1) When build node D's compile ends: mend, release `objects5c`. (2) When build node C's `run45` ends: check counts 32, 31, 52 and
-the suite, release `step4`, record, tell LDC and (through LDC) Ath. (3) Run 5c on build node C's tree: red one, red two, green. (4) Step 5 (d), (e),
+**Next, in order.** The queue on the Pis is Ilmarinen, Dannan, Dagda (the maintainer): yield at the end of the step in hand. (1) Compile (d). (2) When build node C's `run45` ends: check counts 32, 31, 52 and
+the suite, release `step4`, record, tell LDC and (through LDC) Ath. (3) Run 5c and (d) on build node C's tree: the reds, then green. (4) Step 5 (e),
 (f), then tell every host. (5) Header revision four with the seven host questions. (6) Step 6, then step 7's declaration. On "FORGE
 MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE MENDED"; Dannan for the several-keys model
 (step 12 only) and the asynchronous UserStore. Ilmarinen has the declaration's shape and is asked for nothing.
@@ -156,32 +156,17 @@ MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE
        `.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`, `.APromptCopySaysEveryClassTheCopyHereIsHeldUnder`,
        `.ACopyPromotedFromTheCacheDoesNotLoseThatItHadAClass` (its part where no class was ever named passes by nature in red).
        `replicate_all` has no case: it is a host's unclassed write, not a holder's copy.
-   - *5c compiled on build node D (20:17Z):* all 13 changed objects, no error; claim released. Two warnings to mend first:
-     `context_classed_objects_test.cpp:686-687` (braces) and one `RepairLists` built without `unavailable`
+   - *5c compiled on build node D (20:17Z):* all 13 changed objects, no error; claim released. The brace warnings are
+     mended (`0c9fba137`); one is left, a `RepairLists` built without `unavailable`
      (`store_repair_test.cpp`, 4720 in the merged tree). Its red and green runs follow the build node C run, in the same build directory.
-   - *Then (d), designed, nothing written* (build/wt-classes; tests first):
-     - The rule for two holders' classes is the same whichever is asked first: all names of both, the lowest 32 kept; unknown
-       when both are, when a name was left out, or when either is unknown with 32 names (it may have left one out).
-       Today's `learn` clears that last one, which loses a class: a red case of its own.
-     - `LocalStore::learn_classes` queues under `_mutex`, as `verify_step` records, then flushes; a disk not seeded: nothing.
-     - Tests go in `ledger_held_ledger_test.cpp`, `ledger_trie_union_test.cpp`, `ledger_availability_test.cpp`,
-       `store_storage_pool_test.cpp` (two disks) and `store_repair_test.cpp` (`ClassedElsewhere`, near 4300).
-     - `held_ledger.h`: `HeldLedger::classes_of(value)`, public static (today's private `decode_classes`), and one rule for
-       putting two holders' classes together (`add_classes` plus "known ends unknown"), used by `learn`'s install, by
-       `StoragePool::classes` and by the union.
-     - `TrieUnion` keeps the first disk's value for an id two disks hold (`trie_union.cpp:33` and `:103`), so a peer never sees
-       the second disk's classes: it takes a function that merges two values, default the first as now; the pool gives it.
-     - `survey_by_diff` gains a last parameter, a callback given the id and the peer's classes where both hold it
-       (`ledger/availability.cpp:72-79`), called only when they add something to this node's, never kept in a list.
-     - `AvailabilityService` takes by constructor a function that learns a batch (it is handed a const ledger only);
-       at most 256 ids a batch, so no put waits long behind its flush. `node.cpp:574` gives `StoragePool::learn_classes`, which
-       tells every online disk (an object not on that disk: nothing), each flushing once a batch; a disk's fault is logged.
-     - No capability is asked: found-over is every node or none, so every peer records classes. A put of a held object
-       under another class with no commit after it reaches the others at the next survey that asks.
-     - Red first: the union of classes both sides, then an empty diff; unknown here, known there ends known; unknown on both
-       stays and calls nothing; over 32 names does not loop; such an id is in neither `lacks` nor `holds`; an object
-       nothing refers to is learnt too; two disks here with different classes; and one cluster case through the survey
-       (`store_repair_test.cpp`, the fixture's `publish_inventory` then `availability().refresh()`).
+   - *Then (d), written, not compiled* (build/wt-classes; `0c9fba137` is its red commit, its code the next):
+     - Holders learn each other's classes from the survey's diff, in batches of 256 (`AvailabilityService` is handed
+       `StoragePool::learn_classes`); one rule joins two records (`HeldLedger::join`: the lowest 32 names; unknown when
+       both are, when a name was left out, or when either is unknown with 32 names). `TrieUnion` takes the join too, so a
+       peer sees the classes of every disk. No capability is asked: found-over is every node or none.
+     - Red cases: `LedgerHeldLedger.HoldersThatJoinTheirClassesAgree`, `.AClassLeftOutIsNotForgottenWhenAnotherHolderIsHeard`;
+       `LedgerTrieUnion.JoinsWhatItsPartsSayOfOneObject`; `LedgerAvailability.TheSurveyLearnsWhatAPeerSaysOfClasses`;
+       `StoreStoragePool.EveryDiskThatHoldsAnObjectLearnsItsClasses`; `StoreRepair.TheSurveyTeachesEachHolderTheOthersClasses`.
    - *Then (e) and (f):* placement and repair.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
