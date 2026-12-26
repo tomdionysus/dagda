@@ -326,6 +326,7 @@ ReadResult Context::Objects::read(const ObjectId& id, ReadOptions options, std::
 }
 
 void Context::Objects::write(const ObjectId& id, store::Bytes data, WriteOptions options, boost::asio::any_io_executor executor, WriteDone done) {
+  check_deadline(options.deadline);
   const auto ack_level = options.ack_level;
   const bool deferred = options.deferred;
   if (!NodeAlive::run(_node, [&] { _node.store().write(id, std::move(data), std::move(options), executor, std::move(done)); }))
@@ -333,10 +334,12 @@ void Context::Objects::write(const ObjectId& id, store::Bytes data, WriteOptions
 }
 
 WriteEvidence Context::Objects::write(const ObjectId& id, std::span<const uint8_t> data, WriteOptions options) {
+  check_deadline(options.deadline);
   return NodeAlive::answer(_node, lost_write(id, options.ack_level, options.deferred), [&] { return _node.store().write(id, data, std::move(options)); });
 }
 
 ReadResult Context::Objects::read(const ObjectId& id, ReadOptions options) {
+  check_deadline(options.deadline);
   return NodeAlive::answer(_node, ReadResult{}, [&] { return _node.store().read(id, std::move(options)); });
 }
 
@@ -373,6 +376,7 @@ bool Context::Objects::hydration_available() const {
 }
 
 bool Context::Objects::hydrate(const ObjectId& id, ReadOptions options) {
+  check_deadline(options.deadline);
   return NodeAlive::answer(_node, false, [&] { return _node.store().hydrate(id, std::move(options)); });
 }
 

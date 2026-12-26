@@ -465,16 +465,15 @@ class DAGDA_EXPORT Context {
     /// Contract version 2, Macha's forms (the maintainer, 2026-11-14). A write naming its id,
     /// which is checked against the bytes, hashed once; throws std::runtime_error
     /// when they differ or the bytes are larger than an extent. The blocking forms
-    /// run on the caller's own thread, no worker hop, and take their deadline from
-    /// the options: zero is none of its own, as Macha's, admission's window and
-    /// each peer's no-progress bound ending the wait. This asynchronous form completes
-    /// on `executor`, its deadline options.deadline.
+    /// run on the caller's own thread, no worker hop. The deadline of all of them is
+    /// options.deadline; std::invalid_argument for one that is not positive, no call being
+    /// without one. This asynchronous form completes on `executor`.
     /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void write(const ObjectId& id, store::Bytes data, WriteOptions options, boost::asio::any_io_executor executor, WriteDone done);
     /// The same, blocking on the caller's own thread with no worker hop.
     WriteEvidence write(const ObjectId& id, std::span<const uint8_t> data, WriteOptions options);
-    /// Version 2's read: on the caller's own thread, its deadline options.deadline, zero
-    /// being none of its own.
+    /// Version 2's read: on the caller's own thread, its deadline options.deadline. Throws
+    /// std::invalid_argument for one that is not positive.
     ReadResult read(const ObjectId& id, ReadOptions options);
     /// Macha's filesystem forms, on the caller's own thread. put_here: durable here
     /// and returned at once, the further copies owed to prompt replication; a
@@ -502,9 +501,9 @@ class DAGDA_EXPORT Context {
     /// This node has a cache to hydrate into.
     bool hydration_available() const;
     /// True once the object is here, fetching it into the cache if not. On the caller's
-    /// own thread. options.deadline, when positive, bounds the fetch and the cache's write
-    /// together.
-    bool hydrate(const ObjectId& id, ReadOptions options = {});
+    /// own thread. options.deadline bounds the fetch and the cache's write together. Throws
+    /// std::invalid_argument for one that is not positive.
+    bool hydrate(const ObjectId& id, ReadOptions options);
     /// Made local: held and valid, else from the cache, else fetched. On the caller's own
     /// thread; true when the object is local on return.
     /// @deprecated Use the form with a deadline, or its asynchronous form, which end by the

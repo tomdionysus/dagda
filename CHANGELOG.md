@@ -40,8 +40,11 @@ Changed:
   `unreferenced` are queued for the store's workers. Most began their
   deadline only when a worker came, and none was answered while every worker was busy, a silent peer enough to keep one so. The
   deadline now runs from the call. A call it ends in the queue never begins and is taken out of the queue; one begun
-  late has only what is left; and a call still queued as the store stops is answered, where it was dropped. A `write`
-  or `read` whose options name no deadline still has none of its own (`store_call_bound_test.cpp`).
+  late has only what is left; and a call still queued as the store stops is answered, where it was dropped (`store_call_bound_test.cpp`).
+- **No call takes a deadline of none from its options.** `Objects::write(id, ...)`, both forms, `Objects::read(id, options)` and
+  `Objects::hydrate` took a zero in `options.deadline`, its default, as no deadline at all. They now throw
+  `std::invalid_argument`, as every call with a deadline of its own does, and `hydrate` has no default for its options. A host
+  that names none must name one.
 - **A blocking call returns by its deadline.** It waited up to five seconds past it for the answer. The operation is now
   given the deadline less a tenth, 500 ms at most, and with no answer by the deadline the evidence says so in `why`, or,
   for a result without one, the call throws as before.
