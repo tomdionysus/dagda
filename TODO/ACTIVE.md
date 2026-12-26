@@ -47,8 +47,12 @@ tag, bump or announcement still waits for fresh yeses.
   `context_test.cpp` (77).
 - The header check's `tu.cpp` now names every new type and is on build node C beside the revised header
   (`/root/dagda-contract`; local copy `build/scratch/tu.cpp`).
-- A background agent checks draft 4g's 51 changed sentences into `build/scratch/4g-check.md` (not there yet);
-  Dannan awaits Dagda's objection or "none" before 4g goes to the hosts.
+- Draft 4g: Dagda's check is DONE and SENT to Dannan (2026-12-26, about 16:50Z; the whole of it in
+  `build/scratch/4g-check.md`): 38 entries stand; three objections with schedules (entries 35 to 38, the floor
+  clause of the removal record's drop, Dagda's own sentence, withdrawn: see Decisions; entry 23, the telling must
+  not ride on a difference of summaries; entry 39, a key read and not changed keeps a stale value under the offer's
+  ballot at a member behind); seven wordings (25, 26, 32, 47, 48, 49, 50). Awaiting Dannan's answer. None touches
+  the header or steps 1 to 9: objections 1 and 2 land in step 10, 3 in step 12.
 
 **Next, in order.**
 1. When the cores are Dagda's (check `claims_list`): `cd /root/dagda-base && nice -n 19 ninja -C build -j2 >
@@ -58,8 +62,7 @@ tag, bump or announcement still waits for fresh yeses.
 2. Under the same claim as the build's end: the header's one syntax-only compile (the revised header is already
    at `/root/dagda-contract/dagda/context_v10.h`; add the new types to `tu.cpp` first; the command is in the 15:53Z
    note), then commit, push both remotes, merge into the base, tell LDC the commit and sha256.
-3. Read and judge the 4g check; answer Dannan entry by entry (an objection only where a schedule or a contradiction
-   is shown).
+3. (Done: the 4g check is answered.) When Dannan replies, read what it took and what it did not.
 4. The merge list onto the base: own-reads (step 2a), claim-stripes, down-node-calls, background-share,
    space-founding; each conflict read first; the suite once at the end; tell LDC when M.16 is green, and Ath (through
    LDC) how a host learns of each own-reads exception.
@@ -1401,6 +1404,18 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+- **A removal's record is dropped only when every member of the formation holds the removal or stands past it at
+  that key, or at an opening; the floors count for nothing in the drop (2026-12-26; withdraws Dagda's own sentence
+  "or stands at both floors covering it", which draft 4g had taken).** Reason: both floors are one for the set, so
+  another key's dropped record raises them; a member holding nothing at the key with floors covering it may next
+  take the removed value from a member behind (P2 must allow that, a value never removed may lie below a set's
+  floors), and once the others have counted it and dropped the record the removed value stands again (schedule in
+  `build/scratch/4g-check.md`, entry 35). "Holds" and "stands past" only move forward; "holds nothing" does not. A
+  member once seen to hold the removal counts from then on; which members were seen is kept in memory, and a restart
+  only delays the drop. So the telling must reach a member that holds nothing: removal records are compared beside
+  the summaries by their own digest, not found through a difference of summaries. Sent to Dannan as an objection;
+  Dannan's words decide the draft. Binds step 10.
 
 ### The 4f line is 0.9.0, the one release (the maintainer through LDC, 2026-12-26)
 
