@@ -44,7 +44,13 @@ tag, bump or announcement still waits for fresh yeses.
   `options(replication, write_copies, limit)` and `hold(type, gate)` are local to
   `store_distributed_store_test.cpp` (lines 57 and 67) and are copied, not shared; `on_strand` is local to
   `context_test.cpp` (77).
-- Step 3's test file, facts read and good to write from (nothing written yet):
+- Step 3's test file is WRITTEN (uncommitted, never compiled) in `build/wt-writelevel`: fourteen cases in
+  `dagda/test/context_classed_objects_test.cpp` (suite `ContextClassedObjects`). Still to do for the red commit: the
+  two CMake lines (`classed_objects.cpp` in `dagda/CMakeLists.txt`, the test after `context_after_stop_test.cpp` in
+  `dagda/test/CMakeLists.txt`), `WriteOptions::spread` with one store test, clang-format, merge the base (0b4eda68e)
+  and the revised header in, one red run on a claimed Pi. The cores on build node C are Dagda's (claim to 18:50Z): the
+  base's build restarts first.
+- Step 3's test file, the facts it was written from:
   `dagda/test/context_classed_objects_test.cpp`, namespace `dagda::v10`, anonymous; includes
   `dagda/classed_objects.h`, `dagda/store/messages.h` (`store::message::put_object`),
   `dagda/test/fixtures/cluster.h`, `dagda/test/fixtures/store.h` (`test::pattern(size, salt)`, `test::numbered(n)`,
