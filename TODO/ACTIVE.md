@@ -61,7 +61,12 @@ Owed there: the changed calls listed for LDC with the header's fourth revision; 
 `ClassedObjects::read` and `ensure_local` take only `options.deadline`; a deadline counts from the call and must be positive; the hold is `Context::Heads::hold`, on any space opened here;
 version 10 does not serve a host built against an earlier one, as forms are gone (Dagda's proposal: every host is rebuilt for this line; tell LDC with the list).
 Still to do in it: the brought value's founding, formation, version, ballot and `known decided`; "opened with no store" per space and domain; the late and out-of-bounds marks on each
-version of a key; the seven host questions; then `ClassedObjects`' implementation (`dagda/classed_objects.*`) and its tests moved to the one deadline, on the line; one syntax-only compile.
+version of a key; the seven host questions; Found for them (2026-12-26, read, not yet in the header): Dannan has the shapes. `cluster/handover.h`: `Stood`, `Brought` (`at`, `ballot`, `founding`,
+`member_of`, `known_decided`), `compare_brought`, `HandOverItem::revision` (an answer names the revision it was given to). `cluster/standing.h`: `LossMark::made_with_no_store`. `cluster/reason.h`: `Mark::late`, `clock_out_of_bounds`.
+Lugh's 5: `heads::Register` has no mark field; a mark must be the same on every node with the same heads (4g 4.10 judges the bound per register from the two heads and the list's records, never the merging node's clock).
+Mimir's 6: yes, ballot as the register is read. Mimir's 7: `At` orders within one line of foundings; members of different foundings are unordered and the host judges, so no "later founding first".
+Ath's 2: tickets are this node's memory, so a wait by ids is a new call. Still to read in the code: a removal of a never-written key (Mimir's 8), a read with nobody in reach (3), an old handle after a rebind (1), writers' marks (4);
+then `ClassedObjects`' implementation (`dagda/classed_objects.*`) and its tests moved to the one deadline, on the line; one syntax-only compile.
 
 **Step 7, in hand: the tree layer** (branch feature/space-references, build/wt-spacerefs, off feature/cluster-merges `faed18cb9`; the
 tree, census and register reachability files are the same on every branch). `202d84d46`: the contract's fields and three red tests
@@ -1851,6 +1856,15 @@ that space's own; else 30 days". A claim is written before its commit lands and 
 commit settled, never landed; a commit that can never land is named by nothing, so freeing its object gives no wrong read. Why: the forge's dead
 indexes were all replaced before any declaration.
 
+- **2026-12-26, about 23:35Z (LDC): how contract 10 meets what is older.** A host built against an older contract is refused by name at its start,
+  tested red first (`check_version` serves older ones today and context_test.cpp:47-67 expects it: a changed expectation, with the bump). No rolling
+  upgrade from the live line (round fourteen; LDC withdrew its condition). The gate has instead: (a) a live-line node meeting a new one is refused at the
+  handshake, the reason logged on both sides, never half-joined; (b) found-over on a copy of the live data, every node together. Rolling upgrades
+  after 0.9.0 are a later requirement. Also accepted: the founding act asking voting members in turn within one deadline; the stop order's new
+  "stop space-founding"; reads and writes alone have a cancel flag.
+- **The sweep under constant commits (E (i)) is with the maintainer through LDC, A recommended; work to the current rule until answered.** If A:
+  forced races, red first, each keeping the object: a reference to an old object appears between the two inventories; a head moves during the
+  pass; a claim arrives after the build.
 - **2026-12-26: holders of one object learn each other's classes from the survey's diff, and no node is asked whether it can** (this
   session). Reason: found-over is every node or none, so no cluster holds a node that records no classes. If that ever
   changes, a node that cannot must be left out, or its records would read as "of the stored kind's class".
