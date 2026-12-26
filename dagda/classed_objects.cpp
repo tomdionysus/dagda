@@ -69,7 +69,7 @@ void ContextClassedObjects::write(const domain::DomainId& domain, store::Bytes d
 
   // Rule 1: the copies sought are bounded by the members that may hold the class, in reach
   // or not, so a node alone seeks one and is not short; a member that is down still counts.
-  const uint32_t members = std::max<uint32_t>(1, _members(*object_class));
+  const uint32_t members = std::max<uint32_t>(1, static_cast<uint32_t>(_members(*object_class).size()));
   const uint32_t wanted = how.spread == 0 ? object_class->spread : std::min(how.spread, object_class->copies);
   const uint32_t sought = std::min(wanted, members);
 
