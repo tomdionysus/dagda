@@ -65,6 +65,17 @@ tag, bump or announcement still waits for fresh yeses.
 - The read of 4g entries 72 to 88 is DONE and sent to Dannan (report `build/scratch/4g-check-pass4.md`, 500 lines, a
   second reader's, by hand): NONE 5, OBJECT 4 (73, 74, 75, 88), QUERY 8. Two objections fall on Dagda's own words,
   withdrawn (see Decisions). Awaiting Dannan's answer and its model's run; nothing else of Dannan's waits on Dagda.
+- STEP 4, found while the suite ran (nothing written yet): today the store's read asks only the nodes present
+  (`ranked(id)`, then the active peers without the extents advert; `distributed_store.cpp` `fetch_next` near 3449 to
+  3469) and concludes `not_found` when every one ASKED said absent (`fetch->all_absent`), so a member that is down
+  and may hold the object is never counted: that is the hole the four answers close. `ReadResult` names who did not
+  answer (`given_up`) but not who answered absent. Sketch: (a) the store's `ReadResult` and `DataLocal` gain the
+  peers that answered they do not hold it, sorted (evidence; tracked beside `fetch->silent`); (b)
+  `ContextClassedObjects::Members` returns the members' identities, not a count (the count is its size; the test
+  helper `members(count)` is rewritten to give identities, no case weakened); (c) `none` only when every member
+  that may hold the class answered absent and no reference Dagda holds names it; `named_and_gone` when all answered
+  absent and a reference names it (where a node learns that locally is still to be looked up: the claims ledger);
+  otherwise `copies_unreachable` with `unheard` naming the members not heard. Tests first, red, as step 3.
 - THE BASE BUILDS (release, build node C, exit 0, no error line; the build ended 16:47Z). The header's second revision
   passed its one syntax-only compile and is committed: 2bd42dd22 on `feature/cluster-contract` (origin and forge),
   sha256 c9c752f4326d0026554f9ee7a78bdb88c8c58b9d0ca279571995d347bc5d1b2f; merged into the base (d7e844f9a, LOCAL
