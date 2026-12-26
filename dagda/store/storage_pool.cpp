@@ -807,6 +807,8 @@ std::optional<ledger::HeldClasses> StoragePool::classes(const ObjectId& id) cons
   return out;
 }
 
+ledger::PutClasses StoragePool::copy_classes(const ObjectId&) const { return {}; }
+
 uint64_t StoragePool::payload_size(const ObjectId& id) const {
   for (const auto& backend : ranked(id)) {
     std::shared_ptr<LocalStore> store;

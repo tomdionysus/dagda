@@ -127,6 +127,9 @@ class DAGDA_EXPORT HeldLedger {
   /// The classes of a held object; nothing for one not held, and nothing before the ledger is
   /// seeded. Waits as held() does.
   std::optional<HeldClasses> classes(const ObjectId& id) const;
+  /// Whether a record here ever named a class or was of unknown class: from then an object with no
+  /// record may be of any. Waits on nothing.
+  bool names_classes() const noexcept { return false; }
   // Journals and installs every queued change, in order. Waits on the
   // state device (the journal's fsync). Before the seed it only makes `classed`
   // durable when a class was named, so a walk begun again after a crash does not

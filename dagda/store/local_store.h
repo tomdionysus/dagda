@@ -328,6 +328,8 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   /// The classes the object was written under, from the held ledger: nothing for one
   /// not held, without a ledger, or before its seed. Waits as the ledger does.
   std::optional<ledger::HeldClasses> classes(const ObjectId&) const;
+  /// Whether its ledger ever named a class (HeldLedger::names_classes); false without one.
+  bool names_classes() const noexcept { return _ledger && _ledger->names_classes(); }
   /// A member's copy reads back and opens to its id. A blind store's is a
   /// whole record whose ciphertext is the recorded size: what it can tell
   /// with no key (the digest check is the caller's, held_digest).

@@ -1058,5 +1058,40 @@ TEST(StoreStoragePool, AReadErrorKeepsTheObject) {
   EXPECT_FALSE(pool->has(other_id));
 }
 
+// What a holder says of a copy it sends: the classes recorded, and where there is no record, its
+// stored kind's until a class was ever named here, and unknown from then, a restart included.
+TEST(StoreStoragePool, ACopySentSaysItsClasses) {
+  using ledger::HeldClasses;
+  using ledger::PutClasses;
+  StoreBed bed;
+  const auto state = bed.dir.path() / "state";
+  const auto disk = bed.dir.path() / "disk";
+  std::filesystem::create_directories(disk);
+  const auto node = NodeId::random();
+  const auto plain = pattern(4096, 1);
+  const auto classed = pattern(4097, 2);
+  const auto unrecorded = object_id(pattern(4098, 3));
+  const HeldClasses stored_kind{.unknown = false, .stored_kind = true, .names = {}};
+  const HeldClasses not_known{.unknown = true, .stored_kind = false, .names = {}};
+  const auto says = [](const StoragePool& pool, const ObjectId& id, const HeldClasses& classes) {
+    const auto out = pool.copy_classes(id);
+    return out.said == PutClasses::Said::holder && out.classes == classes;
+  };
+  {
+    auto pool = bed.pool(state, {{disk, 64 * mib}}, 500ms, node);
+    ASSERT_TRUE(test::wait_until([&] { return pool->held_view().identity.complete; }));
+    ASSERT_TRUE(pool->put(object_id(plain), plain, PutClasses::written("")));
+    EXPECT_TRUE(says(*pool, object_id(plain), stored_kind));
+    EXPECT_TRUE(says(*pool, unrecorded, stored_kind));
+    ASSERT_TRUE(pool->put(object_id(classed), classed, PutClasses::written("one")));
+    EXPECT_TRUE(says(*pool, object_id(classed), {.unknown = false, .stored_kind = false, .names = {"one"}}));
+    EXPECT_TRUE(says(*pool, object_id(plain), stored_kind));
+    EXPECT_TRUE(says(*pool, unrecorded, not_known));
+  }
+  auto pool = bed.pool(state, {{disk, 64 * mib}}, 500ms, node);
+  EXPECT_TRUE(says(*pool, object_id(classed), {.unknown = false, .stored_kind = false, .names = {"one"}}));
+  EXPECT_TRUE(says(*pool, unrecorded, not_known));
+}
+
 }  // namespace
 }  // namespace dagda::store

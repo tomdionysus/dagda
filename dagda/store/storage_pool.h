@@ -239,6 +239,10 @@ class DAGDA_EXPORT StoragePool final : public contract::ObjectStore {
   /// name, and unknown only when none of them knows. Nothing when none can say
   /// (LocalStore::classes).
   std::optional<ledger::HeldClasses> classes(const ObjectId& id) const;
+  /// What a copy sent of an object held here says of its classes. Where classes() cannot say (a ledger
+  /// not yet seeded, a file not yet recorded): of unknown class if an online backend's ledger ever
+  /// named one, else of its stored kind's, as every object then is. Waits as classes() does.
+  ledger::PutClasses copy_classes(const ObjectId& id) const;
   /// The record as held, unopened, from the first online backend holding it.
   /// Either role.
   std::optional<LocalStore::SealedObject> get_sealed(const ObjectId& id) const;
