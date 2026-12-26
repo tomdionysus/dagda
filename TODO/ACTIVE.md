@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 20:35Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 20:45Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -180,10 +180,19 @@ MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE
        `StoreStoragePool.EveryDiskThatHoldsAnObjectLearnsItsClasses`; `StoreRepair.TheSurveyTeachesEachHolderTheOthersClasses`.
    - *The trees for the next run:* green `bb119a04c` (`feature/cluster-merges` `faed18cb9`, origin; the test's brace mend in it is not yet
      compiled); red three, (d)'s tests without its code, `d1c2726f9`. Before a merged tree is shipped: `git merge-tree`'s exit code and `git diff --check`.
-   - *Then (e) and (f), placement and repair: read in the code, nothing written.* Proposed shape:
-     - The store is handed the domain's classes and which one the stored kind's is. One function answers what an object wants, {copies,
-       capability}, from its `HeldClasses`: the greatest count of its known classes; unknown, or a class the domain has not, is copied
-       as wanted and never dropped. With no classes given it is `replication`, as today.
+   - *Then (e) and (f), placement and repair: begun on `feature/class-placement`* (off `faed18cb9`; origin; build/wt-placement). **Nothing of
+     it is compiled.** Done: the survey keeps what each peer says of the classes of what this node lacks (`PeerDiff::classes`,
+     `joined_classes`, `PeerHolds::classes_of`), and `count_copies` takes a count for each object: red `ec642cd23` (2 cases,
+     `LedgerAvailability.TheSurveySaysTheClassesOfWhatOnlyPeersHold`, `.AnObjectIsShortOfCopiesByItsOwnCount`), code `ee2e0347e`.
+     `AvailabilityService` still counts by the one `replication`. Next: the rule below as a pure type of its own with its tests, then the store. The shape:
+     - The store is handed the domain's classes and which one the stored kind's is. One pure function answers what an object wants from
+       its `HeldClasses`: a list of {copies, capability}, and whether a surplus copy may be dropped. **An object of two
+       classes is held for each** (4g, 4.1): its owners are the union of each class's set. Classes needing the same
+       capability are one entry with the greatest count, since a rank by count would else give more owners than either asks.
+       Unknown, or a class the domain has not: the default count beside what is known, and never dropped.
+       With no classes given it is `replication`, as today.
+     - What a node is capable of comes from its record in the agreed list (4g 4.11), not from an advert; the store is handed a function
+       for it, as `ContextClassedObjects` is handed `Members`. Until the list serves it, every storing node has none.
      - Everything that reads `_options.replication` for an object asks it: `ranked` (the rank order depends on the count, so every node
        must reach the same one), `write_placement`, `replication_set`, `should_own`, `logical_capacity`, `run_write`'s target (a class
        wanting more than `replication` is today not written past the set), and repair's `settled_by_holdings`, `push_some`, `holder_of`.
@@ -193,7 +202,7 @@ MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE
        here", drops it today): `PeerHolds` keeps it for objects not of the stored kind's class alone.
      - `count_copies` (`ledger/availability.cpp`) judges `below` by one count for all objects: it needs the object's own.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
-     a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
+     a node lacking the capability is never sent a copy; two classes of one capability, the greater count, and of two capabilities, each its own set; unknown class never removed;
      a pull asks before it moves bytes.
 6. Steps 6 to 12, in this order: step 6; **step 7's declaration and CONTROL references** (LDC, 2026-12-26: before the
    administrators' adapter, whose takers are stood down while the forge is live; the maintainer: the forge's root fix
