@@ -35,11 +35,25 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
 - Two lists, not one list of ids with kinds: an id named as the wrong kind would otherwise be looked for in the wrong store,
   and the two are counted, claimed and collected apart already.
 - The space's own tree nodes are never named by a value; the tree adds them itself.
-- The space's options gain one flag, `values_say_references`, false unless given, recorded in the head. Opened with another
-  setting, the space is refused by name. An existing space is turned on by one decided or merged commit that changes the
-  record, once every member runs a build that knows it; it is never turned off again, since a value written while it was
-  off may name what it did not say. **Before it is turned on, every value already in the space must be one whose codec says
-  its references**: the check reads the values as they decode now, not what was reported when they were written.
+- **The option is what the build can do; the head alone holds the state** (Ilmarinen, 2026-12-26: a node restarted with the
+  option on would otherwise meet a head that says off, and no cluster could be turned on node by node). `values_say_references`
+  in the space's options: this build's codec can say them. One commit turns the head on, made by a build that can. From then
+  a build that cannot is refused the space by name; one that can opens it on or off. It is never turned off again. No member
+  need be present for it: one that was away on an older build is refused when it returns, as any other is.
+- **A value may say that it cannot name everything.** `TreeValues` gains `says_all(value)`, true unless overridden. Turning
+  the head on is refused, naming the first such key. After it is on, a commit that writes such a value is refused; one that
+  arrives by a merge is not (a merge never fails for its data), and while any standing head holds one the space counts as
+  undeclared: all it claims stays pinned, its status names the key, and rewriting the value ends that. The answer is kept
+  with the census of each tree node, so asking it is not a walk.
+- **A hold, for a running reader or writer.** An operation opens one on the space and drops it at its end (its destructor
+  does). It holds what the head it was opened on names, and every id put or fetched under it, both kinds. It is this node's
+  memory alone: no message to take one, and a restart ends it with the operation it was for. Asked whether it holds a
+  reference, a member counts its holds; the same node's own sweeps skip what they hold, DATA and CONTROL.
+  - Why a writer needs it and no window does: a writer is told X is already stored; the value that named X is replaced a
+    minute later; the window runs out; the writer's commit then names an object that is gone. The put was before the
+    replacement, so the age it renewed says nothing.
+  - An object put again after its last value was replaced counts as never named: the whole grace.
+  - DATA on other nodes is kept by the grace, not by the hold: the shorter wait is for CONTROL only, and only it asks the members.
 - `references()` and `shape()` must agree for the same value; a commit whose value says one and whose leaf reads as the
   other is refused, so that a codec's mistake is found at the write and not by the collector.
 
@@ -52,13 +66,19 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
 4. Two heads standing in a declared space: what either names stays.
 5. A declared space's value names a CONTROL object, inline, in a child record and in a spill: it survives the grace; the
    value stops naming it and it goes. With the CONTROL list ignored, the first half fails.
-6. A codec whose `references()` and `shape()` differ over a CONTROL id: the commit is refused, naming the key.
+6. A value that cannot name everything: turning the head on is refused, naming its key; arriving by a merge after it is on,
+   nothing the space claims is collected until it is rewritten, and then what is unnamed goes.
+7. A reader's hold on a replaced head, on another member, past the window: the CONTROL object stays; the hold dropped, it goes.
+8. A writer under a hold puts bytes already stored, their value is replaced, the window passes: its commit finds them there.
+   Without the hold the case fails. The same bytes put after the replacement, no hold: kept for the whole grace.
+9. A cluster turned on node by node: builds that can and cannot, the head off; on; then the one that cannot is refused by name.
+10. A codec whose `references()` and `shape()` differ over a CONTROL id: the commit is refused, naming the key.
 
 ## Dependants (swept 2026-12-13, read only)
 
 | Dependant | Objects named outside register refs | Today | What it does |
 |---|---|---|---|
-| Ilmarinen (develop 2a4dd37) | Shard space (`repo/shard.cpp:61-99`, `references()` returns `{}` at :81-85): pack index, midx, reach index (CONTROL); LFS pieces (DATA); pack extents listed only inside the pack index's bytes (`git/pack_index.cpp:69-97`) | Held by each commit's `introduced()` claim (`shard.cpp:426-444`) and `ControlClaims` (every_node, never released, `repo/control_claims.h`) | Fills `references()` with the index, midx, reach index, LFS pieces and every pack extent directly; then declares; then AddPack's explicit claims go (the old ones are released once every node runs it). Its 0.2.0. |
+| Ilmarinen (develop 2a4dd37) | Shard space (`repo/shard.cpp:61-99`, `references()` returns `{}` at :81-85): pack index, midx, reach index (CONTROL); LFS pieces (DATA); pack extents listed only inside the pack index's bytes (`git/pack_index.cpp:69-97`) | Held by each commit's `introduced()` claim (`shard.cpp:426-444`) and `ControlClaims` (every_node, never released, `repo/control_claims.h`) | Fills `references()` with the index, midx, reach index, LFS pieces and every pack extent directly; rewrites each present pack's old entry with its extents as child records (an old entry names only the index; `says_all` is false for it); then declares; then AddPack's explicit claims go (the old ones are released once every node runs it). Its 0.2.0. |
 | Macha (feature/stack-config 585622f3) | Its own metadata replica, not a Dagda head space: extents, namespace nodes, tombstone batches, catalogue shards | Its own `ReachabilityProvider` (`src/ledger/macha_reachability.hpp:46-73`), registered per domain | Nothing: the union keeps what either provider names. |
 | Tir ML | Chunk ids in `ChunkedRecord` bytes, every one also in refs; every v1 `LatestRecord` put also named its id in refs (0f5d833 to 4b5f4bc, the coordinator) | Register refs | Nothing. |
 | Aonbharr | Content and gzip ids, every one in refs | Register refs | Nothing. |

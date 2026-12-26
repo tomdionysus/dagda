@@ -159,7 +159,7 @@ announcement waits for fresh yeses.
    goes "ahead of 0.2.0"); the adapter; the rest of step 7; then 8 to 12. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
    4g's entries 89 to 119 are read (2026-12-26). When the base is on a Dannan carrying `dannan/cluster/reason.h`, replace the
    look-alike `Refusal` and `Absence` by `using`.
-   - **The declaration's shape is in that file, "The shape"** (2026-12-26, Dagda's; sent to Ilmarinen for its view before the code).
+   - **The declaration's shape is in that file, "The shape"** (2026-12-26, Dagda's; mended on Ilmarinen's answer the same day: `says_all`, the head alone holds the state, holds for readers and writers).
    - **Step 7 carries the head spaces' declaration** (`2026-12-13-space-reachability.md`): nothing of it is written on any
      branch. A hole in it (Ilmarinen, 2026-12-26; confirmed by reading): `TreeReferences`, `TreeRecordShape` and
      `TreeRecords::child_data` (`heads/tree.h:211-251`) say DATA ids only, so a value cannot say which CONTROL objects it
@@ -1541,6 +1541,12 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **A running reader's or writer's hold counts as a reference in a member's answer (2026-12-26, Dagda's, on Ilmarinen's facts).**
+  A clone reads for up to 6 h and cannot retry once bytes went out; a push names its objects up to 1 h after it put them. The
+  sooner collection asks each member whether it holds a reference, so the hold is part of that answer; without it the ruling's
+  condition would be met while an operation still used the object. In memory, one node's, no round trip.
+- **A space's declaration is the head's state; the option is only what the build can do (2026-12-26, Dagda's, on Ilmarinen's question).**
+  Otherwise no cluster could be turned on without stopping every node at once.
 - **Superseded CONTROL objects go sooner than the grace (the maintainer through LDC, 2026-12-26): "Sooner, as proposed".**
   Both must hold: a commit replaced or removed the value that named the object, and every member has answered that it holds no
   reference or was retired. Then only the collector's retry window. Never named, or any member unheard: the 30-day grace.
