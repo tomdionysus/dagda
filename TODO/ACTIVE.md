@@ -1748,6 +1748,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+### Device admission has one time over the credit and the slot, and it is required (Dagda, 2026-12-26)
+Contract 10's `Devices::admit_data` always takes a wait, fixed once at the call: the device slot gets what the credit left of it. `Objects::cache_local` takes a deadline.
+Why: "All calls are bounded as per the laws" (the maintainer), and a wait counted twice, or re-armed by any release, is no bound.
+
 ### A version kept out of a space is shown beside the key, never among its versions (Dagda, 2026-12-26)
 4g 4.10 puts the marks `late` and `clock_out_of_bounds` on each version of a keep-both key at a read. The marked versions are in no head but in this node's batch of
 late data, so contract 10 gives them in a list of their own. Why: a host's merge must give the same bytes on every node, and a mark on a version in the head would depend
