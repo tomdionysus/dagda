@@ -217,6 +217,9 @@ struct DAGDA_EXPORT TreeRecordShape {
   // The root of the value's spill, the third kind of child: records of its own kept
   // out of the leaf, whose references the spill's leaves say (TreeRecords::spill_shape).
   std::optional<ObjectId> spill;
+  // CONTROL objects the value names in its leaf. The tree's own nodes, `child_root` and
+  // `spill` among them, are never listed: the tree knows those itself.
+  std::vector<ObjectId> control;
 };
 
 // What a tree needs to know of a leaf record's value whatever its type. A record
@@ -232,6 +235,11 @@ class DAGDA_EXPORT TreeRecords {
   // of the record) and the DATA it names, if it names any.
   virtual std::span<const uint8_t> child_boundary(std::span<const uint8_t> record) const = 0;
   virtual std::optional<ObjectId> child_data(std::span<const uint8_t> record) const = 0;
+  // The CONTROL object a child record names, if it names any; none unless overridden.
+  virtual std::optional<ObjectId> child_control(std::span<const uint8_t> record) const {
+    (void)record;
+    return std::nullopt;
+  }
   // Steps over one record of a spill leaf and says what it references; `spill` and
   // `child_root` stay empty. Only a form that spills is asked. Throws DecodeError.
   virtual TreeRecordShape spill_shape(dannan::net::Reader& record) const {
@@ -248,6 +256,10 @@ struct DAGDA_EXPORT TreeReferences {
   std::vector<ObjectId> children;
   // How many child records it has, whether or not each names DATA.
   uint64_t items = 0;
+  // CONTROL objects the value names, wherever its records lie: in its leaf, its child
+  // sequence or its spill. Never a node of the tree. What the leaf and the child records
+  // say (TreeRecordShape::control, TreeRecords::child_control) must be the same set.
+  std::vector<ObjectId> control;
 };
 
 // The value codec: the owner's half of a leaf record.
@@ -277,10 +289,13 @@ struct DAGDA_EXPORT TreeStats {
   size_t depth = 0;
 };
 
-// One direct child of a tree node: another tree node or a DATA object.
+// One direct child of a tree node: another tree node, a DATA object, or a CONTROL
+// object that a value names.
 struct DAGDA_EXPORT TreeNodeChild {
   bool data = false;
   ObjectId id{};
+  // A CONTROL object a value names. It is not a node of the tree: nothing walks into it.
+  bool named = false;
   auto operator<=>(const TreeNodeChild&) const = default;
 };
 
