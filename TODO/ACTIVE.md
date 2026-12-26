@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 18:05Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 18:15Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -34,17 +34,23 @@ announcement waits for fresh yeses. Dagda holds no claim on the Pis at this mome
      `probe_on`); no answer leaves the debt owed and sends nothing. Red first, on the unmended store.
      Prompt replication (3067) reads silence the same way; a put it sends in vain fails and is retried, so it is to
      be judged by itself, after.
-     NEXT: build node C's cores are reserved for this about 19:16Z (`claim-board wait`, task of this session). The base with
+     RUNNING since 18:01Z on build node C (claim held, 2 cores, one background job): `hdr.sh`, then `step2.sh`. The base with
      the new test is ALREADY copied over `/root/dagda-base/src` (the diagnostic copy is gone; sums compared). Then:
      `/root/dagda-base/hdr.sh` (syntax check of the header's third revision; `hdr.exit`, `hdr.log`) and
      `/root/dagda-base/step2.sh '<filter>'` (build -j2, then the filter; `step2.exit`, `step2-build.log`,
      `step2-run.log`). Filter: the new `DistributedStore` case, the two SimStore cases above, `StoreMessages.*`, and
      the two calls-to-a-node-that-is-down cases at `sim_store_test.cpp:1068` and `1106`. Red expected on the new case
      only. Then mend, green, commit, push the base, tell LDC.
-- **The merge list, ahead of the run.** `build/wt-merges` (`feature/cluster-merges`, from the base's `06057ff60`, LOCAL):
-  own-reads and claim-stripes merged clean (`029eac3f3`); the merge of background-share is IN PROGRESS, conflicts in
-  `CHANGELOG.md` and `dagda/node.cpp`; then space-founding (`dagda/node.cpp`). None of it compiled. When the base is
-  green, merge the base into it and carry the base forward to it; the suite once there.
+- **The merge list, ahead of the run: all four MERGED, never compiled.** `build/wt-merges` (`feature/cluster-merges`,
+  LOCAL, `bf935967f`): own-reads, claim-stripes, background-share, space-founding. The conflicts were text and one
+  registration line; the founding act's messages, which had bare numbers 779 and 780, now have types by name
+  (`dagda/founding`, `dagda/founding_reply`), with the messages test covering them. When the base is green, merge it in,
+  carry the base forward to it, the suite once.
+- **Owed to Mimir:** `feature/cluster-contract` does not compile on Dannan's `feature/contract-2` (0f5528ce):
+  `dagda_owners_first` is gone there. The base has the named owner already. Merge the base into the contract branch
+  once green, push, tell Mimir. The base has not been built against `feature/contract-2` itself.
+- `build/wt-read-0.5.0` and `build/wt-read-0.6.1` are detached worktrees of the two tags, for reading; remove at the end
+  of the found-over work.
 - **The header's third revision.** `build/wt-contract` (`feature/cluster-contract`), written, UNCOMMITTED, not yet
   compiled (staged as `/root/dagda-base/hdr`): `BroughtHead`, `BroughtMerged`, `LateDataPort::read_head` and
   `merge_head`; `EntryVersion`, `Covering` (`cannot_say`, `covers`, `does_not_cover`), `VersionedRead`,
@@ -95,7 +101,7 @@ the stop: the law text; Ilmarinen's held-token question; `durable` after a clean
 - Dagda waits on Dannan: the asynchronous `UserStore`; the 4.7 model
   (step 12 only) and its result for entry 92; `registers.h`'s final shape; whether Dannan at Macha's pin opens over a
   binding file. On LDC: Lugh's view of the UserStore
-  adapter, and whether an administrator's removal is final.
+  adapter.
 - Entry 110, ANSWERED to Dannan 2026-12-26 (LDC to be told): yes for a restored member, with three collisions. (1)
   Stores found whole and carried (4.8): their contents count as state in a close only where the opening has no
   deciding half without them, and a removal's record is not dropped between the decision that ends a seat and the end
@@ -1423,6 +1429,31 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **Removing an administrator is FINAL (the maintainer through LDC, 2026-12-26, 18:05Z).** One record per administrator
+  under a random id; a removal beats any later edit of that id; adding the person again makes a new id; other edits
+  stay later write wins. Dagda's shape for it: `tombstone_wins` with `TombstonePolicy::never`, which exist. Markers are
+  kept for good because one dropped at 30 days would let a longer-absent node bring the person back; the growth is one
+  small record per administrator removed.
+- **The found-over's kept copy: Macha's three conditions accepted (2026-12-26; by reading, nothing run; step 11).**
+  (1) While the copy exists a node frees no object its kept ledgers name, by collection, delete or repair's drop,
+  from the act on; kept ledgers that cannot be read free nothing; objects written since are collected as usual; status
+  shows the bytes held and an operator ends the copy. NOT BUILT, tests first. (2) Room checked first and refused by
+  name before anything is written; copied, flushed, read back against the source before the new build opens the store;
+  Macha's files in the same copy. (3) No number twice: the revert puts an empty `author-chain-broken` in each
+  directory under `heads/` before the old build starts; read at both tags (0.5.0 `heads/replica.cpp:423`, 0.6.1
+  `:425`), each takes a new random author from one. The host's own counters are the host's. Object seals draw random
+  nonces, so a restored copy repeats none (`store/sealing.h:50`).
+- **A brought write below the frontier beside an OLDER held write: "the cluster never saw it" is right in the ordinary
+  later-write-wins case, wrong in three (answered to LDC for Lir, 2026-12-26).** (a) the older write was itself put
+  back with `below_frontier_too`; (b) the set was re-formed with a loss or restored from an older copy; (c) a keep-both
+  space, judged by what the head has incorporated. It rests on every new write being stamped above the dropped
+  frontier, a slow clock included: STEP 6 MUST TEST THAT.
+- **A removed key and one never held (Ilmarinen, 2026-12-26):** `EntryVersions::read` answers the first with its
+  `tombstone` flag and a named version while the marker lives, the second with no value and an unnamed version; after
+  the marker's drop they are alike. No change to the header needed.
+- **Nothing is built on 4.7 until Dannan writes again (Dannan, 2026-12-26).** Its model breaks at the accept at the
+  ballot floor (mend found) and in three deeper traces being read. Holds step 12 only.
+
 - **An entry's version answers one of three, and the default proves nothing (Dagda, 2026-12-26, entry 115; declared in
   the header's third revision, for the hosts' reading).** `cannot_say` is the zero value; a key with neither value nor
   marker is `cannot_say`; the version is opaque, bounded, and of the key's whole entry. A keep-both space is judged by
@@ -1434,8 +1465,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 - **The administrators' store adapter has five takers** (LDC, 2026-12-26: Lir, Kvasir, Mimir, Ilmarinen, Manannan), so
   it is built after step 6: one record per administrator under a random id, with room for a removal marker.
-  Break-glass stays local to each node and outside it. OPEN with the maintainer through LDC: whether removing an
-  administrator is final against a later edit made on a cut-off side; the shape assumes neither.
+  Break-glass stays local to each node and outside it.
 
 - **The header's third revision is accepted by LDC, and Lir's administrators live in a merged space, later write
   wins (LDC, 2026-12-26).** Dannan extends `UserStore` in its kit; Dagda's adapter for it comes after step 6, on three
