@@ -21,12 +21,12 @@ announcement waits for fresh yeses. Dagda holds no claim on the Pis; it is in li
   1201 (with `kept = max(1, set.size())`: floor 1 for persisted, `min(options.spread, kept)` when a spread is named,
   else `kept / 2 + 1`). Waiting in line for build node C, where the build tree is (`/root/dagda-base`, `step2.sh '<filter>'`:
   build -j2, then the filter; `step2.exit`, `step2-build.log`, `step2-run.log`; its source is the base `da2dbe748`).
-- **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `da2dbe748`,
-  origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
+- **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `9be0d0af2`
+  (`da2dbe748` and one line of docs), origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
 - **The merge list: all four MERGED, never compiled.** `build/wt-merges` (`feature/cluster-merges`, LOCAL,
-  `bf935967f`): own-reads, claim-stripes, background-share, space-founding. The conflicts were text and one
+  `1ef3616ee`): own-reads, claim-stripes, background-share, space-founding. The conflicts were text and one
   registration line; the founding act's messages have types by name (`dagda/founding`, `dagda/founding_reply`), with the
-  messages test covering them. The base's four commits since (`d79377630` to `da2dbe748`) are to be merged in first.
+  messages test covering them. The base is merged in as `1ef3616ee`, cleanly.
 - `feature/cluster-contract` `1f0584be5` (origin and forge): the base plus the header's third revision (`d3f71d763`).
   Not built against Dannan's `feature/contract-2`.
 - `build/wt-read-0.5.0` and `build/wt-read-0.6.1` are detached worktrees of the two tags, for reading; remove at the end
@@ -35,7 +35,7 @@ announcement waits for fresh yeses. Dagda holds no claim on the Pis; it is in li
 **Next, in order.**
 1. Step 3's red run: `--gtest_filter='ContextClassedObjects.*:DistributedStore.AReplicatedWriteThatNamesItsSpread*:DistributedStore.ASpreadAboveTheCopiesKept*'`,
    16 expected, red on assertions; the mend; green; commit; push; tell LDC.
-2. The merge list: the base merged in, compiled, the base carried forward to it, the suite once; tell LDC, and Ath
+2. The merge list: compiled, the base carried forward to it, the suite once; tell LDC, and Ath
    through LDC how a host learns of each own-reads exception.
 3. Code for the header's late data and entry versions comes with step 9 and step 6.
 4. Step 4, the read's four answers. Today the read asks only the nodes present (`fetch_next`, near
@@ -44,6 +44,11 @@ announcement waits for fresh yeses. Dagda holds no claim on the Pis; it is in li
    identities, not a count; `none` only when every member that may hold the class answered absent and no reference
    Dagda holds names it; `named_and_gone` when a reference does (the seam is `StoragePool::ClaimCheck`,
    `storage_pool.h:181`); otherwise `copies_unreachable`, naming the unheard. Tests first.
+   Read at `9be0d0af2`: who said absent is known in `fetched` (`distributed_store.cpp:3554`, a 404) and folded there into
+   `asked` and `all_absent`; `SharedFetch` is to keep the set of ids instead, handed out through `finish_fetch` to every
+   waiter. The conclusion at 3486 stays as `FetchAnswer` is (hosts on contract 9 read it); the classed read judges the
+   set against the members. A node outside `candidates` (down, forgotten for its silence) is never in the set, which is
+   the point: it is named as unheard.
 5. Steps 5 to 12. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
    4g's entries 89 to 119 are read (2026-12-26). When the base is on a Dannan carrying `dannan/cluster/reason.h`, replace the
    look-alike `Refusal` and `Absence` by `using`.
