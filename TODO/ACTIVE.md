@@ -6,12 +6,18 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 20:10Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 20:15Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
 maintainer directly. The release of it is Dagda 0.9.0, contract version 10, the one release; every tag, bump or
 announcement waits for fresh yeses.
+
+**Next, in order.** (1) When build node D's compile ends: mend, release `objects5c`. (2) When build node C's `run45` ends: check counts 32, 31, 52 and
+the suite, release `step4`, record, tell LDC and (through LDC) Ath. (3) Run 5c on build node C's tree: red one, red two, green. (4) Step 5 (d), (e),
+(f), then tell every host. (5) Header revision four with the seven host questions. (6) Step 6, then step 7's declaration. On "FORGE
+MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE MENDED"; Dannan for the several-keys model
+(step 12 only) and the asynchronous UserStore. Ilmarinen has the declaration's shape and is asked for nothing.
 
 **In progress.**
 - **Step 3, write level and evidence: DONE at `523e1b6bd`** (`feature/write-level`, `build/wt-writelevel`), 77 of 77
@@ -150,7 +156,16 @@ announcement waits for fresh yeses.
        `.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`, `.APromptCopySaysEveryClassTheCopyHereIsHeldUnder`,
        `.ACopyPromotedFromTheCacheDoesNotLoseThatItHadAClass` (its part where no class was ever named passes by nature in red).
        `replicate_all` has no case: it is a host's unclassed write, not a holder's copy.
-   - *Then:* placement and repair.
+   - *Then (d), read and designed, nothing written* (build/wt-classes lines). `ledger/availability.cpp:72-79` drops a difference where both
+     sides hold the id; the peer's value is in it. `survey_by_diff` gains a callback given the id and the peer's
+     classes (the decoder is private to `held_ledger.cpp:52`: give it a public static), called as the diff runs, never kept
+     in a list: after a first founding there may be one for every object. `store/availability.cpp:198` passes one that calls
+     `HeldLedger::learn` on the backends that hold it, whether or not the object is referenced. Each side learns from the
+     other in its own survey, names added and unknown ended by a side that knows, so the two values meet and the
+     difference ends; both unknown is no difference. Tests, red first: two nodes with different classes both end with the
+     union and the next diff is empty; unknown here and known there ends known; unknown on both stays unknown; such an
+     id is in neither `lacks` nor `holds`.
+   - *Then (e) and (f):* placement and repair.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
      a pull asks before it moves bytes.
