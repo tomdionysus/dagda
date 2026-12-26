@@ -168,6 +168,37 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
     answer.** A reader (a background agent) is checking all 51 against the half and the review, writing
     `build/scratch/4g-check.md` in the main checkout; its findings are read and judged by Dagda before anything
     is sent, an objection only where the schedule or the contradiction is shown.
+    **State at 17:20Z (after the above).** LDC relayed the maintainer's four answers and the hosts' corrections
+    to `context_v10.h`; all answered in one message (nothing for the maintainer). **Owed by Dagda now:**
+    (i) **the header's second revision** on `feature/cluster-contract` (after the base build frees the cores; one
+    syntax-only compile on the claimed Pi; then tell LDC the commit and sha256), eleven items:
+    1. `LateDataPort`: a paged list of a batch's register keys by token, each with its `BroughtStanding` as this
+       node knows it and whether the brought side is a removal (Manannan, Lir, Lugh).
+    2. `HandoverRead`, for a key: each side's `heads::Register` as written (value, refs, original stamp, node,
+       tombstone) and which the space's rule puts first (Lir a, b).
+    3. `LateDataPort`: keep one brought key as written (its own stamp, writer, dot; the ordinary merge; a removal
+       the cluster saw stands and the answer says so; below the frontier only at the host's word) (Lir c).
+    4. `DomainSettings::classes` may be empty: no object write, `no_such_class` (Lugh).
+    5. Fixed domains (P8 ruled): declared by the system at start, never by `make()`; a look-up by name; `DomainEntry`
+       says fixed; until the decided identity reaches a node its writes are refused `no_entry` naming it.
+    6. `SpaceOpened::why` for not founded carries the founding command (wording, at step 11) (Lir).
+    7. `DomainAnswer` and `DomainSpaceOpened`: "not known decided" where a deadline passed with the change sent;
+       the same call is safe to repeat (Kvasir).
+    8. Step 6's header, not this revision: the merged commit's level and count (sought, reached, holders) and a
+       wait on a version's spread, which is the retry that keeps its stamp (Aonbharr, Louhi).
+    9. `ClassedWrite`: the count a write seeks (nought: the class's), never above the class's copies (Aonbharr).
+    10. `ClassedObjects::ensure_local` for a class, with the four answers (Ilmarinen).
+    11. `SpreadEvidence`: `spread_sought` is bounded by the members that may hold the class, in reach or not, and
+        that count stands beside it (Ilmarinen; rule 1).
+    (ii) **tell Dannan** two changed sentences of Dagda's half: the removal marker's drop (decision below) and
+    `no_entry` as the name for a fixed domain whose identity has not arrived.
+    (iii) Step 3's tests change before they are committed: a node alone (one member) seeks 1 and is not short;
+    the short case is a known member that is down (two nodes, the peer stopped: sought 2, reached 1, short, at
+    once); a domain with no classes answers `no_such_class`; a write naming its own count.
+    Answers given that bind later steps: final "not found" only when no member holds it or a reference Dagda
+    holds (a path only the host knows is no reference); `options_differ` is step 10 for a decided space (the
+    birth entry) and step 9 for a merged one (late data), not step 6; a Dagda decided space is one set with no
+    slot count (Epona); large-object uploads are in no step and stay after 0.9.0 unless a port needs them.
     **Step 3 in hand (worktree `build/wt-writelevel`, branch `feature/write-level` off the base at 0ac9744ba).
     WRITTEN, NOT COMMITTED, NOT COMPILED: `dagda/classed_objects.h` and `dagda/classed_objects.cpp`, the
     skeleton (`write` posts empty evidence to the caller's executor; `read` refuses another domain `no_entry`,
@@ -1287,6 +1318,42 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### The 4f line is 0.9.0, the one release (the maintainer through LDC, 2026-12-26)
+
+"4f line replaces them": there is no separate Dagda 0.9.0 or Dannan 0.16.0 before the cluster design; hosts ship
+once on contract 2. Dagda's release of the design is 0.9.0, contract version 10 (LDC's reading, confirmed by
+Dagda): what develop and the stack branch hold, build order steps 1 to 12, layout v20 (step 6's own act) and P0
+stages 2 to 4 (step 7). The base (`feature/cluster-base`) is only the base. The tag waits for fresh yeses.
+
+### The found-over revert (the maintainer through LDC, 2026-12-26)
+
+"Acceptable, keep newer aside": the revert sets aside by rename what was written since the act and is possible
+until the separate layout v20 move. Proof on a copy first; the maintainer's yes before each live act; every
+node reverts or none.
+
+### A fixed domain declared while cut off is refused by name (the maintainer through LDC, 2026-12-26; P8)
+
+Until the decided identity of a fixed domain reaches a node, the node takes no write in it and refuses by name.
+Reason: two cut-off members must never make one fixed domain as two. Dagda proposes `no_entry`, naming the
+domain; the sentence is Dannan's.
+
+### A merged removal's marker goes when every member holds it, or at the window, whichever is first (Dagda, 2026-12-26)
+
+Dagda's half had it dropped by age alone (cell B3). Mimir's rate limiter (keys that end a minute after they are
+made, 1,000 a second) would keep about 2.6 billion markers on a healthy cluster: growth at the write rate times
+the window with nothing wrong, a fault of Dagda's own design. The rule: the marker goes at the earlier of (a)
+every member of the set has merged past it or been retired, the shape of R16 and R17 and what the released code
+does for keep-both spaces (register_map.cpp:1581), and (b) the space's window, which keeps one absent member from
+holding markers for ever (rule 6). The dropped frontier moves at either drop, merges as the greater, and is the
+one position a host reads to learn a removal can no longer be lost. Built in step 6.
+
+### A write's spread is bounded by the members that may hold its class (Dagda, 2026-12-26; rule 1)
+
+`spread_sought` is the lesser of the count asked (the class's spread, or the write's own) and the members of the
+agreed list that may hold the class, in reach or not; that member count is reported beside it. Reason: a cluster
+of one member with spread 2 would report every write short for ever, a shortfall repair can never pay (Ilmarinen
+would never repack); three members with two down are short, truly. Repair's wanted copies are bounded the same.
 
 - **The move to layout v20 is its own step after the founding (Dagda, 2026-12-26; LDC told).** Reason: Dagda 0.5.0
   (Macha's pin) refuses a state whose `storage-layout` is not exactly v19, and never lists unknown names at the top
