@@ -315,8 +315,9 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
       timing("read", size.value_or(0));
       if (!size) {
         pool->give(std::move(payload));
-        return every_backend && _data.every_backend_online() ? Handled::failed(404, "not_found", "object not found")
-                                                             : Handled::failed(503, "storage_unavailable", "object not found on the backends online");
+        if (!every_backend || !_data.every_backend_online()) return Handled::failed(503, "storage_unavailable", "object not found on the backends online");
+        // The status is the answer; the code says as well whether this node owes the object.
+        return Handled::failed(404, _claims.retained(contract::RetentionClass::data, id) ? message::not_found_claimed : "not_found", "object not found");
       }
       _activity.note(frame, *size);
       return reply(message::object_reply, std::move(payload));
