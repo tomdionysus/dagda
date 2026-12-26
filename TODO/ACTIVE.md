@@ -153,14 +153,30 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
     **Refusal names (settled with Dannan, 16:10Z):** `no_entry` (names the domain) and `no_such_class` (names the
     class) are taken as spelled, Dagda's half alone, numbers 28 and 29 in `dannan/cluster/reason.h`, in 4g's list.
     The header's `DomainSpaceOpened` already names `no_entry`.
-    **Owed to Dannan when 4g's sentences arrive:** check them against the half, and four sentences on 4.7 by
-    Dagda's engine: (1) a removal's record is dropped only when each member holds it, stands past it, or stands
-    at both floors covering it; (2) a key an offer reads and does not change is a key of the offer, taken under
-    the offer's ballot with value and count unchanged; (3) rule (a) also holds where a member read holds a value
-    naming the offer as one it came through; (4) a learning raises the member's promise at each key where it
-    lands to the offer's ballot. Say which is wrong, if any.
-    **Step 3 in hand (worktree `build/wt-writelevel`, branch `feature/write-level` off the base at 0ac9744ba;
-    NOTHING WRITTEN YET).** Design, from 4f 3.4 and the header:
+    **State at 16:45Z (resume here, after the above).** The base build still runs under the same claim.
+    **Draft 4g arrived from Dannan, for Dagda first** (`../dannan/build/cluster-design-draft4g-2026-12-26.md`,
+    sha256 0cbfdbd62f7a5f7b; the changed sentences alone in `../dannan/build/draft4g-changes.md`, sha256
+    b773e2f56b64dee6, 51 entries, OLD and NEW). Dannan asks an objection or "none" on the sentences, with the
+    corrected wording where one is wrong; above all entry 23 (4f's "Holding nothing at the key, with a floor at
+    or above the record's count, is not a telling" gives way to mend A) and entry 25 (P2 and P5 joined into one
+    passage); entries 35 to 38 (both floors for the drop of a removal's record), 39 (a key read and not changed
+    is a key of the offer), 40 (rule (a) also by a value naming the offer), 41 (a learning raises the member's
+    promise), 43 to 46 (the starts rule and its gap), 47 (the two refusal names), 48 and 49. Dannan sends the
+    sentences to LDC for the hosts only after Dagda answers. **Answered already (one message):** Dagda's engine
+    does none of 35, 39, 40, 41 today, since nothing of the decided engine at a member exists here (steps 10 and
+    12); they are built as 4.7 says, against the model's four deliberate breaks. **Still owed: the entry-by-entry
+    answer.** A reader (a background agent) is checking all 51 against the half and the review, writing
+    `build/scratch/4g-check.md` in the main checkout; its findings are read and judged by Dagda before anything
+    is sent, an objection only where the schedule or the contradiction is shown.
+    **Step 3 in hand (worktree `build/wt-writelevel`, branch `feature/write-level` off the base at 0ac9744ba).
+    WRITTEN, NOT COMMITTED, NOT COMPILED: `dagda/classed_objects.h` and `dagda/classed_objects.cpp`, the
+    skeleton (`write` posts empty evidence to the caller's executor; `read` refuses another domain `no_entry`,
+    otherwise found or `copies_unreachable` with `unheard` the read's `given_up`; `class_of` finds a class by
+    name, the first for an empty name; the constructor throws for no classes). STILL TO WRITE for commit 1: the
+    two lines in `dagda/CMakeLists.txt` and `dagda/test/CMakeLists.txt`, `WriteOptions::spread` (unused), the
+    test file below, the one store test. Check before use: `domain::to_string` is at `dagda/domain/domain_id.h:33`
+    (confirm its argument), and the field names of `ObjectRead`, `SpreadEvidence` and `Refusal` in
+    `dagda/context_v10.h:86-122`.** Design, from 4f 3.4 and the header:
     - New files only until the merge list is done (`node.cpp` is where two merges conflict): `dagda/classed_objects.h`
       and `.cpp`, class `v10::ContextClassedObjects final : public ClassedObjects`, handed `Context::Objects&`, this
       node's id, the node's one domain and its classes (the first the default); added to `dagda/CMakeLists.txt`.
