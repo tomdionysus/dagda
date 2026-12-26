@@ -84,7 +84,7 @@ for a read; that merged data needs no founding; that one place decides whether a
 the stop: the law text; Ilmarinen's held-token question; `durable` after a clean stop.
 
 **Who waits on what.**
-- **OWED TO DANNAN, SENT TWICE AND NOT CONFIRMED (2026-12-26; its socket timed out): send again.** (a) Its narrowing of
+- **ANSWERED TO DANNAN (2026-12-26, delivered at the third send); its reply is waited on.** (a) Its narrowing of
   118 holds if "no formation has opened the set since the new founding" is a decided record the opener reads, never
   silence, and if a set none of the named nodes holds is never opened empty silently (marked, so that the adopter's
   arrival is a hand-over the host is told of). (b) 115: `RegisterMap::get_register` gives stamp, writer, dot and the
