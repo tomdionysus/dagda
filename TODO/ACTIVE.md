@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 23:27Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 23:46Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -33,10 +33,10 @@ green 5 of 5, then the founding and node suites with only the lone-genesis case 
 
 **No CLEAR** (the maintainer through LDC, 22:50Z: "No need for CLEAR. Dannan, Dagda and Ilmarinen are to continue until there is no work to do."). The
 branches are still to be pushed to both remotes.
-**Bounded calls: written on feature/bounded-calls (build/wt-boundcalls, tip `7a8bb481c`, local), nothing compiled or run.** `runbound.sh` was rebuilt on whole trees, one per commit
+**Bounded calls: written on feature/bounded-calls (build/wt-boundcalls, tip `777fe8e94`, local), nothing compiled or run.** `runbound.sh` was rebuilt on whole trees, one per commit
 with the held-ledger mend carried in, because its partial tars were cut from `faed18cb9` and would not fit build node C's older tree. It needs `runfound.exit`. In turn: `StoreCallBound*` red
-12 of 12; the margin red 2 (the 12 pass beside it); the options red 1 (the margin's 2 pass); the dropped forms red 1; a write cancelled in the queue red 1 (all others pass); then all green
-and the store, context and simulation suites. The details and what is owed are in its block below.
+12 of 12; the margin red 2 (the 12 pass beside it); the options red 1 (the margin's 2 pass); the dropped forms red 1; a write cancelled in the queue red 1 (all others pass); the device admission red 2; the classed
+reads red 1; then all green, `ContextClassedObjects*` with them, and the store, context and simulation suites. The details and what is owed are in its block below.
 **"Gone, read again" (step 7 (c), LDC's condition): written on feature/space-references, not compiled or run.** Red `4dc4dde31` (1 `HeadsTree.*`
 case, 4 `NodeDeclaredSpaces.Sooner*`), code `d7e808226`, docs and changelog `8df02e81b`. Decided: `heads::TreeNodeUnavailable`, a `DecodeError`, is thrown
 wherever a tree's node could not be had; `Space::read_failure` alone decides `read_again`, true only where a node or a head could not be had AND a head read is
@@ -63,7 +63,8 @@ the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts
 
 Owed there: the runs, which confirm the asynchronous write and read too.
 **The header's fourth revision, written** (feature/cluster-contract `c53bff393`; local, NOT compiled; the changed calls and the eight host answers sent to LDC at about 23:35Z).
-Still owed: one syntax-only compile on a claimed Pi (g++ -std=c++20 -Wall); `ClassedObjects`' implementation (`dagda/classed_objects.*`) and its tests moved to the one deadline, on the line;
+Still owed: one syntax-only compile on a claimed Pi (g++ -std=c++20 -Wall); `ClassedObjects` and its tests are moved to the one deadline on feature/bounded-calls (red `4c5791da3`, the header's two commits brought over as
+`bf01a29e6` and `b452c4785`, code `777fe8e94`; `runbound.sh`'s step `redclassed`, 1 ran and 1 failed expected), not compiled;
 three questions to LDC, none blocking: Ath's wait for the spread of written objects by id, Ath's "is this writer finished" read, and an event for "a member came into reach".
 Known and to be made true by steps 9 to 11: a call through a space opened before a former member's rebind fails `other_founding`; versions kept out of a space are in no head
 (`VersionedRead::set_aside`), so what the heads hold is the same on every node at one head; a write out of the clock's bound is never kept as written.
