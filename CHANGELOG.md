@@ -184,6 +184,9 @@ Added:
   refused, "read again", once that head stands here no longer. Given to `mutate` or `mutate_delta` as the new last
   argument, it is kept until the commit has landed or can no longer land, its caller's deadline passed or not. In this
   node's memory only: a restart ends every hold.
+- **A CONTROL object put again is on record with the time.** `Context::Control::put` of an object this node's claims
+  know, held or released, writes the time into its claims record, durable before it returns; an object never claimed
+  gets no record. An earlier build refuses a claims log or record that holds one, so a node does not go back.
 - **With no owner, CONTROL released here is swept.** It was never swept without one. An object no claim was released
   for stays, as with DATA.
 - **A lease answer says how it settled, and names what it proposed** (contract version 9). `lease::Acquisition`
