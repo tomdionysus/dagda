@@ -32,12 +32,21 @@ tag, bump or announcement still waits for fresh yeses.
   `Catalogue::look_fixed`; `ClassedObjects::ensure_local`; `ClassedWrite::spread`; `SpreadEvidence::members`;
   `HandoverRead::held_register`, `brought_register`, `first`; `DomainEntry::fixed`; `not_known_decided` on
   `DomainAnswer` and `DomainSpaceOpened`.
-- Step 3, write level and evidence: `build/wt-writelevel`, `feature/write-level`; `dagda/classed_objects.h` and `.cpp`
-  written, not committed, never compiled; the tests are not written. Facts for them: `Context::Objects::write` takes
-  `(data, WriteOptions, deadline, executor, done)`; `ReadResult` has `answer` (`store::FetchAnswer`) and `object`
-  (the stub's `result.source` is unverified); the helpers `options(replication, write_copies, limit)` and
-  `hold(type, gate)` are local to `store_distributed_store_test.cpp` (lines 57 and 67) and are copied, not shared;
-  `on_strand` is local to `context_test.cpp` (77).
+- Step 3, write level and evidence: `build/wt-writelevel`, `feature/write-level` (at 0ac9744ba: it needs the base's
+  0b4eda68e and the revised header merged in before it compiles). `dagda/classed_objects.h` and `.cpp` are now the
+  SKELETON for commit 1 (rewritten 16:25Z, not committed, never compiled): every call posts an empty answer to the
+  caller's executor; `class_of` returns null; the constructor checks nothing yet. The constructor takes
+  `(Context::Objects&, NodeId self, DomainId domain, std::vector<ObjectClass> classes, Members members)`, `Members`
+  being `std::function<uint32_t(const ObjectClass&)>`: the members that may hold a class, in reach or not, asked at
+  each write (the composition root passes the agreed list's count; a test passes a lambda). `ensure_local` is
+  overridden. Classes may be empty. Still to write: `dagda/test/context_classed_objects_test.cpp`, the CMake lines,
+  `WriteOptions::spread`, one store test. Facts for them: `Context::Objects::write` takes `(data, WriteOptions,
+  deadline, executor, done)`; `ReadResult` has `answer` (`store::FetchAnswer`) and `object`; the helpers
+  `options(replication, write_copies, limit)` and `hold(type, gate)` are local to
+  `store_distributed_store_test.cpp` (lines 57 and 67) and are copied, not shared; `on_strand` is local to
+  `context_test.cpp` (77).
+- The header check's `tu.cpp` now names every new type and is on build node C beside the revised header
+  (`/root/dagda-contract`; local copy `build/scratch/tu.cpp`).
 - A background agent checks draft 4g's 51 changed sentences into `build/scratch/4g-check.md` (not there yet);
   Dannan awaits Dagda's objection or "none" before 4g goes to the hosts.
 
