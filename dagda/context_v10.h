@@ -20,7 +20,8 @@
 
 // Version 10 of the contract, declared before it is served: what the cluster design
 // (draft 4f, 2026-12-26) asks of the store for its stable parts. Fourth revision: no
-// call without its caller's deadline, and one deadline a call. A hosted system
+// call without its caller's deadline, one deadline a call, and what a decided hand-over, a
+// loss and a write out of the clock's bound look like. A hosted system
 // writes its fakes against these declarations now; each noun is turned on by a step
 // of the build and reported as it lands, and context_version moves to 10 when the
 // last of them is served. Until then nothing here is implemented, and a name may
@@ -43,7 +44,14 @@
 // Dannan's: `dannan::cluster::Reason`, `Refusal`, `Absence` and `Marks`, in
 // dannan/cluster/reason.h. `Refusal` and `Absence` below are shaped as Dannan's and
 // are replaced by them, by `using`, when this library is built on a Dannan that
-// carries that header; `Refusal::reason` holds what `reason_name()` gives.
+// carries that header; `Refusal::reason` holds what `reason_name()` gives. `DecidedAt`,
+// `DecidedBallot`, `LossMark` and the items of a decided hand-over are shaped as Dannan's
+// `At`, `Ballot`, `LossMark`, `Stood`, `Brought` and `HandOverItem` and go the same way.
+//
+// "Gone, read again": a read at an older head, past the time its replaced objects are kept, answers
+// `read_again` in the results of context.h (RegisterRead and the others that carry it). It is no
+// fault and never "not found": the host reads again at the current head. A result here that
+// carries such a result carries its `read_again` too.
 namespace dagda::v10 {
 
 /// The contract version these declarations become.
@@ -68,6 +76,38 @@ enum class Absence : uint8_t {
   /// Named, and collected: a reference the store holds (a register naming the object, a claim) names it
   /// and no member holds it. A path only the host knows is not a reference.
   named_and_gone
+};
+
+// Places in the agreed order, and a set's loss (Dannan's contract 2).
+
+/// A founding's identity, as Dannan gives it: empty for none.
+using FoundingId = std::string;
+
+/// Where a decided value stands. Ordered within one line of foundings only: values brought by members of
+/// different foundings are not ordered by it, and the host judges between them.
+struct DAGDA_EXPORT DecidedAt {
+  uint64_t generation = 0;  ///< The founding's generation: one more than that of the founding it was made over.
+  uint64_t formation = 0;   ///< The set's formation in it.
+  uint64_t count = 0;       ///< The value's place in the register; nought, the register never held anything.
+};
+
+/// The ballot a value was accepted under.
+struct DAGDA_EXPORT DecidedBallot {
+  uint64_t number = 0;  ///< Its number.
+  NodeId proposer{};    ///< Who proposed it.
+};
+
+/// A loss that opening a set reported: which formation opened with it, and what is known of it.
+struct DAGDA_EXPORT LossMark {
+  uint64_t generation = 0;         ///< The founding's generation; nought with `formation` nought, no loss.
+  uint64_t formation = 0;          ///< The newest formation opened with a loss.
+  std::string cause;               ///< What was lost, in words for an operator.
+  std::vector<NodeId> seats_lost;  ///< The members whose stores were lost.
+  /// Opened at a founding again for which no named node held a store of it: what was lost is not known
+  /// and may be everything. A name found absent "may have been lost"; without this it was never made.
+  bool made_with_no_store = false;
+  /// Whether anything was lost.
+  bool any() const noexcept { return generation != 0 || formation != 0; }
 };
 
 // Object classes (design 4.1; ruled in round twenty-nine). One domain has a small
@@ -184,6 +224,9 @@ struct DAGDA_EXPORT DomainEntry {
   /// A fixed domain: declared by the system with its release, never made by Catalogue::make. Its
   /// identity is drawn once for the cluster and reaches a node with the member list.
   bool fixed = false;
+  /// The loss the set holding this entry opened with, if any. With `no_entry` and a loss, the entry may
+  /// have been lost: not evidence that the domain was never made.
+  LossMark loss;
 };
 
 /// What making, looking up or ending a domain answered.
@@ -236,13 +279,21 @@ enum class LateWhy : uint8_t {
   after_end,       ///< Held here and not seen by the cluster when its space or domain ended.
   brought,         ///< Brought by a former or returning member whose old spaces were set aside.
   no_entry,        ///< Of a domain the catalogue does not know (see `LateData::may_have_ended`).
-  options_differ   ///< Written under settings that lost to another side's.
+  options_differ,  ///< Written under settings that lost to another side's.
+  /// Stamped beyond the cluster's bound by a clock that ran ahead: the write does not win by its stamp and
+  /// is kept out of the space. What is to be kept is written anew; LateDataPort::keep_as_written does not merge it.
+  clock_out_of_bounds
 };
 
 /// One batch of late data, kept on this node until the host answers or an operator ends it.
 struct DAGDA_EXPORT LateData {
-  uint64_t token = 0;                   ///< Names the batch in `LateDataPort::answer`.
+  uint64_t token = 0;  ///< Names the batch in `LateDataPort::answer`.
+  /// Goes up each time the batch changes, as when another former member brings a value for one of its
+  /// decided keys: an answer names the revision it was given to.
+  uint64_t revision = 1;
   LateWhy why = LateWhy::brought;       ///< Why it was not merged.
+  std::vector<NodeId> from;             ///< The members that brought it.
+  bool decided = false;                 ///< Its space is a decided one: its keys are read with HandoverRead::decided.
   domain::DomainId domain{};            ///< The domain it belongs to.
   std::optional<heads::SpaceId> space;  ///< The space, when it is one space's.
   std::vector<ObjectId> named;          ///< Objects its writes name, kept with it.
@@ -295,9 +346,45 @@ struct DAGDA_EXPORT KeptAsWritten {
   Refusal refused;                                   ///< Why nothing was merged.
   BroughtStanding standing = BroughtStanding::none;  ///< What the cluster knew of the brought write.
   bool merged = false;                               ///< The brought write is merged here at its own stamp and spreads as any write does.
+  /// Nothing was merged and nothing can be this way: the key is a decided one, or its stamp is beyond the
+  /// bound. The host writes what it wants of it as an ordinary change.
+  bool write_anew = false;
   /// Which side the key now reads as, by the space's rule: `held` where a later write or a removal
   /// the cluster saw stands, `brought` where the brought write does.
   HandoverSide stands = HandoverSide::neither;
+};
+
+/// What a decided key held in this founding, at one moment.
+struct DAGDA_EXPORT DecidedStood {
+  std::optional<store::Bytes> value;  ///< None: a removal, or nothing ever (`at.count` nought).
+  DecidedAt at;                       ///< Where it stands.
+  FoundingId founding;                ///< The founding it was decided under.
+  bool known_decided = false;         ///< False: carried over a founding again and not known to be decided.
+};
+
+/// One value a former member brought for a decided key: decided, or accepted and never learnt decided.
+struct DAGDA_EXPORT DecidedBrought {
+  NodeId from{};                      ///< Who brought it.
+  FoundingId member_of;               ///< The founding it was a member of.
+  std::optional<store::Bytes> value;  ///< None: a removal, which is the host's to apply.
+  /// Where it stands and the ballot it was accepted under, both as the key is READ in the store that was
+  /// brought: where it was not written since its set last opened, the opening's, not the older ones.
+  DecidedAt at;
+  DecidedBallot ballot;        ///< As `at` says.
+  FoundingId founding;         ///< The founding it was decided or accepted under.
+  bool known_decided = false;  ///< Its bringer knew it decided. False says nothing either way.
+};
+
+/// A decided key of a hand-over. Nothing brought is applied: the host writes what it keeps by an
+/// ordinary decided change and then answers the batch.
+struct DAGDA_EXPORT DecidedHandover {
+  DecidedStood as_founded;     ///< The value this founding began with, kept until every former member is back or declared gone.
+  DecidedStood now;            ///< The value now.
+  bool changed_since = false;  ///< Whether it was changed since the founding.
+  /// What was brought, grouped by the founding its bringers were members of. Within one founding the
+  /// first is the one that may have been decided last: the later generation and formation, then the
+  /// higher ballot. Between foundings there is no order, and a later one is not put first.
+  std::vector<DecidedBrought> brought;
 };
 
 /// What a hand-over read found: both sides, for the host to choose.
@@ -315,6 +402,9 @@ struct DAGDA_EXPORT HandoverRead {
   /// placed the domain's objects on has neither returned nor been marked gone.
   Absence absence = Absence::none;
   std::vector<NodeId> unheard;  ///< For `copies_unreachable`, those nodes.
+  /// For a key of a decided space, and set for no other: every value there is. `held` and `brought` are
+  /// then not filled in, since more than one member may have brought one.
+  std::optional<DecidedHandover> decided;
 };
 
 /// The head a batch of one space brought, for a host whose space is not a register map, or that
@@ -340,6 +430,14 @@ struct DAGDA_EXPORT BroughtMerged {
   std::string why;         ///< Where the space's own merge could not be made with what is in reach: its words.
 };
 
+/// What answering a batch came to.
+struct DAGDA_EXPORT LateAnswered {
+  /// The batch has a later revision than the one answered: nothing was done. Read it again.
+  bool changed_since = false;
+  uint64_t revision = 0;  ///< The batch's revision now; nought where there is no such batch.
+  DomainAnswer domain;    ///< For `decide_entry` and `end_domain`, the domain's own answer; its `refused` is any answer's refusal.
+};
+
 /// Late data and hand-over, as a host sees them.
 class DAGDA_EXPORT LateDataPort {
  public:
@@ -361,7 +459,8 @@ class DAGDA_EXPORT LateDataPort {
   /// space's ordinary rule, so a write made since anywhere still wins and nothing is re-stamped. Where
   /// the cluster saw the write and removed it the removal stands and nothing is merged. A write below
   /// the dropped frontier is merged only with `below_frontier_too`, the host knowing it cannot be told
-  /// from one removed and forgotten; otherwise nothing is merged and the answer's standing says so.
+  /// from one removed and forgotten; otherwise nothing is merged and the answer's standing says so. A key
+  /// of a decided space, and a batch that is `clock_out_of_bounds`, are not merged and answer `write_anew`.
   /// Waits on this node's durable write only. Thread-safe.
   virtual void keep_as_written(uint64_t token, std::string key, bool below_frontier_too, std::chrono::milliseconds deadline,
                                boost::asio::any_io_executor executor, std::function<void(KeptAsWritten)> done) = 0;
@@ -382,11 +481,11 @@ class DAGDA_EXPORT LateDataPort {
   /// Reads an object under a hand-over: held, brought, or named and gone.
   virtual void read_handover(uint64_t token, const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                              std::function<void(HandoverRead)> done) = 0;
-  /// Answers a batch. `decide_entry` is refused `domain_ended` where the catalogue still holds the end,
+  /// Answers a batch as it stood at `revision`. `decide_entry` is refused `domain_ended` where the catalogue still holds the end,
   /// `no_majority` while cut off, and `directory_recovering` while a catalogue set re-formed with a loss
   /// is being told its entries; the others wait on this node only. Thread-safe.
-  virtual void answer(uint64_t token, LateAnswer answer, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
-                      std::function<void(DomainAnswer)> done) = 0;
+  virtual void answer(uint64_t token, uint64_t revision, LateAnswer answer, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                      std::function<void(LateAnswered)> done) = 0;
 };
 
 /// Objects of a domain under version 10: classed writes, the spread reached, the four read answers.
@@ -421,6 +520,9 @@ struct DAGDA_EXPORT DomainSpaceOpened {
   /// For a decided space's birth: the deadline passed with the birth sent; it may yet be decided, and is
   /// not refused. The same open is safe to repeat, a birth being decided once.
   bool not_known_decided = false;
+  /// The loss the space opened with, if any: with `made_with_no_store` it was opened at a founding again
+  /// with no store of it in hand, and a key found absent may have been lost.
+  LossMark loss;
 };
 
 /// The heads spaces of a storing system's domains.
@@ -433,6 +535,11 @@ class DAGDA_EXPORT DomainSpaces {
   /// write first with no round trip, and two first writes made apart are one space, merged as concurrent.
   /// A decided space is born by an entry in the domain's directory, decided once. Waits on this node's
   /// replay, and for a decided space not yet born on a deciding half. Thread-safe.
+  ///
+  /// When this node joins another founding as a former member its stores are bound to that founding and
+  /// what they held is set aside as brought data. Every call through a space opened before then fails,
+  /// saying `other_founding`, and the host opens the space again. A commit under way then either is in
+  /// what was set aside or fails; it is never in the new founding's space.
   virtual void open(const domain::DomainId& domain, heads::SpaceSpec spec, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                     std::function<void(DomainSpaceOpened)> done) = 0;
 };
@@ -463,12 +570,25 @@ enum class Covering : uint8_t {
   does_not_cover  ///< This copy has not seen it: it may yet arrive. Ask again; never "gone".
 };
 
+/// A version of a key that this node keeps out of the space, for the host to judge.
+struct DAGDA_EXPORT MarkedVersion {
+  heads::Register value;             ///< The register as it was written.
+  bool late = false;                 ///< It arrived after the space had dropped what would have judged it.
+  bool clock_out_of_bounds = false;  ///< Its stamp lies beyond the cluster's bound: it never wins by that stamp.
+  uint64_t token = 0;                ///< The batch of late data that holds it (LateDataPort).
+};
+
 /// A key's entry with its version.
 struct DAGDA_EXPORT VersionedRead {
   Refusal refused;                 ///< Why the read could not happen.
   RegisterRead read;               ///< As Context::Registers::get_register answers: a removal's marker with its flag.
   EntryVersion version;            ///< Names what was found; not named where nothing was.
   bool version_too_large = false;  ///< The entry has more siblings than a version can name: settle them, then read again.
+  /// The key's versions kept out of the space, each with its marks. They are in no head, so `read` is the
+  /// same on every node at one head and none of its versions carries a mark; these are this node's only,
+  /// until their batch is answered. A host's merge is handed what the heads hold and never these: what it
+  /// wants of them it writes as an ordinary commit.
+  std::vector<MarkedVersion> set_aside;
 };
 
 /// What asking after a version answered, both parts read at one head.
