@@ -46,6 +46,9 @@ announcement waits for fresh yeses. Dagda holds no claim on the Pis at this mome
   registration line; the founding act's messages, which had bare numbers 779 and 780, now have types by name
   (`dagda/founding`, `dagda/founding_reply`), with the messages test covering them. When the base is green, merge it in,
   carry the base forward to it, the suite once.
+- **Owed to LDC, NOT DELIVERED:** the answers of 18:05Z (the ruling, Macha's three conditions, Ilmarinen, Lir), the
+  first five entries under Decisions. Three sends timed out about 18:15Z, its session listed as busy. Send again with
+  step 2's result.
 - **Owed to Mimir:** `feature/cluster-contract` does not compile on Dannan's `feature/contract-2` (0f5528ce):
   `dagda_owners_first` is gone there. The base has the named owner already. Merge the base into the contract branch
   once green, push, tell Mimir. The base has not been built against `feature/contract-2` itself.
