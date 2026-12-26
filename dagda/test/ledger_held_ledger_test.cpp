@@ -16,11 +16,17 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <future>
+#include <optional>
 #include <random>
+#include <set>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "dagda/ledger/held_ledger.h"
@@ -184,6 +190,166 @@ TEST_F(LedgerHeldLedger, ListsTheIdsUnderATwoBytePrefix) {
   EXPECT_EQ(ledger.held_with_prefix(0x0000), std::vector<ObjectId>{first});
   EXPECT_EQ(ledger.held_with_prefix(0xffff), std::vector<ObjectId>{last});
   EXPECT_TRUE(ledger.held_with_prefix(0x5555).empty());
+}
+
+// ---- Object classes (the cluster design, 2026-12-26): a holder knows the classes an object was
+// written under, or knows that it does not.
+
+HeldClasses named(std::set<std::string> names) { return {.unknown = false, .stored_kind = false, .names = std::move(names)}; }
+HeldClasses of_stored_kind() { return {.unknown = false, .stored_kind = true, .names = {}}; }
+
+TEST_F(LedgerHeldLedger, AClassIsKeptAcrossARestart) {
+  dannan::test::TempDir dir;
+  std::mt19937_64 random(41);
+  const auto a = id_of(random);
+  const auto b = id_of(random);
+  const auto absent = id_of(random);
+  {
+    HeldLedger ledger(dir.path(), key_of(20), small_options(), quiet_logger(), files());
+    EXPECT_FALSE(ledger.classes(a).has_value()) << "unseeded, it cannot say";
+    ledger.seed([] { return std::vector<ObjectId>{}; });
+    ledger.record_written(a, "archive");
+    ledger.record_written(b, "");
+    ledger.flush();
+    EXPECT_EQ(ledger.classes(a), std::optional(named({"archive"})));
+  }
+  HeldLedger reopened(dir.path(), key_of(20), small_options(), quiet_logger(), files());
+  EXPECT_EQ(reopened.held(a), std::optional<bool>(true));
+  EXPECT_EQ(reopened.classes(a), std::optional(named({"archive"})));
+  EXPECT_EQ(reopened.classes(b), std::optional(of_stored_kind()));
+  EXPECT_FALSE(reopened.classes(absent).has_value());
+}
+
+// "An id written under two classes is held for each."
+TEST_F(LedgerHeldLedger, AnObjectWrittenUnderTwoClassesIsOfBoth) {
+  dannan::test::TempDir dir;
+  HeldLedger ledger(dir.path(), key_of(21), small_options(), quiet_logger(), files());
+  ledger.seed([] { return std::vector<ObjectId>{}; });
+  std::mt19937_64 random(42);
+  const auto id = id_of(random);
+  // In one flush, then in another.
+  ledger.record_written(id, "archive");
+  ledger.record_written(id, "cache");
+  ledger.flush();
+  EXPECT_EQ(ledger.classes(id), std::optional(named({"archive", "cache"})));
+  ledger.record_written(id, "");
+  ledger.flush();
+  EXPECT_EQ(ledger.classes(id), std::optional(HeldClasses{.unknown = false, .stored_kind = true, .names = {"archive", "cache"}}));
+  // Found again by the check against the disk: nothing is forgotten.
+  ledger.record(id, true);
+  ledger.flush();
+  EXPECT_EQ(ledger.classes(id), std::optional(HeldClasses{.unknown = false, .stored_kind = true, .names = {"archive", "cache"}}));
+}
+
+TEST_F(LedgerHeldLedger, ARemovedObjectsClassesGoWithIt) {
+  dannan::test::TempDir dir;
+  HeldLedger ledger(dir.path(), key_of(22), small_options(), quiet_logger(), files());
+  ledger.seed([] { return std::vector<ObjectId>{}; });
+  std::mt19937_64 random(43);
+  const auto id = id_of(random);
+  ledger.record_written(id, "archive");
+  ledger.flush();
+  ledger.record(id, false);
+  ledger.record_written(id, "cache");
+  ledger.flush();
+  EXPECT_EQ(ledger.classes(id), std::optional(named({"cache"})));
+  ledger.record(id, false);
+  ledger.flush();
+  EXPECT_FALSE(ledger.classes(id).has_value());
+}
+
+// The disk does not say an object's class. Where none was ever named there is none to have lost;
+// after that, a record made from the disk says it does not know.
+TEST_F(LedgerHeldLedger, ARecordRebuiltFromTheDiskIsOfUnknownClassOnceAnyWasNamed) {
+  dannan::test::TempDir dir;
+  std::mt19937_64 random(44);
+  const auto old_object = id_of(random);
+  const auto classed = id_of(random);
+  const auto found = id_of(random);
+  HeldLedger ledger(dir.path(), key_of(23), small_options(), quiet_logger(), files());
+  ledger.seed([&] { return std::vector<ObjectId>{old_object}; });
+  EXPECT_EQ(ledger.classes(old_object), std::optional(of_stored_kind()));
+  EXPECT_FALSE(std::filesystem::exists(dir.path() / "classed"));
+  ledger.record_written(classed, "archive");
+  ledger.flush();
+  EXPECT_TRUE(std::filesystem::exists(dir.path() / "classed"));
+  EXPECT_EQ(ledger.classes(old_object), std::optional(of_stored_kind())) << "a record that stands is believed";
+
+  ledger.record(found, true);
+  ledger.flush();
+  ASSERT_TRUE(ledger.classes(found).has_value());
+  EXPECT_TRUE(ledger.classes(found)->unknown);
+
+  ledger.seed([&] {
+    auto all = std::vector<ObjectId>{old_object, classed, found};
+    std::sort(all.begin(), all.end());
+    return all;
+  });
+  for (const auto& id : {old_object, classed, found}) {
+    ASSERT_TRUE(ledger.classes(id).has_value());
+    EXPECT_TRUE(ledger.classes(id)->unknown);
+  }
+}
+
+// A store that names no class writes the records it always has, and no new file.
+TEST_F(LedgerHeldLedger, AStoreWithNoNamedClassIsAsItWas) {
+  dannan::test::TempDir dir;
+  HeldLedger ledger(dir.path(), key_of(24), small_options(), quiet_logger(), files());
+  ledger.seed([] { return std::vector<ObjectId>{}; });
+  std::mt19937_64 random(45);
+  const auto id = id_of(random);
+  ledger.record_written(id, "");
+  ledger.flush();
+  EXPECT_EQ(ledger.view().records.get(id), std::optional<Bytes>(Bytes{0, 0, 0, 0, 0, 0, 0, 1}));
+  EXPECT_FALSE(std::filesystem::exists(dir.path() / "classed"));
+}
+
+TEST_F(LedgerHeldLedger, AnotherHolderSuppliesTheClassesThisOneLost) {
+  dannan::test::TempDir dir;
+  HeldLedger ledger(dir.path(), key_of(25), small_options(), quiet_logger(), files());
+  ledger.seed([] { return std::vector<ObjectId>{}; });
+  std::mt19937_64 random(46);
+  const auto id = id_of(random);
+  const auto not_held = id_of(random);
+  ledger.record_written(id, "archive");
+  ledger.flush();
+  ledger.record(id, false);
+  ledger.flush();
+  ledger.record(id, true);
+  ledger.flush();
+  ASSERT_TRUE(ledger.classes(id).has_value());
+  ASSERT_TRUE(ledger.classes(id)->unknown);
+  // One that does not know either leaves it unknown, whatever it adds.
+  ledger.learn(id, HeldClasses{.unknown = true, .stored_kind = false, .names = {"cache"}});
+  ledger.flush();
+  EXPECT_EQ(ledger.classes(id), std::optional(HeldClasses{.unknown = true, .stored_kind = false, .names = {"cache"}}));
+  ledger.learn(id, named({"archive"}));
+  ledger.learn(not_held, named({"archive"}));
+  ledger.flush();
+  EXPECT_EQ(ledger.classes(id), std::optional(named({"archive", "cache"})));
+  EXPECT_EQ(ledger.held(not_held), std::optional<bool>(false)) << "what is said of an object does not make it held";
+}
+
+TEST_F(LedgerHeldLedger, AClassNameItCannotKeepIsRefused) {
+  dannan::test::TempDir dir;
+  HeldLedger ledger(dir.path(), key_of(26), small_options(), quiet_logger(), files());
+  ledger.seed([] { return std::vector<ObjectId>{}; });
+  std::mt19937_64 random(47);
+  const auto id = id_of(random);
+  const std::string longest(HeldLedger::max_class_name, 'c');
+  EXPECT_THROW(ledger.record_written(id, longest + "c"), std::invalid_argument);
+  EXPECT_THROW(ledger.learn(id, named({longest + "c"})), std::invalid_argument);
+  ledger.flush();
+  EXPECT_EQ(ledger.held(id), std::optional<bool>(false));
+  ledger.record_written(id, longest);
+  ledger.flush();
+  EXPECT_EQ(ledger.classes(id), std::optional(named({longest})));
+  // More classes than a record names: it says there may be others.
+  for (size_t i = 0; i < HeldLedger::max_classes; ++i) ledger.record_written(id, "class-" + std::to_string(i));
+  ledger.flush();
+  ASSERT_TRUE(ledger.classes(id).has_value());
+  EXPECT_TRUE(ledger.classes(id)->unknown);
+  EXPECT_EQ(ledger.classes(id)->names.size(), HeldLedger::max_classes);
 }
 
 }  // namespace
