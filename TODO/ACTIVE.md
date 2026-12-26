@@ -52,6 +52,13 @@ tag, bump or announcement still waits for fresh yeses.
   as entry 88. A background agent is reading entries 72 to 88 against the draft; its report goes to
   `build/scratch/4g-check-pass4.md`; judge it, then tell Dannan. New in Dannan's header: `SetState::holders_reached`;
   the last reason is `numbers_spent`. Epona builds on "a decided space is one set".
+- Dannan asked (about 16:35Z) whether two lines that flooded Aonbharr's unfounded trial were Dagda's. They are
+  Dannan's: `dannan/placement/roster_driver.cpp:83` and `dannan/placement/served_gate.cpp:132` in the 0.16.0 tree the
+  trial ran (checked on build node B in Louhi's prefix; `libdagda.so.0.8.6` holds neither string). Told Dannan; nothing owed.
+  Dannan's contract-2 header corrections are committed as e34cf0bb on its `feature/contract-2`. Dannan waits on one
+  thing from Dagda: the read of 4g entries 72 to 88.
+- Running in the background at this point: the base's release build on build node C (2 cores claimed to 18:50Z; restarted
+  16:22Z from 130 of 226; writes `/root/dagda-base/build.exit`), and the reader of entries 72 to 88.
 - Step 3's red commit is ready but for the header: `build/wt-writelevel` (fast-forwarded to the base, 0b4eda68e) holds
   the tests, both CMake lines, `WriteOptions::spread` (declared, read nowhere yet) and two store tests
   (`AReplicatedWriteThatNamesItsSpreadWaitsForThatManyCopies`, `ASpreadAboveTheCopiesKeptIsTheCopiesKept`), all
