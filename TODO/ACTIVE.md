@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 22:29Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 22:30Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -104,7 +104,15 @@ Then (c), the sooner window: **the put again time is written; the question and t
   for which `CollectorOptions::control_sooner` answers yes, is a candidate; `control_unkept` is asked once a sweep, outside the epoch, and each id it gives back goes through the same
   removal as before (generation, epoch, claim stripe, `remove_if_older_than`) with `retry_window` in place of the grace. With either option unset nothing changes, and
   `node.cpp` sets neither yet. A repair push that renews a copy's age only delays it by the window. A node deletes its own copy only.
-- *Next:* the message pair behind `control_unkept`, after the pattern of `95f8fc821`, with its red cases on nodes; then `node.cpp`'s wiring of both options.
+- *Next, the question, decided and not written:* it is the store's, not a space's, since it is of claims and the node's whole inventory.
+  1. `store/messages.h`: `dagda/unkept_objects` (ids as `encode_ids`, at most `max_unkept_batch` 256) and `dagda/unkept_objects_reply` (the members counted, then one bit an id), with byte tests
+     in `store_messages_test.cpp` and the fuzz corpus.
+  2. `store/unkept.h/.cpp`: `unkept_here(replica, ids, unix_ms, why)`, the member's half, over `ClaimStore`, `ObjectLedger::inventory()`, `InventoryCurrency` (as `remove_here` judges, `store/remove.cpp`),
+     `held_here` and the grace for a put again. The currency is asked before the look and again after it. No inventory, one incomplete or one behind: no answer (503 `inventory_behind`).
+  3. `UnkeptSurvey`, the asker's half, in the same files: `Nodes::members()` and `active()` joined; a member not active ends it before anyone is asked; one peer at a time through
+     `store::call_and_wait` (`store/peer_call.h`) with a deadline, stopping at the first that does not answer or names a member not asked; `begin_stop()` beside `_availability`'s in `Node::stop`.
+  4. `StorageServer::served()` and `handle`: under `admit_control`, as `have_control_objects`.
+  5. `Node::ensure_collector_locked`: `control_sooner` = released here (a record with no adds) and no `put_again_ms` within the grace; `control_unkept` = the survey. Then the changelog, `docs/guide/registers.md`, `upgrade.md`.
 - *Tests, red first:* all answered, it goes after the window; one member silent, kept; one names a member not asked, kept; never named, 30 days; put
   again on another member, kept on a node the put did not reach; test 7, a reader's hold on another member; 11 a to d; a reader past the window is told
   "gone, read again" (which call answers that today is not read yet).
@@ -1725,6 +1733,13 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### A member with no state to ask does not answer for the sooner removal (Dagda, 2026-12-26)
+A node with no owner and no space open yet (`InventoryCurrency::by_claims`) may hold on disk a head it has not opened, so its claims alone do not show that nothing there names
+the object. It gives no answer, and the object waits the 30 days. It holds back collection only.
+
+### The question before a sooner removal is asked of one peer at a time (Dagda, 2026-12-26)
+The first that does not answer ends it, so a silent member costs one deadline and not one for each peer, and the collector's pass is held no longer than that.
 
 ### When a CONTROL object was put again is kept as a time, and nothing clears it (Dagda, 2026-12-26)
 It lives in the object's claims record, so it goes with it and no list grows. Why a time and not a flag the next claim clears: a late claim
