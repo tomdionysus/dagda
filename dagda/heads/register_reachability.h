@@ -25,13 +25,20 @@ namespace dagda::heads {
 
 class Space;
 class Spaces;
+class TreeNodeStore;
 struct SpaceView;
 
-/// What the register spaces open on this node refer to, as the collector asks it: Dagda's own
+/// What the register spaces and the declared spaces open on this node refer to, as the collector asks it: Dagda's own
 /// ReachabilityProvider, which the node always runs, unioned with an owner's when one is
 /// registered (ledger::UnionReachability). A register's named objects are referenced DATA; the
 /// nodes of each head's tree are referenced CONTROL. A space listed in `registers` but not open
 /// in `spaces` is not answered for.
+///
+/// A declared space is any other tree space whose every usable head says its values name all they
+/// reference (HeadFields::values_say_references). It is read by its tree: its nodes and the CONTROL its values
+/// name are referenced CONTROL, the DATA they name referenced DATA. While a head of it holds a value that cannot say all, as
+/// a merge may bring, every author it lists is clocked at zero and what the space claims stays. A tree space not declared, or
+/// whose heads cannot be read, is not answered for, and its authors are withheld.
 ///
 /// The release head is a digest of every open space's usable heads. A space with one head is
 /// read at it and gives its clock; a space with several abstains from releasing anything: the
@@ -56,7 +63,8 @@ struct SpaceView;
 /// node every register read names as its writer is a node id for good, whatever was proven, so an author
 /// that is also a writer is not released. What was learnt of the authors a space's clock lists, that they are a space's own or a
 /// node's id, is kept in a file of the space's (Replica::keep_author_proofs) and read again at the next
-/// start. Where that file is lost, a peer's garbage waits until its author is shown again.
+/// start. Where that file is lost, a peer's garbage waits until its author is shown again. A declared space's
+/// commits name no writer, so of its authors only this node's own are released.
 ///
 /// It answers no retirements, no batches and no CONTROL epoch: with no owner, CONTROL is never
 /// swept.
@@ -70,7 +78,7 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   /// every id it has answered stays withheld, as a node away is known no longer.
   RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes);
 
-  /// How many register spaces are open here: zero makes generation() zero, and the node's
+  /// How many register and declared spaces are open here: zero makes generation() zero, and the node's
   /// collector goes by its claims alone while no owner is registered either. Thread-safe; waits on nothing.
   size_t open_spaces() const;
 
@@ -120,14 +128,16 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
     std::set<NodeId> elsewhere;
     std::set<NodeId> spaces_own;
   };
-  // The open spaces with their maps, in id order.
+  // The open spaces answered for, in id order; a declared one has no map.
   struct Open {
     SpaceId id{};
     std::shared_ptr<const RegisterMap> map;
   };
   std::vector<Open> open() const;
-  // The authors the open spaces that are no register space list. Throws when a head cannot be read.
+  // The authors listed by the open spaces that are neither a register space nor declared. Throws when a head cannot be read.
   std::set<NodeId> listed_elsewhere() const;
+  // Whether every value under `head` says all it references: read once for a head, then kept.
+  bool says_all(const Space& space, const HeadIdentity& head, const TreeNodeStore& nodes, const std::function<void()>& pause);
   // Takes as a space's own the author of each commit that proves it is no node's id: of the space's usable
   // heads, and of those a merge among them joined. A commit that could not be read leaves the space in `_unread`.
   void prove(const Open& entry, Space& space, const std::function<void()>& pause);
@@ -155,20 +165,22 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   std::set<SpaceId> _past_bound;
   // The open spaces whose kept proofs are in the two sets above.
   std::set<SpaceId> _recalled;
+  // Of the declared heads judged, whether their values say all.
+  std::map<Hash256, bool> _says_all;
   // The release heads answered, the newest last; a few are kept.
   std::vector<Release> _releases;
   std::optional<uint64_t> _last_stamp;
 };
 
-/// Why an inventory of the register spaces `registers` names, stamped `generation` by a
+/// Why an inventory of the register spaces `registers` names and of the declared spaces, stamped `generation` by a
 /// RegisterReachability over the same `spaces`, no longer describes them: an exchange knows of a
 /// newer generation than its space holds, or the stamp has moved since. Nothing while it still
 /// does. Unlike the provider it is thread-safe, for a delete that must not wait on a pass; it
 /// waits on the spaces' locks alone.
 std::optional<std::string> registers_behind(const RegisterSpaces& registers, const Spaces* spaces, uint64_t generation);
 
-/// How many of the register spaces `registers` names are open in `spaces` (none with null
-/// `spaces`), as RegisterReachability::open_spaces() counts them. Thread-safe, as registers_behind().
+/// How many of the register spaces `registers` names are open in `spaces`, and how many declared
+/// spaces beside them (none with null `spaces`), as RegisterReachability::open_spaces() counts them. Thread-safe, as registers_behind().
 size_t open_register_spaces(const RegisterSpaces& registers, const Spaces* spaces);
 
 }  // namespace dagda::heads
