@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 20:45Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 20:37Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -184,7 +184,7 @@ MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE
      it is compiled.** Done: the survey keeps what each peer says of the classes of what this node lacks (`PeerDiff::classes`,
      `joined_classes`, `PeerHolds::classes_of`), and `count_copies` takes a count for each object: red `ec642cd23` (2 cases,
      `LedgerAvailability.TheSurveySaysTheClassesOfWhatOnlyPeersHold`, `.AnObjectIsShortOfCopiesByItsOwnCount`), code `ee2e0347e`.
-     `AvailabilityService` still counts by the one `replication`. Next: the rule below as a pure type of its own with its tests, then the store. The shape:
+     `AvailabilityService` still counts by the one `replication`. The rule below is `store/class_rule.h` (pure): red `3d5463fde` (6 cases, `StoreClassRule.*`), code `c87f6d984`. Next: the store asks it. The shape:
      - The store is handed the domain's classes and which one the stored kind's is. One pure function answers what an object wants from
        its `HeldClasses`: a list of {copies, capability}, and whether a surplus copy may be dropped. **An object of two
        classes is held for each** (4g, 4.1): its owners are the union of each class's set. Classes needing the same
