@@ -124,6 +124,14 @@ class DAGDA_EXPORT HeldLedger {
   void set_verify_next(uint16_t);
 
  private:
+  // A change as queued. What it makes of the record depends on the record, so that is worked
+  // out as it is installed.
+  struct Queued {
+    enum class Kind : uint8_t { removed, found, written, learned };
+    ObjectId id;
+    Kind kind = Kind::found;
+    HeldClasses classes;
+  };
   // Journals and installs what is queued, in order.
   void install_queued() DANNAN_REQUIRES(_flush_mutex);
   // Journals without the lookup lock: it touches only the trie's journal,
@@ -134,6 +142,8 @@ class DAGDA_EXPORT HeldLedger {
   const std::filesystem::path _dir;
   dannan::storage::FileSystem& _files;
   std::atomic_bool _seeded{false};
+  // `classed` is on the disk: some record has named a class.
+  std::atomic_bool _classed{false};
   uint16_t _verify_next = 0;
   // Held across a flush (the journal's fsync), so journal writes and
   // installs keep the order the changes were queued in. Taken before
@@ -146,7 +156,7 @@ class DAGDA_EXPORT HeldLedger {
   std::atomic<uint64_t> _removals{0};
   // Memory only; taken inside _flush_mutex, never with _trie_mutex.
   dannan::contract::Mutex _queue_mutex;
-  std::vector<ObjectTrie::Change> _queued DANNAN_GUARDED_BY(_queue_mutex);
+  std::vector<Queued> _queued DANNAN_GUARDED_BY(_queue_mutex);
 };
 
 }  // namespace dagda::ledger
