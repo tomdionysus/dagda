@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 22:27Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 22:29Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -100,12 +100,12 @@ Then (c), the sooner window: **the put again time is written; the question and t
 - *The question:* a new message pair, the ids in one batch, asked outside the epoch with a deadline, of everyone in "Who is asked before a sooner removal".
   A member answers with the members it counts and, for each id, that nothing there keeps it: no claim, no hold, no put again within the grace, and not named by its
   own inventory, which must be current and include its held heads. An inventory behind its heads is no answer.
-- *The removal*, in `Collector::control_gc_step` (nothing written): an object not yet past the grace, but past `retry_window` in the sightings, released
-  here and with no put again within the grace, is a candidate, 32 a pass at most (`control_budget`). After the sweep's loop the candidates are asked about once,
-  outside the epoch; each one confirmed goes through the same removal as now (epoch, generation, claim stripe, `remove_if_older_than`) with
-  `retry_window` in place of the grace. Two new `CollectorOptions`, in the style of `control_sweepable`: whether an object may go sooner here, and which of a list nothing
-  in the cluster keeps; neither set, nothing changes. Unit cases in `ledger_collector_test.cpp` first (its fixture is not read yet), then the message pair after
-  the pattern of `95f8fc821`. A repair push that renews a copy's age only delays it by the window. A node deletes its own copy only.
+- *The removal* is written in `Collector::control_gc_step`, red `b752df0bb` (six cases in `ledger_collector_test.cpp`: expected red 4 of 6, since a failed
+  question and an object not due sooner keep it by nature only once asked; the count is to be read from the run), code `c980ffd67`. Not compiled or run. An object past `retry_window` but not the grace,
+  for which `CollectorOptions::control_sooner` answers yes, is a candidate; `control_unkept` is asked once a sweep, outside the epoch, and each id it gives back goes through the same
+  removal as before (generation, epoch, claim stripe, `remove_if_older_than`) with `retry_window` in place of the grace. With either option unset nothing changes, and
+  `node.cpp` sets neither yet. A repair push that renews a copy's age only delays it by the window. A node deletes its own copy only.
+- *Next:* the message pair behind `control_unkept`, after the pattern of `95f8fc821`, with its red cases on nodes; then `node.cpp`'s wiring of both options.
 - *Tests, red first:* all answered, it goes after the window; one member silent, kept; one names a member not asked, kept; never named, 30 days; put
   again on another member, kept on a node the put did not reach; test 7, a reader's hold on another member; 11 a to d; a reader past the window is told
   "gone, read again" (which call answers that today is not read yet).
