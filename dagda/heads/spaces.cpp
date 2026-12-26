@@ -46,6 +46,7 @@ class HeldNodes final : public TreeNodeStore {
       : _hold(holds), _nodes(ControlTreeNodeStore::for_commit(control, source, &_hold)) {}
   ObjectId put(std::span<const uint8_t> node) override { return _nodes.put(node); }
   std::optional<Bytes> get(const ObjectId& id) const override { return _nodes.get(id); }
+  std::optional<ObjectId> lost() const override { return _nodes.lost(); }
 
  private:
   ledger::Hold _hold;

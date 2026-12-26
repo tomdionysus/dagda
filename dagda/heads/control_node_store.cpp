@@ -25,10 +25,21 @@ ObjectId ControlTreeNodeStore::put(std::span<const uint8_t> node) {
   // Held before it is asked for, so no sweep takes it between here and the commit's claim. One a
   // delete has marked is going, whatever `has` says: written again, which renews its age.
   const bool going = _hold && !_hold->add(std::span<const ObjectId>(&id, 1)).empty();
-  if (!going && _control.has(id)) return id;
+  if (!going && _control.has(id)) {
+    _found.push_back(id);
+    return id;
+  }
   if (!_control.put(id, node)) throw std::runtime_error("tree node could not be written locally: " + store::to_string(id));
   _written.push_back(id);
   return id;
+}
+
+std::optional<ObjectId> ControlTreeNodeStore::lost() const {
+  if (_mode != Mode::commit) return std::nullopt;
+  for (const auto* ids : {&_written, &_found})
+    for (const auto& id : *ids)
+      if (!_control.has(id)) return id;
+  return std::nullopt;
 }
 
 std::optional<Bytes> ControlTreeNodeStore::get(const ObjectId& id) const {

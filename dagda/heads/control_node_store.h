@@ -61,6 +61,9 @@ class DAGDA_EXPORT ControlTreeNodeStore final : public TreeNodeStore {
   // know which node was missing. Bytes that do not open are the store's throw.
   std::optional<Bytes> get(const ObjectId& id) const override;
 
+  // Of a commit's nodes, written or found here. A reader's and a replay's are not asked after.
+  std::optional<ObjectId> lost() const override;
+
   // Nodes written since construction, in write order.
   const std::vector<ObjectId>& written() const noexcept { return _written; }
 
@@ -74,6 +77,7 @@ class DAGDA_EXPORT ControlTreeNodeStore final : public TreeNodeStore {
   Mode _mode;
   ledger::Hold* _hold;
   std::vector<ObjectId> _written;
+  std::vector<ObjectId> _found;  // A commit's nodes that were here already.
 };
 
 // The tree over one node's control store alone, for offline tools (a migration

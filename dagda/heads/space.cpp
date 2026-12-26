@@ -707,7 +707,16 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
     // This node's own claims, then the commit, both on this node alone. The caller is
     // answered from here; the peers' share is owed.
     const auto retention_started = _time->now();
-    auto owed = claim(*dot, parent_fields, _spec.codec->head_fields(next), mutation->introduced(context), *reader, pause);
+    OwedClaims owed;
+    try {
+      owed = claim(*dot, parent_fields, _spec.codec->head_fields(next), mutation->introduced(context), *reader, *nodes, pause);
+    } catch (const NodeGone& error) {
+      // Nothing is published, and the next attempt writes the node again.
+      _logger.warn("metadata mutation made again sequence=" + std::to_string(dot->sequence) + " attempt=" + std::to_string(attempt + 1) + "/" +
+                   std::to_string(retries) + " error=" + error.what());
+      if (++attempt == retries) throw;
+      continue;
+    }
     const auto retention_ms = ms_since(*_time, retention_started);
 
     try {
@@ -767,7 +776,7 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
 }
 
 OwedClaims Space::claim(const Dot& dot, const HeadFields& before, const HeadFields& after, const Introduced& introduced, const TreeNodeStore& reader,
-                        const TreePause& pause) {
+                        const TreeNodeStore& nodes, const TreePause& pause) {
   OwedClaims owed{dot, {}, {}};
   auto& claims = owed.claims;
   claims.data = introduced.data;
@@ -814,6 +823,12 @@ OwedClaims Space::claim(const Dot& dot, const HeadFields& before, const HeadFiel
   if (!control_held) {
     report("control-claim-failed");
     throw std::runtime_error(std::string(control_unclaimed_refusal));
+  }
+  // A claim passes over what is not here, which for a value's object another node may hold. Nobody else
+  // holds a node this commit has just made.
+  if (const auto gone = nodes.lost()) {
+    report("node-gone");
+    throw NodeGone("not written: a node of its own tree was gone from this node: " + store::to_string(*gone));
   }
   // After the claims here, so the walk of a member that is behind covers them, and before the acceptance.
   if (!_spec.policy.is_node_local() && !(claims.data.empty() && claims.control.empty()))

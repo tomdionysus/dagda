@@ -45,6 +45,14 @@ class DAGDA_EXPORT HeadsNotReady : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+/// A commit or a merge whose own tree node was gone from this node once it was claimed: not published,
+/// and made again.
+class DAGDA_EXPORT NodeGone : public HeadsNotReady {
+ public:
+  /// Takes the reason as std::runtime_error does.
+  using HeadsNotReady::HeadsNotReady;
+};
+
 /// A space with no head here, whose owner refuses to found it now (SpaceSpec::founding): nothing is
 /// written. A read tells from `unproven()` whether that is because nobody has written the space.
 class DAGDA_EXPORT NotFounded : public HeadsNotReady {
@@ -1028,9 +1036,10 @@ class DAGDA_EXPORT Space {
   CommitOutcome confirmed(CommitOutcome outcome);
   // confirm_majority(): the nodes that held `record`, and the members a majority is of.
   MajorityOffer confirm_of_members(const Record& record);
-  // The commit's claims made here, and owed to the peers before it returns.
+  // The commit's claims made here, and owed to the peers before it returns. `nodes` is what the commit put
+  // its tree through; throws NodeGone when one of them is no longer here.
   OwedClaims claim(const Dot& dot, const HeadFields& before, const HeadFields& after, const Introduced& introduced, const TreeNodeStore& reader,
-                   const TreePause& pause);
+                   const TreeNodeStore& nodes, const TreePause& pause);
   // Not taken only for a commit under `own`: see Replica::accept_own_commit. Refused is thrown. `taken` names the commit once
   // the replica has the commit, whatever what follows throws.
   Replica::Own accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body, const Dot* own = nullptr,

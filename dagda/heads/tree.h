@@ -128,6 +128,9 @@ class DAGDA_EXPORT TreeNodeStore {
   static constexpr dannan::sched::Waits get_waits = dannan::sched::local_waits | dannan::sched::Waits::network;
   virtual ObjectId put(std::span<const uint8_t> node) = 0;
   virtual std::optional<Bytes> get(const ObjectId& id) const = 0;
+  // Of the nodes put through this, one that is no longer here. A commit asks once it has claimed them,
+  // since a claim passes over what is not here. A store that loses nothing answers none.
+  virtual std::optional<ObjectId> lost() const { return std::nullopt; }
 };
 
 // An in-memory store, for tests and offline measurement. Single owner. Waits on

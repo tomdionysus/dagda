@@ -1293,6 +1293,8 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
   // Taken lazily on seeing more than one head; heads are re-read once held. Guards no state,
   // so the analysis need not see it held.
   std::optional<Lock> reconciliation;
+  constexpr int merge_retries = 3;
+  int nodes_gone = 0;
   for (;;) {
     if (pause) pause();
     auto heads = _space->usable_heads();
@@ -1336,6 +1338,9 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
     };
     try {
       reconcile(nodes, heads[0], heads[1], frame, pause, heads.size() - 1);
+    } catch (const NodeGone& error) {
+      // Made again, which writes the node again; a store that keeps losing it holds up no read.
+      if (++nodes_gone >= merge_retries) aside(error.what());
     } catch (const MergeUnavailable& error) {
       aside(error.what());
     } catch (const DecodeError& error) {
@@ -1413,7 +1418,7 @@ void Exchange::reconcile(const std::vector<Peer>& nodes, const Record& left, con
     Introduced introduced;
     introduced.data = result.claims.data;
     introduced.control = result.claims.control;
-    claimed = _space->claim(dot, left_fields, merged_fields, introduced, *reader, pause);
+    claimed = _space->claim(dot, left_fields, merged_fields, introduced, *reader, *commit_nodes, pause);
   }
   const auto retention_ms = stage_ms();
   (void)publish_commit(nodes, reconciliation, delta, frame, pause);
