@@ -390,48 +390,48 @@ struct DAGDA_EXPORT SpaceView {
   /// view no peer was asked for (Space::current, and Space::local where this node has a head), for a
   /// read by majority (ComparedView::left_out) and in a node-local space.
   std::vector<NodeId> unheard = {};
+};
 
-  /// The views of one space that running operations hold, so what their heads name is kept once the head
-  /// is replaced. In this node's memory only; a restart ends them. Thread-safe; waits on nothing.
-  class DAGDA_EXPORT HeldHeads {
-   public:
-    /// Holds `view`'s head once more.
-    void add(const SpaceView& view) DANNAN_EXCLUDES(_mutex);
-    /// Ends one hold on `head`.
-    void drop(const Hash256& head) noexcept DANNAN_EXCLUDES(_mutex);
-    /// The views held whose heads are not among `standing`, in hash order.
-    std::vector<SpaceView> replaced(std::span<const HeadIdentity> standing) const DANNAN_EXCLUDES(_mutex);
+/// The views of one space that running operations hold, so what their heads name is kept once the head
+/// is replaced. In this node's memory only; a restart ends them. Thread-safe; waits on nothing.
+class DAGDA_EXPORT HeldHeads {
+ public:
+  /// Holds `view`'s head once more.
+  void add(const SpaceView& view) DANNAN_EXCLUDES(_mutex);
+  /// Ends one hold on `head`.
+  void drop(const Hash256& head) noexcept DANNAN_EXCLUDES(_mutex);
+  /// The views held whose heads are not among `standing`, in hash order.
+  std::vector<SpaceView> replaced(std::span<const HeadIdentity> standing) const DANNAN_EXCLUDES(_mutex);
 
-   private:
-    struct Held {
-      SpaceView view;
-      size_t holds = 0;
-    };
-    mutable dannan::contract::Mutex _mutex;
-    std::map<Hash256, Held> _held DANNAN_GUARDED_BY(_mutex);
+ private:
+  struct Held {
+    SpaceView view;
+    size_t holds = 0;
   };
+  mutable dannan::contract::Mutex _mutex;
+  std::map<Hash256, Held> _held DANNAN_GUARDED_BY(_mutex);
+};
 
-  /// One operation's hold on the head it reads or builds on, until this goes: every object that head names,
-  /// of both kinds, is kept on this node meanwhile, though the head is replaced. Single owner.
-  class DAGDA_EXPORT HeadHold {
-   public:
-    /// Holds `view` in `heads`.
-    HeadHold(std::shared_ptr<HeldHeads> heads, SpaceView view) : _heads(std::move(heads)), _view(std::move(view)) { _heads->add(_view); }
-    /// Takes the other's hold, leaving it none.
-    HeadHold(HeadHold&&) noexcept = default;
-    /// Not assignable.
-    HeadHold& operator=(HeadHold&&) = delete;
-    /// Ends the hold.
-    ~HeadHold() {
-      if (_heads) _heads->drop(_view.hash);
-    }
-    /// The view held.
-    const SpaceView& view() const noexcept { return _view; }
+/// One operation's hold on the head it reads or builds on, until this goes: every object that head names,
+/// of both kinds, is kept on this node meanwhile, though the head is replaced. Single owner.
+class DAGDA_EXPORT HeadHold {
+ public:
+  /// Holds `view` in `heads`.
+  HeadHold(std::shared_ptr<HeldHeads> heads, SpaceView view) : _heads(std::move(heads)), _view(std::move(view)) { _heads->add(_view); }
+  /// Takes the other's hold, leaving it none.
+  HeadHold(HeadHold&&) noexcept = default;
+  /// Not assignable.
+  HeadHold& operator=(HeadHold&&) = delete;
+  /// Ends the hold.
+  ~HeadHold() {
+    if (_heads) _heads->drop(_view.hash);
+  }
+  /// The view held.
+  const SpaceView& view() const noexcept { return _view; }
 
-   private:
-    std::shared_ptr<HeldHeads> _heads;
-    SpaceView _view;
-  };
+ private:
+  std::shared_ptr<HeldHeads> _heads;
+  SpaceView _view;
 };
 
 /// What a converged read of the peers' heads stood on, and, when its time point cut it
