@@ -19,8 +19,8 @@
 #include "dagda/context.h"
 
 // Version 10 of the contract, declared before it is served: what the cluster design
-// (draft 4f, 2026-12-26) asks of the store for its stable parts. Third revision, from
-// the hosts' reading of the second. A hosted system
+// (draft 4f, 2026-12-26) asks of the store for its stable parts. Fourth revision: no
+// call without its caller's deadline, and one deadline a call. A hosted system
 // writes its fakes against these declarations now; each noun is turned on by a step
 // of the build and reported as it lands, and context_version moves to 10 when the
 // last of them is served. Until then nothing here is implemented, and a name may
@@ -30,6 +30,14 @@
 // executor and posts its completion there, never inline; a read that finds nothing
 // succeeds with an empty value; nothing that happened on more than one node is a
 // bare boolean. The blocking forms are waits on these and follow with each noun.
+// A deadline counts from the call, whatever queue the call waits in, and one that is not
+// positive throws std::invalid_argument. In version 10 the forms of context.h that take
+// none are gone, so it does not serve a host built against an earlier version.
+//
+// A running reader or writer holds what it uses with Context::Heads::hold, on any space
+// opened here (DomainSpaces::open) as on one opened through the context. A writer adds each
+// object to its hold before it writes it, whichever noun writes it, and hands the hold to
+// the commit that names it.
 //
 // A refusal is by name. The names are the design's (section 5) and their one list is
 // Dannan's: `dannan::cluster::Reason`, `Refusal`, `Absence` and `Marks`, in
@@ -100,7 +108,7 @@ struct DAGDA_EXPORT ClassedWrite {
   /// At `spread`, the copies this write seeks; nought, the class's spread. Never above the class's
   /// copies: a greater count seeks them all. A majority of the copies is copies / 2 + 1.
   uint32_t spread = 0;
-  WriteOptions options;  ///< Deadline, frame, cancellation and scope, as before.
+  WriteOptions options;  ///< Deadline, which must be positive, frame, cancellation and scope.
 };
 
 /// What a write reached, beside WriteEvidence.
@@ -213,8 +221,10 @@ class DAGDA_EXPORT Catalogue {
   /// A fixed domain's decided identity reaching this node is such a change, from `no_entry` to `decided`:
   /// a host that found it refused waits for this and asks nothing in between.
   virtual uint64_t watch(boost::asio::any_io_executor executor, std::function<void(DomainEntry)> notice) = 0;
-  /// Withdraws a watch; waits for a notice in flight. Thread-safe.
-  virtual void unwatch(uint64_t token) = 0;
+  /// Withdraws a watch: no notice begins after it returns. Waits for one still running, to `deadline`.
+  /// True when none is running; false when one still ran at the deadline, so what it uses must stay.
+  /// Called from inside the watch's own notice it does not wait for that one. Thread-safe.
+  virtual bool unwatch(uint64_t token, std::chrono::milliseconds deadline) = 0;
 };
 
 // Late data, hand-over and a brought domain (design 3.9, 4.1, 4.9). Nothing is merged
@@ -339,8 +349,10 @@ class DAGDA_EXPORT LateDataPort {
   virtual std::vector<LateData> pending() const = 0;
   /// Called on `executor` for each batch as it is handed over; returns a token for unwatch.
   virtual uint64_t watch(boost::asio::any_io_executor executor, std::function<void(LateData)> notice) = 0;
-  /// Withdraws a watch; waits for a notice in flight. Thread-safe.
-  virtual void unwatch(uint64_t token) = 0;
+  /// Withdraws a watch: no notice begins after it returns. Waits for one still running, to `deadline`.
+  /// True when none is running; false when one still ran at the deadline, so what it uses must stay.
+  /// Called from inside the watch's own notice it does not wait for that one. Thread-safe.
+  virtual bool unwatch(uint64_t token, std::chrono::milliseconds deadline) = 0;
   /// Lists the register keys of a batch of one space, `limit` at most from after `after` (empty: from
   /// the first), each with its standing as this node knows it. Waits on this node only. Thread-safe.
   virtual void keys(uint64_t token, std::string after, uint32_t limit, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
@@ -382,16 +394,17 @@ class DAGDA_EXPORT ClassedObjects {
  public:
   /// Destroying it cancels nothing in flight.
   virtual ~ClassedObjects() = default;
-  /// Writes an object of a class. Never refused for a shortfall of copies. Thread-safe.
+  /// Writes an object of a class, by `how.options.deadline`. Never refused for a shortfall of copies. Thread-safe.
   virtual void write(const domain::DomainId& domain, store::Bytes data, ClassedWrite how, boost::asio::any_io_executor executor,
                      std::function<void(SpreadEvidence)> done) = 0;
-  /// Reads an object: one of the four answers of ObjectRead. Waits on the members that may hold it, to the deadline. Thread-safe.
-  virtual void read(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline,
-                    boost::asio::any_io_executor executor, std::function<void(ObjectRead)> done) = 0;
+  /// Reads an object: one of the four answers of ObjectRead. Waits on the members that may hold it, to
+  /// `options.deadline`. Thread-safe.
+  virtual void read(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, boost::asio::any_io_executor executor,
+                    std::function<void(ObjectRead)> done) = 0;
   /// Makes an object local: held and valid, else fetched and written here. A read alone leaves no copy.
-  /// Waits as read does, and on this node's durable write. Thread-safe.
-  virtual void ensure_local(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline,
-                            boost::asio::any_io_executor executor, std::function<void(ObjectLocal)> done) = 0;
+  /// Waits as read does, and on this node's durable write, both by `options.deadline`. Thread-safe.
+  virtual void ensure_local(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, boost::asio::any_io_executor executor,
+                            std::function<void(ObjectLocal)> done) = 0;
 };
 
 // Heads spaces of a domain (design 4.1; round twelve). A space's identity is the cluster's, its
