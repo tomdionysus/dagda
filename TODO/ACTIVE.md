@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:17Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:19Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -43,7 +43,8 @@ announcement waits for fresh yeses.
 4. **Step 4, the read's four answers: written, NOT YET COMPILED.** `build/wt-readanswers`, branch
    `feature/read-answers` (on origin) off `feature/write-level` (`523e1b6bd`). `330d7271b` is the red commit: eight new
    tests in `context_classed_objects_test.cpp` (21 cases in all) and `Members` giving identities, not a count. Its
-   tip is the code. Waiting in the queue for 2 cores on build node C since 19:17Z.
+   tip is the code. Merges cleanly onto `a79608ed0` (tried, not made). Waiting in the queue
+   for 2 cores on build node C, claim name `step4`, separate from the merge list's `main`.
    - *To run:* when the merge list is green, merge the branch onto it and build in `/root/dagda-base` (incremental): the red
      commit first, `ContextClassedObjects.*`, 21 run; then the tip, the same filter with `StoreRepair.TheServerRefusesInMachasCodes`,
      `StoreDistributedStore*` and the read and ensure-local cases; the whole suite once with the next merge.
@@ -58,19 +59,40 @@ announcement waits for fresh yeses.
      they stand when the answer comes, less `absent`. Any left: `copies_unreachable`, naming them. No time
      for the second round and none left: `copies_unreachable`, naming all. Else `named_and_gone` or `none`.
    - *Not in this step:* `handover` (step 9), the event for `named_and_gone`, and a read made through a register's reference.
-5. Steps 5 to 12. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
+5. **Step 5, object classes served: design proposed below, no test or code yet.**
+   - *Found (2026-12-26, read in the code).* The classed write already takes a class's `copies` and `spread`, but only for
+     that write. Placement, repair, owed copies and capacity all use the one `DistributedStoreOptions::replication`
+     (`distributed_store.cpp`: `ranked`, `write_placement`, `replication_set`, `should_own`, `logical_capacity`, and
+     repair's `settled_by_holdings` and `push_some`), and one advert, `extents_advert`. So an object of a class with another
+     count is brought to the store's count by the first repair pass. No holder records an object's class, and neither the
+     loose nor the pack record has a spare field (`local_format.h`).
+   - *Proposed.* (a) A holder's class marks: a sealed journal in the node's state, as `ledger/owed_copies.h` is kept, durable
+     before the copy is acknowledged, dropped with the object. No mark means the class its stored kind has (DATA or
+     CONTROL), so a domain with only those classes writes nothing more. An object under two classes has both marks: it
+     is wanted at the greater count, on the holders of either. (b) The puts and the fetch replies carry the
+     classes after the principal; a node about to pull asks a holder for the classes first (a message of its own, as
+     `dagda/object_claims`), or it would pull a copy of a class with fewer copies than the store's. (c) Each site above
+     asks for the count and capability of the object, not of the store. (d) A mark naming a class the domain has not, or a
+     damaged journal, is unknown class: copied as wanted, never removed.
+   - *To check before the tests:* whether repair ever removes a surplus copy; how a damaged `owed_copies` journal is
+     answered at open; what a host's config of `replication` means once classes are given; Dagda 0.5.0's tolerance of
+     a new file in the state (the revert rule: names at the top levels only as already settled).
+   - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
+     a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
+     a pull asks before it moves bytes.
+6. Steps 6 to 12. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
    4g's entries 89 to 119 are read (2026-12-26). When the base is on a Dannan carrying `dannan/cluster/reason.h`, replace the
    look-alike `Refusal` and `Absence` by `using`.
-6. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
+7. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
    "founded and empty" differs from "not founded".
    Nor how a host tells a put refused by a removal (`conflict` set, `found->tombstone`) from a stale condition, and that
    a removal not yet received here is seen only after the merge, by a watch and `get_register` (told to LDC for
    AthenaSIP, 2026-12-26).
-7. **Repair still to do** (Macha's ask, 2026-12-26; for 0.9.0, after the critical path; LDC has no objection).
+8. **Repair still to do** (Macha's ask, 2026-12-26; for 0.9.0, after the critical path; LDC has no objection).
    `RepairDiagnostics` has only counts since start, so slow repair looks like stuck repair. Wanted: objects and bytes
    still to send or fetch as the latest walk found them, less what landed since, with when that walk ended and whether a
    whole one has; what no peer can supply stays in `pull_unsourceable`. Tests first.
-8. **"Opened with no store" is readable at any later start** (Kvasir's condition on 4g's entry 127, 2026-12-26). The mark
+9. **"Opened with no store" is readable at any later start** (Kvasir's condition on 4g's entry 127, 2026-12-26). The mark
    is durable in Dannan's formation record; Dagda's part is to show it per space and per domain from a read, not only by
    the `set_reformed` notice. `context_v10.h` has no field for it: add one in the header's fourth revision, served with
    step 11. Dannan's shape, written and NOT yet built (it will say when it passes): `LossMark::made_with_no_store`, a
@@ -1422,6 +1444,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **An object's class is recorded beside the store, not in its record (2026-12-26, Dagda's, proposed; no code yet).** The disk
+  records have no spare field and the move to layout v20 is its own step after the founding, so the class goes in
+  a node-state journal, and an object with no mark has the class of its stored kind.
 - **A final "not found" takes two rounds and every member's own claims (2026-12-26, Dagda's, from the code).** One round
   of "absent" is fooled by a copy that moves between members during the read, and by an answer older than a reader that
   joined a fetch in flight. "Named" means a claim on any member that was heard, not only this node's, because the header
