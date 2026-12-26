@@ -23,7 +23,7 @@ tag, bump or announcement still waits for fresh yeses.
   copied to `/root/dagda-base/src`; not yet compiled. The claim was released when the build stopped. **Dagda waits
   in the queue for 2 cores on build node C** (background task b1ajdh6ll, `claim-board wait build node C --only`; its
   exit 0 is not a grant: check `claims_list`). No test has run.
-- LDC has the report (delivered about 16:55Z after two timed-out sends): the base's fault and mend, the header's
+- LDC has the report (delivered before 16:20Z after two timed-out sends; the 16:55Z once written here was a guess): the base's fault and mend, the header's
   new names, the 4g check's three objections, Dannan's taking of both sentences. No reply yet.
 - The header's second revision is WRITTEN in `build/wt-contract` (`dagda/context_v10.h`, 114 lines added, formatted,
   NOT committed, never compiled): the ten items of this revision (item 8 is step 6's). New names: `LateKey`,
@@ -44,7 +44,23 @@ tag, bump or announcement still waits for fresh yeses.
   `options(replication, write_copies, limit)` and `hold(type, gate)` are local to
   `store_distributed_store_test.cpp` (lines 57 and 67) and are copied, not shared; `on_strand` is local to
   `context_test.cpp` (77).
-- Step 3's test file is WRITTEN (uncommitted, never compiled) in `build/wt-writelevel`: fourteen cases in
+- Dannan took the 4g check whole (its fourth pass, entries 72 to 88 of `draft4g-changes.md`; the draft is now 2771
+  lines): O1 in Dagda's corrected words, O2 both parts, O3 by the second mend plus a digest of the decided state the
+  proposer read. Dagda answered (16:30Z): keep the digest (a count does not name one value: an accepted, undecided
+  value may sit at a member behind); the digest is of the DECIDED state, over kind (nothing, value, removal), count
+  and bytes; a dropped record is taken from a holder, or the offer is refused as behind the floors. Dannan took those
+  as entry 88. A background agent is reading entries 72 to 88 against the draft; its report goes to
+  `build/scratch/4g-check-pass4.md`; judge it, then tell Dannan. New in Dannan's header: `SetState::holders_reached`;
+  the last reason is `numbers_spent`. Epona builds on "a decided space is one set".
+- Step 3's red commit is ready but for the header: `build/wt-writelevel` (fast-forwarded to the base, 0b4eda68e) holds
+  the tests, both CMake lines, `WriteOptions::spread` (declared, read nowhere yet) and two store tests
+  (`AReplicatedWriteThatNamesItsSpreadWaitsForThatManyCopies`, `ASpreadAboveTheCopiesKeptIsTheCopiesKept`), all
+  formatted, none compiled. It needs the header's second revision merged in first (syntax check, commit on
+  `feature/cluster-contract`, merge). The mend is drafted in `build/scratch/classed_objects_mend.cpp` (drop it over
+  `dagda/classed_objects.cpp` after the red run) and the store's one line is `distributed_store.cpp:1201`: with
+  `kept = max(1, set.size())`, the floor is 1 for persisted, `min(options.spread, kept)` when a spread is named,
+  else `kept / 2 + 1`. That line is the only place the majority is computed.
+- Step 3's test file in `build/wt-writelevel`: fourteen cases in
   `dagda/test/context_classed_objects_test.cpp` (suite `ContextClassedObjects`). Still to do for the red commit: the
   two CMake lines (`classed_objects.cpp` in `dagda/CMakeLists.txt`, the test after `context_after_stop_test.cpp` in
   `dagda/test/CMakeLists.txt`), `WriteOptions::spread` with one store test, clang-format, merge the base (0b4eda68e)
