@@ -773,6 +773,71 @@ TEST_F(LedgerRetention, TheJournalsOperationsAreMachas) {
   EXPECT_THROW(retention_format::decode_state(unhex(std::string(known_data_value) + "00")), dannan::net::DecodeError);
 }
 
+// An object put again after its claim was released is on record with the time, over a restart from the log and from a
+// checkpoint; a claim and a release made since leave the time, and an earlier one does not lower it.
+TEST_F(LedgerRetention, WhenAKnownObjectWasPutAgainOutlivesARestart) {
+  dannan::test::TempDir t;
+  {
+    auto retention = open_store(files(), t.path());
+    retention.retain(control, id(1), {origin_a, 1});
+    ASSERT_EQ(retention.release_observed(control, {id(1)}, {{origin_a, 1}}), 1u);
+    EXPECT_EQ(retention.claims(control, id(1)).put_again_ms, 0u);
+    EXPECT_TRUE(retention.put_again(control, id(1), 5000));
+    EXPECT_FALSE(retention.put_again(control, id(1), 4000));
+    EXPECT_EQ(retention.claims(control, id(1)).put_again_ms, 5000u);
+  }
+  {
+    auto from_the_log = open_store(files(), t.path());
+    EXPECT_EQ(from_the_log.claims(control, id(1)).put_again_ms, 5000u);
+    EXPECT_FALSE(from_the_log.retained(control, id(1)));
+    from_the_log.retain(control, id(1), {origin_a, 2});
+    EXPECT_EQ(from_the_log.claims(control, id(1)).put_again_ms, 5000u);
+    ASSERT_EQ(from_the_log.release_observed(control, {id(1)}, {{origin_a, 2}}), 1u);
+    EXPECT_EQ(from_the_log.claims(control, id(1)).put_again_ms, 5000u);
+    EXPECT_TRUE(from_the_log.put_again(control, id(1), 9000));
+    ASSERT_TRUE(from_the_log.compact_if_needed(1));
+  }
+  auto from_the_checkpoint = open_store(files(), t.path());
+  EXPECT_EQ(from_the_checkpoint.claims(control, id(1)).put_again_ms, 9000u);
+  EXPECT_EQ(from_the_checkpoint.claims(control, id(1)).removed, (std::map<NodeId, uint64_t>{{origin_a, 2}}));
+}
+
+// A put of an object no claim was ever made on leaves no record, so what is only staged never grows the ledger; and
+// the time goes with the record when the object is gone.
+TEST_F(LedgerRetention, APutAgainIsKeptOnlyWithTheRecordOfAClaim) {
+  dannan::test::TempDir t;
+  auto retention = open_store(files(), t.path());
+  EXPECT_FALSE(retention.put_again(control, id(1), 5000));
+  EXPECT_EQ(retention.claims(control, id(1)).put_again_ms, 0u);
+
+  retention.retain(control, id(2), {origin_a, 1});
+  EXPECT_TRUE(retention.put_again(control, id(2), 5000));
+  EXPECT_EQ(retention.claims(data, id(2)).put_again_ms, 0u);
+  ASSERT_EQ(retention.release_observed(control, {id(2)}, {{origin_a, 1}}), 1u);
+  EXPECT_EQ(retention.prune_unclaimed(control, [](const ObjectId&) { return false; }, 16), 1u);
+  EXPECT_EQ(retention.claims(control, id(2)).put_again_ms, 0u);
+  EXPECT_TRUE(retention.claims(control, id(2)).removed.empty());
+}
+
+// The time is eight bytes after a record's clocks, there only when it is set, and its frame is operation 4.
+TEST_F(LedgerRetention, APutAgainsBytes) {
+  retention_format::ObjectState state;
+  state.adds[origin_b] = 5;
+  state.removed[origin_a] = 3;
+  state.put_again_ms = 5000;
+  const auto known = std::string(known_data_value) + "0000000000001388";
+  EXPECT_EQ(hex(retention_format::encode_state(state)), known);
+  try {
+    EXPECT_EQ(retention_format::decode_state(unhex(known)), state);
+  } catch (const dannan::net::DecodeError& error) {
+    ADD_FAILURE() << error.what();
+  }
+  EXPECT_THROW(retention_format::decode_state(unhex(std::string(known_data_value) + "0000000000000000")), dannan::net::DecodeError);
+  EXPECT_THROW(retention_format::decode_state(unhex(known + "00")), dannan::net::DecodeError);
+  EXPECT_EQ(hex(retention_format::encode_put_again(control, 5000, std::vector<ObjectId>{id(9)})),
+            "04" + std::string(known_plain[4]).substr(2, 2) + "0000000000001388" + "00000001" + hex(id(9).bytes));
+}
+
 // A claims.log Macha wrote replays here, and its checkpoint is Macha's: each
 // trie's published root byte for byte, its node file the size Macha's is.
 TEST_F(LedgerRetention, ReplaysAClaimsLogMachaWroteAndCheckpointsMachasBytes) {

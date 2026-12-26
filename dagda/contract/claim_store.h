@@ -77,8 +77,15 @@ class DAGDA_EXPORT ClaimStore {
   struct Claims {
     std::map<NodeId, uint64_t> adds;
     std::map<NodeId, uint64_t> removed;
+    /// When this node's host last put the object again, Unix ms; zero for never (see `put_again`).
+    uint64_t put_again_ms = 0;
   };
   virtual Claims claims(RetentionClass, const ObjectId&) const = 0;
+  /// This node's host puts an object the claims already know, held or released: a commit may name it
+  /// again, so it waits the whole grace from `unix_ms`, on this node's clock. Durable when it returns.
+  /// Whether it was recorded: an object with no record keeps none, and an earlier time changes nothing.
+  /// A claim or a release leaves the time as it is; it goes with the record.
+  virtual bool put_again(RetentionClass, const ObjectId&, uint64_t unix_ms) = 0;
 
   // Releases the claims a complete horizon no longer refers to and whose
   // writes its clock has observed: a claim from a dot the clock does not

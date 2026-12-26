@@ -133,6 +133,8 @@ Bytes encode_prune(RetentionClass type, std::span<const ObjectId> ids) {
   return writer.take();
 }
 
+Bytes encode_put_again(RetentionClass, uint64_t, std::span<const ObjectId>) { return {}; }
+
 }  // namespace retention_format
 
 RetentionStore::RetentionStore(const std::filesystem::path& state, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger,
@@ -424,6 +426,8 @@ RetentionStore::Claims RetentionStore::claims(RetentionClass type, const ObjectI
   auto object = retention_format::decode_state(*record);
   return {std::move(object.adds), std::move(object.removed)};
 }
+
+bool RetentionStore::put_again(RetentionClass, const ObjectId&, uint64_t) { return false; }
 
 std::vector<ObjectId> RetentionStore::retained_ids(RetentionClass type) const {
   Lock lock(_mutex);

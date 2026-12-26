@@ -52,6 +52,8 @@ inline constexpr uint8_t op_add = 1;
 inline constexpr uint8_t op_release = 2;
 /// The operation byte of a prune frame.
 inline constexpr uint8_t op_prune = 3;
+/// The operation byte of a put again frame.
+inline constexpr uint8_t op_put_again = 4;
 
 /// One object's observed-remove state: per origin, the highest undominated
 /// add, and the highest remove context seen of an origin whose add a release
@@ -61,6 +63,9 @@ struct DAGDA_EXPORT ObjectState {
   std::map<NodeId, uint64_t> adds;
   /// Per origin, the highest sequence a release that took one of its adds had seen.
   std::map<NodeId, uint64_t> removed;
+  /// When this node's host last put the object again, Unix ms; zero for never. Kept beside a claim or
+  /// a release, never alone.
+  uint64_t put_again_ms = 0;
   /// Nothing kept: the object needs no record.
   bool empty() const noexcept { return adds.empty() && removed.empty(); }
   /// Equal when both sides are.
@@ -68,11 +73,12 @@ struct DAGDA_EXPORT ObjectState {
 };
 
 /// A claims trie record: u16 n | (origin, u64 sequence) x n, for the adds
-/// and then the removes, each in origin order. Throws std::runtime_error for
-/// a record past ObjectTrie::value_max: 682 origins, both sides together.
+/// and then the removes, each in origin order; then, only for an object put
+/// again, u64 Unix ms. Throws std::runtime_error for a record past
+/// ObjectTrie::value_max: 682 origins, both sides together.
 DAGDA_EXPORT Bytes encode_state(const ObjectState&);
 /// Throws dannan::net::DecodeError for a zero origin or sequence, a repeated
-/// origin, or truncated or trailing bytes.
+/// origin, a put again time of zero, or truncated or trailing bytes.
 DAGDA_EXPORT ObjectState decode_state(std::span<const uint8_t>);
 /// Whether a record holds any claim: its adds' count leads it.
 DAGDA_EXPORT bool claimed(std::span<const uint8_t> record) noexcept;
@@ -84,6 +90,8 @@ DAGDA_EXPORT Bytes encode_add(RetentionClass, const RetentionDot&, std::span<con
 DAGDA_EXPORT Bytes encode_release(RetentionClass, const RetentionClock&, std::span<const ObjectId>);
 /// prune: u32 n | id x n.
 DAGDA_EXPORT Bytes encode_prune(RetentionClass, std::span<const ObjectId>);
+/// put again: u64 Unix ms | u32 n | id x n.
+DAGDA_EXPORT Bytes encode_put_again(RetentionClass, uint64_t unix_ms, std::span<const ObjectId>);
 
 }  // namespace retention_format
 
@@ -142,6 +150,9 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   bool retained(RetentionClass, const ObjectId&) const override;
   /// The object's adds and removes, each origin with its sequence; empty without a record.
   Claims claims(RetentionClass, const ObjectId&) const override;
+  /// Records when this node's host put a known object again; one synced log frame, and none when
+  /// nothing changes. Throws std::invalid_argument for a time of zero, and what the log throws.
+  bool put_again(RetentionClass, const ObjectId&, uint64_t unix_ms) override;
   /// Every object with a claim, in id order: the whole class in memory, for tests and small stores.
   std::vector<ObjectId> retained_ids(RetentionClass) const override;
   /// The next object with a claim after `cursor`, which moves to it. None at the end: `complete` is
