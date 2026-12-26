@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 23:10Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 23:12Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -24,13 +24,16 @@ The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 
 **The whole suite over the merged base (build node C, `run45b.sh`, started 22:09Z):** the 52 named cases pass, 52 of 52. At 23:03Z it was at 1303 cases, in
 `SimStore.*`, with six failures. The first three come from tests of `feature/space-founding`, never run before this merge; each mend goes on feature/cluster-merges:
-- `DagdaNode.ASpaceKeptOnDiskIsFoundedThroughAnyNode...`: **a fault of ours, in the product** (fails alone too, 15 s, nothing written meanwhile). The act runs "on any
-  node" (`2026-12-25-founding-a-durable-space.md` section 3), but its step 5, `Agreement::found(space)`, proposes from the node that runs it, and `Agreement::serve` answers
-  only proposers that advertise the space's capability: a node that does not serve the space is refused until the deadline. By reading and by the idle run; the refusal itself
-  is not seen. **Mend:** a node that does not serve it asks an opened member to agree the table, a step of the act's own message. This case is its red.
-- `Node.OpensAndStopsInOrder...`: the founding branch added the traced stop `space-founding` between maintenance and the storage server, and not to the test's list. Add it.
-- `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroup...`: passes alone in 194 ms. Only the owner moves the stepped time, so when the loop's first pass ends before the
-  owner is registered nothing moves it again. An ordering fault in the test, by reading: force the order (wait for a first pass, then register: red), then step the time once after registering.
+- `DagdaNode.ASpaceKeptOnDiskIsFoundedThroughAnyNode...`: **a fault of ours, in the product.** The act runs "on any node", but its last step,
+  `Agreement::found`, proposed from the node that ran it, and Dannan takes proposals only from a space's own nodes ("only the owner's nodes vote or write",
+  `Agreement::serve`). Red `179a8fa36` (two more cases, and the fixture now refuses as Dannan does), mended in `67d6ff139`: a node that does not serve the space asks a member that
+  votes to agree the table, then the next one, each with its share of the time left. An act now keeps its end time, so no step is given more than what is left.
+- `Node.OpensAndStopsInOrder...`: `5cc88cade` adds "stop space-founding" to the test's list (a changed expectation: the founding branch added the service, and it stops before
+  the storage server it was opened after). Report it so to LDC.
+- `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroup...`: an ordering fault in the test. `179a8fa36` forces the order, `5b7d3de7d` moves the time until the owner is first read.
+- **None of these is compiled or run.** Next on build node C, after `run45b.exit` and before `runbound.sh`: `runfound.sh` (red 5 of 5 failed, green 5 of 5, then the founding and node suites
+  with only the lone-genesis case failing). Its tars carry build node C's own `node.cpp` (the held-ledger mend) and it puts the older files back, as the later scripts' tars need them.
+  The four commits go to the other branches with the base.
 - `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes`: the known red, the open question under E (i). Not a regression.
 - `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...`: the red that waits on Dannan's `feature/lone-genesis-recover` (its (p1), 0.16.0). Owned by
   Dannan: the branch's tip is `e51bb1e8`, not in its develop; LDC has told Dannan that Dagda depends on it landing there. Red until the Dannan we build on has it.
