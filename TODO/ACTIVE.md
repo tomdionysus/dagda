@@ -587,9 +587,11 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
 - **The decided-space engine's store port, reviewed 2026-12-26 on Dannan's develop** (`dannan/cluster/store.h`; the fake for step 10
   is written against it). All four earlier points are taken in its text: one close a set, the starts the engine's to shorten;
   a removal's record outside the summary; keeps of two sets finish in either order; votes count toward a named directory's mark.
-  Three points sent, each wanted before Dannan's step 5: (1) `Keep` has no bound: how a levelling of a whole set is cut, the
-  record that says whose state it is in the last step; (2) `value()` and `base` name a round: say it is the round as stored, not
-  the one the "opened" mark lifts it to; (3) how names held and not in the level are found and dropped, a seed's among them.
+  Three points answered by Dannan the same day, all accepted, its text to follow with no change of shape: (1) the engine cuts a
+  levelling into bounded keeps (its two settings: registers, value bytes), the last one alone changing `held_as` and `state_of`;
+  (2) a round named to `value()` or in `base` is the round as stored; (3) the engine empties names not in the level, and only
+  `drop()` clears a set. A state with only `promised` set is kept, in neither the summary nor `removals()`; only a wholly default
+  state is dropped. Waiting on Dannan: `UserStore`'s final header on its develop, ahead of its code, for the adapter.
 - **Step 2 in progress, the one base:** branch `feature/cluster-base` (d97cd85d9, local only until it has built), now
   the main checkout's branch, so the code index reads the tree being worked on. It is the stack with the contract
   header and `feature/dannan-0160` merged. The merge's five conflicts were the 0.16.0 line's move of message types from
