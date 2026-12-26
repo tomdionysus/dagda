@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:07Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:13Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -44,12 +44,20 @@ nine cases `HeadsDeclaration.*`), `86e4ec6da` the code: `HeadFields::values_say_
 Watch when it compiles: the constructor decodes the heads at open for spaces without `on_head` (cost tests), and whether the
 reconcile's `std::logic_error` text reaches the caller of `converged()`.
 
-**Step 7, next: the provider** (design settled 2026-12-26, "One provider, not two" in `2026-12-13-space-reachability.md`; nothing written).
-`RegisterReachability` takes declared spaces beside the register spaces. Red tests first, in `node_maintenance_test.cpp`, after the
-pattern of `WithNoOwnerTheRegisterSpacesFeedTheCollector` (844) and `what_a_tree_space_claimed_stays` (1102, whose undeclared
-cases must stay green): forced tests 1, 2, 4, 5, 6, and the two-node one for a peer's author. Then `named_data`/`named_control`, a
-CONTROL epoch for declared spaces (none exists without an owner), holds, the sooner window, test 12.
-Places: `node.cpp` 700, 794, 911, 919, 922, 1111, 1136; `register_reachability.cpp` 143-153, 312-471; `union_reachability.{h,cpp}`.
+**Step 7, in hand: the provider** (design settled 2026-12-26, "One provider, not two" and "The CONTROL epoch" in
+`2026-12-13-space-reachability.md`). `e04b17ab1` (feature/space-references, local) is the red commit: six cases
+`NodeDeclaredSpaces.*` in the new `node_declared_spaces_test.cpp` (forced tests 1, 2, 4, 5 and the two-node one for a peer's author),
+and `NeutralRef::control` in the tree fixture. Not compiled or run; no provider code is written. The two-heads case passes by
+nature in red. `what_a_tree_space_claimed_stays` (`node_maintenance_test.cpp` 1102) must stay green: it is the undeclared case.
+How `register_reachability.{h,cpp}` is widened, from reading it and its callers:
+- `Open` holds no map for a declared space. `open`, `stamp`, `registers_behind`, the count of open spaces and `by_claims`
+  (`node.cpp` 914-922) count each space whose every usable head has `values_say_references` and holds no unsaid value. Any other
+  tree space stays in `listed_elsewhere`. Check whether node-local spaces are among `Spaces::exchanges()`.
+- `refer` for one: `collect_nodes`, then `node_children` of each node: DATA to `data`; child nodes and named CONTROL to `control`.
+- `prove` skips the part that needs a map; a peer's author waits for that member's own answer, a new message.
+- The unsaid check walks every leaf: keep its answer by root, or put it with `named_data`/`named_control`.
+Then, in order: forced test 6 (a merge brings a value that cannot say all; not written), `run7c.sh` with its two trees,
+`named_data`/`named_control`, the members' answer, holds, the sooner window, test 12 (the compaction mend inside it).
 
 **Answered to Dannan (20:46Z):** step 7 needs neither the served list nor the founding that keeps older nodes out, and no code here
 uses (g5) (see Decisions).

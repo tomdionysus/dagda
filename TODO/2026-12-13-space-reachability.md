@@ -76,6 +76,13 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
     answer (the one asked before a sooner removal) also says which authors of the space are its own, from its author records; that is
     kept with the proofs. Until the answer exists only this node's own claims are released, which is safe and not enough: a
     test of its own, red first, two nodes, the peer's replaced object goes.
+  - **The CONTROL epoch (proposed from the code, 2026-12-26; not built).** `RegisterReachability::control_epoch` answers none, so
+    without an owner no CONTROL is ever swept. The sweep removes an object only in a later epoch than the one it was first seen
+    unreferenced in, and an epoch that moved only with the heads would keep a quiet space's garbage for ever. So the spaces' epoch moves
+    when the stamp moves and also when a retry window has passed, on the node's time source. What a running commit staged is
+    kept by its age (a put renews it, and removal asks for the whole grace) until holds arrive, which keep it by name. That
+    rests on a put of an object already in a pack renewing its age, which is unchecked: test it first, red if it does not.
+    Where an owner has an epoch, the owner's stands, as now.
 - **A value may say that it cannot name everything.** `TreeRecordShape` gains, last, `bool says_all = true` (2026-12-26, in place of
   `TreeValues::says_all(value)`: Dagda holds only the untyped shape, and the answer must come from the stored bytes). Turning
   the head on is refused, naming the first such key. After it is on, a commit that writes such a value is refused; one that
