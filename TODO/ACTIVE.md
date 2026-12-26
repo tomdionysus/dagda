@@ -57,6 +57,11 @@ tag, bump or announcement still waits for fresh yeses.
   trial ran (checked on build node B in Louhi's prefix; `libdagda.so.0.8.6` holds neither string). Told Dannan; nothing owed.
   Dannan's contract-2 header corrections are committed as e34cf0bb on its `feature/contract-2`. Dannan waits on one
   thing from Dagda: the read of 4g entries 72 to 88.
+- Dannan agreed the flood lines are its own (closed). Ilmarinen reported a read of a register space nobody has
+  written giving no value at generation 1 and asked whether 88cefefc3 was meant to change it. Answered: by design
+  (genesis is generation 1, `dagda/heads/record.h` and `record.cpp`); 88cefefc3 is the unfounded-space view fix and is
+  on the base; not run against Ilmarinen's probe. DOCS OWED with the 4f line: `docs/guide/registers.md` does not say
+  that an empty space reads generation 1, nor how "founded and empty" differs from "not founded".
 - Running in the background at this point: the base's release build on build node C (2 cores claimed to 18:50Z; restarted
   16:22Z from 130 of 226; writes `/root/dagda-base/build.exit`), and the reader of entries 72 to 88.
 - Step 3's red commit is ready but for the header: `build/wt-writelevel` (fast-forwarded to the base, 0b4eda68e) holds
