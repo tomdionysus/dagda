@@ -27,12 +27,13 @@ using heads::Bytes;
 using heads::ObjectId;
 
 // A reference: where in the item it stands, whether it is only a gap, and what it
-// names.
+// names: a DATA object, or with `control` a CONTROL one.
 struct NeutralRef {
   uint64_t start = 0;
   uint32_t span = 0;
   bool gap = false;
   ObjectId id{};
+  bool control = false;
   bool operator==(const NeutralRef&) const = default;
 };
 // On an item's weight: it refers to objects its records do not name.
@@ -107,7 +108,7 @@ class NeutralValues final : public heads::TreeValues<NeutralItem> {
     heads::TreeReferences out;
     out.items = item.refs.size();
     for (const auto& ref : item.refs)
-      if (!ref.gap) out.data.push_back(ref.id);
+      if (!ref.gap) (ref.control ? out.control : out.data).push_back(ref.id);
     if (item.refs.size() > children.inline_max()) (void)children.build(flat(item.refs));
     return out;
   }
@@ -125,7 +126,7 @@ class NeutralValues final : public heads::TreeValues<NeutralItem> {
         out.items = in.u32();
         for (uint64_t i = 0; i < out.items; ++i) {
           const auto ref = ref_of(in);
-          if (!ref.gap) out.data.push_back(ref.id);
+          if (!ref.gap) (ref.control ? out.control : out.data).push_back(ref.id);
         }
         break;
       }
@@ -144,7 +145,14 @@ class NeutralValues final : public heads::TreeValues<NeutralItem> {
   std::optional<ObjectId> child_data(std::span<const uint8_t> record) const override {
     dannan::net::Reader reader(record);
     const auto ref = ref_of(reader);
-    if (ref.gap) return std::nullopt;
+    if (ref.gap || ref.control) return std::nullopt;
+    return ref.id;
+  }
+
+  std::optional<ObjectId> child_control(std::span<const uint8_t> record) const override {
+    dannan::net::Reader reader(record);
+    const auto ref = ref_of(reader);
+    if (ref.gap || !ref.control) return std::nullopt;
     return ref.id;
   }
 
@@ -158,7 +166,7 @@ class NeutralValues final : public heads::TreeValues<NeutralItem> {
     for (const auto& ref : refs) {
       writer.u64(ref.start);
       writer.u32(ref.span);
-      writer.u8(ref.gap ? 1 : 0);
+      writer.u8(ref.gap ? 1 : ref.control ? 2 : 0);
       writer.fixed(ref.id.bytes);
     }
     return writer.take();
@@ -167,7 +175,9 @@ class NeutralValues final : public heads::TreeValues<NeutralItem> {
     NeutralRef ref;
     ref.start = in.u64();
     ref.span = in.u32();
-    ref.gap = in.u8() != 0;
+    const auto what = in.u8();
+    ref.gap = what == 1;
+    ref.control = what == 2;
     ref.id.bytes = in.fixed<32>();
     return ref;
   }

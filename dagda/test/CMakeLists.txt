@@ -92,6 +92,7 @@ add_executable(dagda_tests
   turn_order_test.cpp
   work_share_test.cpp
   maintenance_steps_test.cpp
+  node_declared_spaces_test.cpp
   node_maintenance_test.cpp
   node_seams_test.cpp
   node_test.cpp

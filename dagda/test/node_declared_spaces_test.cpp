@@ -1,0 +1,285 @@
+//
+// Dagda - The Distributed Object Store
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+// What a declared space's values stop naming is collected, and what they name is kept. From the
+// design (every head space feeds the collector, by declaration): a space whose head records that its
+// values say all they reference answers for its claims as a register space does, DATA and CONTROL
+// alike; until its head records it, everything it claimed stays.
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <functional>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "dagda/context.h"
+#include "dagda/heads/space.h"
+#include "dagda/heads/spaces.h"
+#include "dagda/node.h"
+#include "dagda/test/fixtures/cluster.h"
+#include "dagda/test/fixtures/heads.h"
+#include "dagda/test/fixtures/heads_space.h"
+#include "dagda/test/fixtures/store.h"
+#include "dagda/test/fixtures/tree.h"
+#include "dannan/test/fixtures/stepped_time.h"
+
+namespace dagda {
+namespace {
+
+using namespace std::chrono_literals;
+using contract::RetentionClass;
+using test::Cluster;
+using test::ClusterNode;
+using test::ClusterNodeOptions;
+
+constexpr auto call_deadline = std::chrono::milliseconds(10000);
+const std::string space_name = "test/own-state";
+
+// One node, a tree space opened with the option, and a stepped wall clock.
+struct Bed {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall{ports.wall().unix_ms()};
+  Cluster cluster;
+  ClusterNodeOptions options(size_t copies = 1) {
+    ClusterNodeOptions out;
+    out.wall = &wall;
+    out.network_wall = &wall;
+    out.garbage_grace = 1min;
+    out.store.replication = copies;
+    out.store.write_copies = copies;
+    return out;
+  }
+};
+
+heads::SpaceId open_space(ClusterNode& node) {
+  auto spec = test::founded_spec(space_name);
+  spec.values_say_references = true;
+  const auto opened = node.api().heads().open(std::move(spec), call_deadline);
+  EXPECT_TRUE(opened.opened) << opened.why;
+  EXPECT_TRUE(node.api().heads().read(opened.space, HeadRead::converged, call_deadline).finished);
+  return opened.space;
+}
+
+heads::Dot edit(ClusterNode& node, const heads::SpaceId& space, std::function<void(test::NeutralEditing&)> change) {
+  const auto evidence = node.api().heads().mutate_delta(space, test::neutral_mutation(std::move(change)), call_deadline);
+  EXPECT_TRUE(evidence.finished) << evidence.why;
+  return evidence.outcome && evidence.outcome->dot ? *evidence.outcome->dot : heads::Dot{};
+}
+
+heads::Dot declare(ClusterNode& node, const heads::SpaceId& space) {
+  return edit(node, space, [](test::NeutralEditing& editing) { editing.set_note(test::declared_note, "yes"); });
+}
+
+test::NeutralRef ref_to(const store::ObjectId& id, bool control = false) {
+  test::NeutralRef ref;
+  ref.span = 1;
+  ref.id = id;
+  ref.control = control;
+  return ref;
+}
+
+heads::Dot put(ClusterNode& node, const heads::SpaceId& space, const std::string& key, std::vector<test::NeutralRef> refs) {
+  return edit(node, space, [&](test::NeutralEditing& editing) {
+    auto item = test::make_group(1);
+    item.refs = refs;
+    editing.delta.upsert_keys[key] = item;
+  });
+}
+
+store::ObjectId data_object(ClusterNode& node, uint64_t n) {
+  const auto bytes = test::numbered(n);
+  const auto id = store::object_id(bytes);
+  EXPECT_TRUE(node.data().put(id, bytes));
+  return id;
+}
+store::ObjectId control_object(ClusterNode& node, uint64_t n) {
+  const auto bytes = test::numbered(n);
+  const auto id = store::object_id(bytes);
+  EXPECT_TRUE(node.control().put(id, bytes));
+  return id;
+}
+
+std::vector<store::ObjectId> tree_nodes(ClusterNode& node, const heads::SpaceId& id) {
+  std::vector<store::ObjectId> out;
+  auto* space = node.dagda_node().spaces()->find(id);
+  const auto view = space ? space->current() : nullptr;
+  if (!view) {
+    ADD_FAILURE() << "no view";
+    return out;
+  }
+  space->spec().tree->collect_nodes(*space->fields(*view).root, *space->reader(), out);
+  return out;
+}
+
+// The passes that build the inventory and first see what is unreferenced.
+void sweep(ClusterNode& node, int passes = 2) {
+  for (int pass = 0; pass < passes; ++pass) {
+    const auto report = node.run_maintenance_once();
+    ASSERT_TRUE(report.gc) << report.gc_skipped;
+  }
+}
+// Past every wait, collecting on the way.
+void collect(ClusterNode& node, dannan::test::SteppedWall& wall) {
+  sweep(node);
+  for (int step = 0; step < 4; ++step) {
+    wall.advance(24h * 11);
+    sweep(node);
+  }
+}
+
+// Forced test 2: what a value stops naming is kept through the grace and goes after it, the tree's
+// own replaced nodes with it. What is still named, and what a commit in flight claims, stays.
+TEST(NodeDeclaredSpaces, WhatAValueStopsNamingGoesAfterTheGrace) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  const auto dropped = data_object(a, 40);
+  const auto kept = data_object(a, 41);
+  const auto flying = data_object(a, 42);
+  ASSERT_TRUE(put(a, space, "dropped", {ref_to(dropped)}));
+  ASSERT_TRUE(put(a, space, "kept", {ref_to(kept)}));
+  const auto old_nodes = tree_nodes(a, space);
+  ASSERT_TRUE(put(a, space, "dropped", {}));
+  const auto nodes = tree_nodes(a, space);
+
+  auto* opened = a.dagda_node().spaces()->find(space);
+  const auto in_flight = opened->replica().reserve_mutation_dot(a.id(), opened->fields(*opened->current()).clock);
+  a.claims().retain(RetentionClass::data, flying, {in_flight.author, in_flight.sequence});
+
+  sweep(a);
+  EXPECT_FALSE(a.claims().retained(RetentionClass::data, dropped));
+  EXPECT_TRUE(a.data().has(dropped)) << "freed before the grace";
+  collect(a, bed.wall);
+  EXPECT_FALSE(a.data().has(dropped));
+  EXPECT_TRUE(a.data().has(kept));
+  EXPECT_TRUE(a.data().has(flying)) << "a commit in flight claims it";
+  size_t gone = 0;
+  for (const auto& node : old_nodes) gone += a.control().has(node) ? 0 : 1;
+  EXPECT_GT(gone, 0u) << "the tree's replaced nodes were never collected";
+  for (const auto& node : nodes) EXPECT_TRUE(a.control().has(node));
+  a.stop();
+}
+
+// Forced test 1, for a space opened with the option whose head does not record it: the option alone
+// frees nothing. What it claimed before goes once the head records it.
+TEST(NodeDeclaredSpaces, TheOptionAloneFreesNothingAndTheHeadsWordDoes) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  const auto dropped = data_object(a, 43);
+  ASSERT_TRUE(put(a, space, "k", {ref_to(dropped)}));
+  ASSERT_TRUE(put(a, space, "k", {}));
+  collect(a, bed.wall);
+  EXPECT_TRUE(a.data().has(dropped)) << "released by a space that has not said its values say all";
+  EXPECT_TRUE(a.claims().retained(RetentionClass::data, dropped));
+  ASSERT_TRUE(declare(a, space));
+  collect(a, bed.wall);
+  EXPECT_FALSE(a.data().has(dropped));
+  a.stop();
+}
+
+// Forced test 4: two heads stand, and what only one of them names stays.
+TEST(NodeDeclaredSpaces, WhatEitherOfTwoStandingHeadsNamesStays) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  const auto mine = data_object(a, 44);
+  const auto theirs = data_object(a, 45);
+  ASSERT_TRUE(put(a, space, "theirs", {ref_to(theirs)}));
+  auto* opened = a.dagda_node().spaces()->find(space);
+  const auto shared = opened->replica().committed();
+  // One commit, so that both heads stand at the same generation.
+  ASSERT_TRUE(edit(a, space, [&](test::NeutralEditing& editing) {
+    auto item = test::make_group(1);
+    editing.delta.upsert_keys["theirs"] = item;
+    item.refs = {ref_to(mine)};
+    editing.delta.upsert_keys["mine"] = item;
+  }));
+
+  // A sibling made elsewhere over the head both had, which still names what this side let go.
+  auto head = test::neutral_head_from(shared.payload);
+  head.clock[test::author(9)] = 1;
+  const auto sibling = test::record_of(shared.generation + 1, shared.hash, head);
+  ASSERT_TRUE(opened->replica().store_commit(sibling));
+  ASSERT_TRUE(opened->accept(heads::Acceptance{sibling.generation, sibling.hash, 1, {a.id()}}));
+  ASSERT_EQ(opened->usable_heads().size(), 2u) << "one head, so nothing is tested";
+  collect(a, bed.wall);
+  EXPECT_TRUE(a.data().has(mine));
+  EXPECT_TRUE(a.data().has(theirs)) << "deleted under a standing head that names it";
+  a.stop();
+}
+
+// Forced test 5: a CONTROL object a value names, in its leaf or in a child record, outlives the
+// grace while it is named and goes once it is not.
+void a_named_control_object(size_t others) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  const auto index = control_object(a, 46);
+  std::vector<test::NeutralRef> refs{ref_to(index, true)};
+  for (size_t n = 0; n < others; ++n) {
+    test::NeutralRef gap;
+    gap.start = n + 1;
+    gap.gap = true;
+    gap.id = test::fake_object(n);
+    refs.push_back(gap);
+  }
+  ASSERT_TRUE(put(a, space, "k", refs));
+  collect(a, bed.wall);
+  EXPECT_TRUE(a.control().has(index)) << "deleted under the value that names it";
+  EXPECT_TRUE(a.claims().retained(RetentionClass::control, index));
+  ASSERT_TRUE(put(a, space, "k", {}));
+  collect(a, bed.wall);
+  EXPECT_FALSE(a.control().has(index));
+  a.stop();
+}
+TEST(NodeDeclaredSpaces, AControlObjectNamedInTheLeafStaysWhileNamed) { a_named_control_object(0); }
+TEST(NodeDeclaredSpaces, AControlObjectNamedInAChildRecordStaysWhileNamed) { a_named_control_object(600); }
+
+// A value names no writer, so a peer's author is proven by that peer's own answer: what the peer
+// replaced goes here too, and what it still names stays.
+TEST(NodeDeclaredSpaces, WhatAPeerReplacedGoesHereToo) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options(2));
+  auto& b = bed.cluster.add("b", bed.options(2));
+  bed.cluster.start_all();
+  ASSERT_TRUE(bed.cluster.converged());
+  const auto space = open_space(a);
+  ASSERT_EQ(open_space(b), space);
+  ASSERT_TRUE(declare(a, space));
+  const auto dropped = data_object(a, 47);
+  ASSERT_EQ(data_object(b, 47), dropped);
+  const auto kept = data_object(a, 48);
+  ASSERT_EQ(data_object(b, 48), kept);
+  const auto first = put(a, space, "k", {ref_to(dropped)});
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(put(a, space, "kept", {ref_to(kept)}));
+  ASSERT_TRUE(test::wait_until([&] {
+    const auto under = [&](const store::ObjectId& id) { return b.claims().claims(RetentionClass::data, id).adds.contains(first.author); };
+    return under(dropped) && under(kept);
+  })) << "the peer's claims never reached this node";
+  ASSERT_TRUE(put(a, space, "k", {}));
+  ASSERT_TRUE(b.api().heads().read(space, HeadRead::converged, call_deadline).finished);
+  collect(b, bed.wall);
+  EXPECT_FALSE(b.data().has(dropped));
+  EXPECT_TRUE(b.data().has(kept));
+  a.stop();
+  b.stop();
+}
+
+}  // namespace
+}  // namespace dagda
