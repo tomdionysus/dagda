@@ -96,6 +96,16 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
   `List::member_throughout(node, incarnation, from_version)` answers P6's question; P8 went to LDC's batch from Dannan
   with one recommendation from all three (the refusal by name), so Dagda sends no second copy. Dannan folds the mends
   into changed sentences (4g) after its engine header and sends them to Dagda to check against its half first.
+- **Owed to Dannan, not sent: Dagda's reading of the decided-space engine's store port** (`dannan/cluster/store.h`,
+  875d1233 on Dannan's `feature/contract-2`, read at `../dannan/build/wt-contract2/dannan/cluster/store.h`; step 10
+  builds on it). Dannan asks "say now what does not fit your store" and for a yes or a correction on four readings:
+  (1) the summary's tree covers the registers as stored and nothing else, floors in the record, compared beside the
+  root, `Loaded::level` and `Kept::level` being the root Dagda keeps current; (2) the vote count is Dagda's to add to
+  in the same durable step as a `Keep` (`Keep::votes`), `keep_mark` never lowering it; (3) a lease wait stored as its
+  formation and length, counted again in full after a restart; (4) merged data in a merged space that takes decided
+  calls is untouched by the port, merged at a seed and an opening by the space's rule. Read the header whole, check
+  each against Dagda's half (`TODO/2026-12-26-cluster-design-dagda-half.md`: one durable write is one change of one
+  space's head; E2's floors beside the root) and against today's acceptor store, then answer.
 - **Step 2 in progress, the one base:** branch `feature/cluster-base` (d97cd85d9, local only until it has built), now
   the main checkout's branch, so the code index reads the tree being worked on. It is the stack with the contract
   header and `feature/dannan-0160` merged. The merge's five conflicts were the 0.16.0 line's move of message types from
