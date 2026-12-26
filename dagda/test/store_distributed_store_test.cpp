@@ -1708,6 +1708,58 @@ TEST(DistributedStore, DurableSkipsADeadMemberAndCatchesItUp) {
   EXPECT_TRUE(dead.data().has(object_id(data)));
 }
 
+// A member back from the dead that does not say whether it holds an owed copy has not said it
+// lacks one: silence and a refusal both leave the copy owed and send no bytes, and once it
+// answers it is brought the copy.
+TEST(DistributedStore, AnOwedCopyIsNotSentToAMemberThatDoesNotSayItLacksIt) {
+  for (const bool silent : {true, false}) {
+    SCOPED_TRACE(silent ? "silent" : "refusing");
+    dannan::test::Gate asked;
+    std::atomic<bool> answering{false};
+    Cluster cluster;
+    auto quick = options(2);
+    quick.store.control_call = 1s;
+    quick.store.owed_retry = 200ms;
+    auto& writer = cluster.add("writer", quick);
+    auto& member = cluster.add("member", quick);
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    const auto member_id = member.id();
+    member.stop();
+    ASSERT_TRUE(cluster.dead_to(writer, member_id));
+
+    const auto data = pattern(32 * 1024, 57);
+    const auto id = object_id(data);
+    WriteOptions write;
+    write.ack_level = Durability::durable;
+    write.deadline = 10s;
+    const auto evidence = writer.store().write(id, data, write);
+    ASSERT_FALSE(evidence.settled);
+
+    dannan::test::GateOpener opener(asked);
+    member.interpose([&](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+      if (seen != message::have_object || answering) return std::nullopt;
+      if (silent) asked.enter_and_wait();
+      return Handled::failed(503, "unavailable", "it cannot say");
+    });
+    const auto sent_before = member.calls_of(message::put_object);
+    const auto asked_before = member.calls_of(message::have_object);
+    member.start();
+    // A second question means a whole pass went by after the first went unanswered.
+    ASSERT_TRUE(wait_until([&] { return member.calls_of(message::have_object) >= asked_before + 2; }));
+    EXPECT_EQ(member.calls_of(message::put_object), sent_before);
+    EXPECT_FALSE(member.data().has(id));
+    EXPECT_FALSE(writer.store().status(evidence.ticket)->settled);
+
+    answering = true;
+    asked.open();
+    const auto caught_up = writer.store().wait(evidence.ticket, 20s);
+    ASSERT_TRUE(caught_up);
+    EXPECT_TRUE(caught_up->settled);
+    EXPECT_TRUE(member.data().has(id));
+  }
+}
+
 // Durable with a live member that does not answer: waited on to the
 // deadline, never longer; the evidence says pending, and the ticket reports
 // once the member's copy lands.
