@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:40Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:43Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -114,9 +114,16 @@ announcement waits for fresh yeses.
        read one either; found-over is every node or none, so no cluster stays mixed.
      - A put that says nothing is `written("")` at the receiver, never "nothing said": an unclassed write of an object
        held under a class makes it of both. A fetch reply that says nothing is `copied` of the stored kind's.
-     - The holder is asked its classes just before it reads the bytes. Before its ledger is seeded it must say unknown
-       only if its store ever named a class (`classed`), or a first walk would spread "unknown" over a cluster
-       that never used classes.
+     - The holder is asked its classes just before it reads the bytes, by one new call, `StoragePool::copy_classes(id)`
+       (not written; it answers a `PutClasses`): `copied(classes(id))` when that says; when it does not (no ledger, not
+       seeded, no record yet), `copied` of unknown class if any online backend's ledger ever named a class
+       (`HeldLedger::_classed`, which needs an accessor there and on `LocalStore`), else `copied` of the stored
+       kind's, or a first walk would spread "unknown" over a cluster that never used classes. The server and the
+       store's senders both use it.
+     - Red first, in this order: `copy_classes` in `store_storage_pool_test.cpp` (a classed object, an unclassed one, both
+       before the seed); then the server (a put says its classes and they are kept, a silent put is `written("")`,
+       `get_object` and `get_objects` say them); then the store. No test drives `StorageServer` by itself; the
+       nearest are the cluster fixtures in `store_distributed_store_test.cpp`.
      - Then the store: `WriteOptions` gains the class (`classed_objects.cpp` `write` sets it, the default class's name
        too); the launch in `write`, `put_on`, the offered push, `LocalCopy`, the fetch's result and repair's
        `put_in_place` carry classes; the server's `handle_put`, `get_object` and `get_objects`. The cache keeps none.
