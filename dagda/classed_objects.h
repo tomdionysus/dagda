@@ -8,7 +8,6 @@
 #pragma once
 
 #include <boost/asio/any_io_executor.hpp>
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -46,19 +45,20 @@ class DAGDA_EXPORT ContextClassedObjects final : public ClassedObjects {
   /// write waits without one. Waits as Context::Objects::write_waits says. Thread-safe.
   void write(const domain::DomainId& domain, store::Bytes data, ClassedWrite how, boost::asio::any_io_executor executor,
              std::function<void(SpreadEvidence)> done) override;
-  /// Reads an object and completes on `executor`, never inline. Not found, the members that
+  /// Reads an object by `options.deadline` and completes on `executor`, never inline. Not found, the members that
   /// answered are asked a second time within the deadline (ReadOptions::settle_absence, set
   /// here), and the members are those `members` gives when the answer comes, so one retired
   /// meanwhile is not waited for. `copies_unreachable` names those that did not say, both times,
   /// that they hold no copy: down, silent, with a disk offline, or not asked twice in the time.
   /// `named_and_gone` is a claim on the object held by a member. Throws std::invalid_argument
   /// for a deadline that is not positive. Thread-safe.
-  void read(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+  void read(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, boost::asio::any_io_executor executor,
             std::function<void(ObjectRead)> done) override;
-  /// Makes an object local and completes on `executor`, never inline; answers as read does.
+  /// Makes an object local by `options.deadline` and completes on `executor`, never inline; answers
+  /// as read does.
   /// Throws std::invalid_argument for a deadline that is not positive. Thread-safe.
-  void ensure_local(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline,
-                    boost::asio::any_io_executor executor, std::function<void(ObjectLocal)> done) override;
+  void ensure_local(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, boost::asio::any_io_executor executor,
+                    std::function<void(ObjectLocal)> done) override;
 
  private:
   // The class `name` names; null when the domain has none of that name.

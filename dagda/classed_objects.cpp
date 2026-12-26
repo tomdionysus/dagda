@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <boost/asio/post.hpp>
+#include <chrono>
 #include <iterator>
 #include <set>
 #include <stdexcept>
@@ -121,8 +122,9 @@ void ContextClassedObjects::write(const domain::DomainId& domain, store::Bytes d
                  });
 }
 
-void ContextClassedObjects::read(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline,
-                                 boost::asio::any_io_executor executor, std::function<void(ObjectRead)> done) {
+void ContextClassedObjects::read(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, boost::asio::any_io_executor executor,
+                                 std::function<void(ObjectRead)> done) {
+  const auto deadline = options.deadline;
   need_deadline(deadline, "a classed read");
   if (domain != _domain) {
     ObjectRead out;
@@ -140,8 +142,9 @@ void ContextClassedObjects::read(const domain::DomainId& domain, const ObjectId&
   });
 }
 
-void ContextClassedObjects::ensure_local(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline,
-                                         boost::asio::any_io_executor executor, std::function<void(ObjectLocal)> done) {
+void ContextClassedObjects::ensure_local(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, boost::asio::any_io_executor executor,
+                                         std::function<void(ObjectLocal)> done) {
+  const auto deadline = options.deadline;
   need_deadline(deadline, "making an object local");
   if (domain != _domain) {
     ObjectLocal out;

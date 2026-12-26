@@ -127,6 +127,12 @@ ClassedWrite at(WriteLevel level, std::chrono::milliseconds deadline, std::strin
   return how;
 }
 
+ReadOptions within(std::chrono::milliseconds deadline) {
+  ReadOptions out;
+  out.deadline = deadline;
+  return out;
+}
+
 // Not named write and read: Asio's own are found by the strand's namespace.
 SpreadEvidence classed_write(Strand& strand, ClassedObjects& objects, const domain::DomainId& domain, const store::Bytes& data, ClassedWrite how) {
   return on_strand<SpreadEvidence>(strand, [&](boost::asio::any_io_executor executor, std::function<void(SpreadEvidence)> done) {
@@ -136,13 +142,13 @@ SpreadEvidence classed_write(Strand& strand, ClassedObjects& objects, const doma
 
 ObjectRead classed_read(Strand& strand, ClassedObjects& objects, const domain::DomainId& domain, const ObjectId& id, std::chrono::milliseconds deadline) {
   return on_strand<ObjectRead>(strand, [&](boost::asio::any_io_executor executor, std::function<void(ObjectRead)> done) {
-    objects.read(domain, id, {}, deadline, executor, std::move(done));
+    objects.read(domain, id, within(deadline), executor, std::move(done));
   });
 }
 
 ObjectLocal ensure_local(Strand& strand, ClassedObjects& objects, const domain::DomainId& domain, const ObjectId& id, std::chrono::milliseconds deadline) {
   return on_strand<ObjectLocal>(strand, [&](boost::asio::any_io_executor executor, std::function<void(ObjectLocal)> done) {
-    objects.ensure_local(domain, id, {}, deadline, executor, std::move(done));
+    objects.ensure_local(domain, id, within(deadline), executor, std::move(done));
   });
 }
 
@@ -398,8 +404,8 @@ TEST(ContextClassedObjects, ACallWithoutADeadlineThrows) {
 
   EXPECT_THROW(objects.write(domain::domain_v1, data, at(WriteLevel::spread, 0ms), executor, [](SpreadEvidence) {}), std::invalid_argument);
   EXPECT_THROW(objects.write(domain::domain_v1, data, at(WriteLevel::one_node, -1ms), executor, [](SpreadEvidence) {}), std::invalid_argument);
-  EXPECT_THROW(objects.read(domain::domain_v1, id, {}, 0ms, executor, [](ObjectRead) {}), std::invalid_argument);
-  EXPECT_THROW(objects.ensure_local(domain::domain_v1, id, {}, 0ms, executor, [](ObjectLocal) {}), std::invalid_argument);
+  EXPECT_THROW(objects.read(domain::domain_v1, id, within(0ms), executor, [](ObjectRead) {}), std::invalid_argument);
+  EXPECT_THROW(objects.ensure_local(domain::domain_v1, id, within(0ms), executor, [](ObjectLocal) {}), std::invalid_argument);
   EXPECT_FALSE(a.data().has(id));
 }
 
