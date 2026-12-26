@@ -341,20 +341,20 @@ TEST(Context, VersionTwoServesMachasFilesystemForms) {
 
   const auto here = test::numbered(70);
   const auto here_id = store::object_id(here);
-  EXPECT_TRUE(objects.put_here(here_id, std::span<const uint8_t>(here)));
+  EXPECT_TRUE(objects.put_here(here_id, std::span<const uint8_t>(here), dannan::sched::FrameType::loader, std::chrono::seconds(10)));
   EXPECT_TRUE(objects.has(here_id));
   EXPECT_TRUE(objects.locally_available(here_id));
 
   const auto deferred = test::numbered(71);
   const auto deferred_id = store::object_id(deferred);
-  const auto evidence = objects.put_deferred_here(deferred_id, std::span<const uint8_t>(deferred));
+  const auto evidence = objects.put_deferred_here(deferred_id, std::span<const uint8_t>(deferred), dannan::sched::FrameType::loader, std::chrono::seconds(10));
   ASSERT_TRUE(evidence.ticket.valid());
   const auto waited = a.api().tickets().wait(evidence.ticket, std::chrono::seconds(10));
   ASSERT_TRUE(waited.has_value());
   EXPECT_NE(waited->on(a.id()), nullptr);
 
   // Made local on b from a, then held there.
-  EXPECT_TRUE(b.api().objects().ensure_local(here_id));
+  EXPECT_TRUE(b.api().objects().ensure_local(here_id, {}, std::chrono::seconds(10)).held);
   EXPECT_TRUE(b.api().objects().has(here_id));
 
   // Claims here: what a holds, claimed; the rest returned.
@@ -413,17 +413,17 @@ TEST(Context, VersionTwoServesMachasBareControlForms) {
   EXPECT_THROW((void)a.api().control().put(store::object_id(test::numbered(61)), std::span<const uint8_t>(data)), std::exception);
 
   // Fetched to b from a, nothing claimed.
-  EXPECT_TRUE(b.api().control().ensure_local(id));
+  EXPECT_TRUE(b.api().control().ensure_local(id, std::chrono::seconds(10)).held);
   ASSERT_TRUE(b.api().control().get(id).has_value());
   EXPECT_EQ(*b.api().control().get(id), data);
   EXPECT_FALSE(b.api().claims().retained(contract::RetentionClass::control, id));
-  EXPECT_FALSE(b.api().control().ensure_local(store::object_id(test::numbered(62))));
+  EXPECT_FALSE(b.api().control().ensure_local(store::object_id(test::numbered(62)), std::chrono::seconds(10)).held);
 
   // Offered from a to every node, nothing claimed.
   const auto more = test::numbered(63);
   const auto more_id = store::object_id(more);
   ASSERT_TRUE(a.api().control().put(more_id, std::span<const uint8_t>(more)));
-  const auto offered = a.api().control().offer({more_id});
+  const auto offered = a.api().control().offer({more_id}, std::chrono::seconds(10));
   EXPECT_EQ(offered.held_by, 2u);
   EXPECT_TRUE(b.api().control().has(more_id));
   EXPECT_FALSE(b.api().claims().retained(contract::RetentionClass::control, more_id));

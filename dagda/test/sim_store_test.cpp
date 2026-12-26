@@ -2354,7 +2354,8 @@ TEST(SimStore, AControlObjectOfferedAndClaimedAloneReachesEveryNodeWhenTheyRetur
   const auto id = store::object_id(data);
   ASSERT_TRUE(stores.api(2).control().put(id, data));
   // Alone, the offer asks no peer.
-  (void)stores.api(2).control().offer({id});
+  ASSERT_TRUE(call<store::ControlOffer>(world, [&](auto executor, auto done) { stores.api(2).control().offer({id}, deadline, executor, done); }))
+      << "the offer never answered";
   const contract::RetentionDot dot{nodes.id(2), 1};
   const auto claimed = call<ClaimEvidence>(world, [&](auto executor, auto done) {
     stores.api(2).claims().retain(contract::RetentionClass::control, {id}, dot, WriteScope{}, deadline, executor, done, Context::Claims::Scope::every_node);
@@ -2707,7 +2708,8 @@ TEST(SimStore, AWriterRestartedAloneKeepsItsControlDebtsUntilItsPeersReturn) {
   const auto data = bytes("a node of a tree, owed by a writer that restarts alone");
   const auto id = store::object_id(data);
   ASSERT_TRUE(stores.api(2).control().put(id, data));
-  (void)stores.api(2).control().offer({id});
+  ASSERT_TRUE(call<store::ControlOffer>(world, [&](auto executor, auto done) { stores.api(2).control().offer({id}, deadline, executor, done); }))
+      << "the offer never answered";
   const contract::RetentionDot dot{nodes.id(2), 1};
   const auto claimed = call<ClaimEvidence>(world, [&](auto executor, auto done) {
     stores.api(2).claims().retain(contract::RetentionClass::control, {id}, dot, WriteScope{}, deadline, executor, done, Context::Claims::Scope::every_node);
@@ -2771,7 +2773,8 @@ store::ObjectId owe_control_alone(World& world, SimNodes& nodes, test::SimStore&
   const auto data = bytes(std::string(text));
   const auto id = store::object_id(data);
   EXPECT_TRUE(stores.api(i).control().put(id, data));
-  (void)stores.api(i).control().offer({id});
+  EXPECT_TRUE(call<store::ControlOffer>(world, [&](auto executor, auto done) { stores.api(i).control().offer({id}, deadline, executor, done); }))
+      << "the offer never answered";
   const contract::RetentionDot dot{nodes.id(i), 1};
   const auto claimed = call<ClaimEvidence>(world, [&](auto executor, auto done) {
     stores.api(i).claims().retain(contract::RetentionClass::control, {id}, dot, WriteScope{}, deadline, executor, done, Context::Claims::Scope::every_node);
@@ -2804,7 +2807,9 @@ TEST(SimStore, ControlDebtsToRetiredMembersEnd) {
   EXPECT_TRUE(stores.api(2).control().has(id));
 
   // Nor does a later offer, claim or count name them or owe them anything.
-  EXPECT_TRUE(stores.api(2).control().offer({id}).absent.empty());
+  const auto offered = call<store::ControlOffer>(world, [&](auto executor, auto done) { stores.api(2).control().offer({id}, deadline, executor, done); });
+  ASSERT_TRUE(offered) << "the offer never answered";
+  EXPECT_TRUE(offered->absent.empty());
   const auto count = stores.node(2).store().control_copies(id, deadline);
   EXPECT_EQ(count.wanted, 1u);
   EXPECT_TRUE(count.absent.empty());
@@ -2888,7 +2893,9 @@ TEST(SimStore, WhatIsWrittenPastTheHorizonIsOwedToTheForgottenMembers) {
   EXPECT_EQ(stores.node(2).store().control_owed_count(), 2u) << "the offer and the claim owe nobody";
   std::vector<dannan::identity::NodeId> away{nodes.id(0), nodes.id(1)};
   std::sort(away.begin(), away.end());
-  EXPECT_EQ(stores.api(2).control().offer({control}).absent, away);
+  const auto offered = call<store::ControlOffer>(world, [&](auto executor, auto done) { stores.api(2).control().offer({control}, deadline, executor, done); });
+  ASSERT_TRUE(offered) << "the offer never answered";
+  EXPECT_EQ(offered->absent, away);
   const auto count = stores.node(2).store().control_copies(control, deadline);
   EXPECT_EQ(count.wanted, 3u);
   EXPECT_EQ(count.absent, away);
@@ -3435,7 +3442,7 @@ TEST(SimStore, ADataClaimUnderAOneWayCutEndsItsWorkByItsDeadlineAndClaimsWhereIt
   ASSERT_TRUE(test::run_paced(world, [&] { return everyone_sees_the_holders(nodes); }));
   const auto data = bytes("an object three nodes hold, claimed under a one-way cut");
   const auto id = store::object_id(data);
-  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(stores.api(i).objects().put_here(id, data));
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(stores.api(i).objects().put_here(id, data, dannan::sched::FrameType::loader, std::chrono::seconds(10)));
   const std::chrono::milliseconds bound{2000};
   const auto claim = [&](uint64_t sequence) {
     const contract::RetentionDot dot{nodes.id(0), sequence};
@@ -3495,8 +3502,8 @@ TEST(SimStore, AReadUnderAOneWayCutIsServedByTheHolderThatAnswers) {
     for (size_t stripe = 0; stripe < 3; ++stripe) {
       const auto data = bytes("an object two others hold, number " + std::to_string(number++));
       const auto id = store::object_id(data);
-      ASSERT_TRUE(stores.api(1).objects().put_here(id, data));
-      ASSERT_TRUE(stores.api(2).objects().put_here(id, data));
+      ASSERT_TRUE(stores.api(1).objects().put_here(id, data, dannan::sched::FrameType::loader, std::chrono::seconds(10)));
+      ASSERT_TRUE(stores.api(2).objects().put_here(id, data, dannan::sched::FrameType::loader, std::chrono::seconds(10)));
       nodes.network().block(silent, 0);
       ReadOptions reading;
       reading.stripe = stripe;
@@ -3527,7 +3534,7 @@ TEST(SimStore, ADataFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn
   const auto data = bytes("an object two others hold, made local under a one-way cut");
   const auto id = store::object_id(data);
   for (const size_t i : {1u, 2u}) {
-    ASSERT_TRUE(stores.api(i).objects().put_here(id, data));
+    ASSERT_TRUE(stores.api(i).objects().put_here(id, data, dannan::sched::FrameType::loader, std::chrono::seconds(10)));
     nodes.network().block(i, 0);
   }
   const std::chrono::milliseconds bound{2000};
@@ -3669,7 +3676,7 @@ TEST(SimStore, AskingWhatASilentPeerHoldsEndsByTheDeadlineAndSaysItDidNotAnswer)
   const auto data = bytes("an object one peer holds");
   const auto id = store::object_id(data);
   const auto absent = store::object_id(bytes("an object nobody holds"));
-  ASSERT_TRUE(stores.api(1).objects().put_here(id, data));
+  ASSERT_TRUE(stores.api(1).objects().put_here(id, data, dannan::sched::FrameType::loader, std::chrono::seconds(10)));
   const auto roster = nodes.node(0).context().nodes().active();
   const auto found = std::find_if(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(1); });
   ASSERT_NE(found, roster.end());

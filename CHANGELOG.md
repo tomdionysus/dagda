@@ -48,6 +48,10 @@ Changed:
 - **A blocking call returns by its deadline.** It waited up to five seconds past it for the answer. The operation is now
   given the deadline less a tenth, 500 ms at most, and with no answer by the deadline the evidence says so in `why`, or,
   for a result without one, the call throws as before.
+- **NOTICE, contract version 10: the forms that took no deadline are gone.** `Objects::put_here`, `put_deferred_here` and
+  `ensure_local`, `Control::ensure_local` and `Control::offer` each keep only the form that takes one; a host that called
+  the other adds it. The two puts take the frame too, which had `loader` as its default. `ensure_local` answers with
+  `DataLocal` or `ControlLocal`, whose `held` is what the old form returned.
 - **One space nobody can found no longer stops the node's work for the others.** A space whose founding was refused,
   for a member not heard from say, held back garbage collection for every space of the node, and stopped repair and
   the local stages in each pass that tried it; on a node waiting for another to found it, it held back what the

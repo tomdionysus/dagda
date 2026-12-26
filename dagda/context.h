@@ -475,23 +475,17 @@ class DAGDA_EXPORT Context {
     /// Version 2's read: on the caller's own thread, its deadline options.deadline. Throws
     /// std::invalid_argument for one that is not positive.
     ReadResult read(const ObjectId& id, ReadOptions options);
-    /// Macha's filesystem forms, on the caller's own thread. put_here: durable here
-    /// and returned at once, the further copies owed to prompt replication; a
-    /// put() on a node that hosts no extents. put_deferred_here: written here, made
-    /// durable by a wait on the evidence's ticket. Both throw std::runtime_error
-    /// when the bytes are not the id's.
-    /// @deprecated The form with a deadline: this one has none of its own.
-    bool put_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame = dannan::sched::FrameType::loader);
-    /// The same ended by `deadline`, across admission here and a put elsewhere (contract
-    /// version 9). False when no copy is known to have landed by then. Throws
+    /// Durable here and returned at once, the further copies owed to prompt replication; on a
+    /// node that hosts no extents, or cannot take the object, a put elsewhere. On the caller's
+    /// own thread. `deadline` ends it all, admission here and the put elsewhere (contract
+    /// version 9; the form without one went in version 10). False when no copy is known to have
+    /// landed by then. Throws std::runtime_error when the bytes are not the id's, and
     /// std::invalid_argument for a deadline that is not positive.
     bool put_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame, std::chrono::milliseconds deadline);
     /// See put_here: written here, made durable by a wait on the evidence's ticket
-    /// (Tickets::wait). Throws std::runtime_error when the bytes are not the id's.
-    /// @deprecated The form with a deadline: this one has none of its own.
-    WriteEvidence put_deferred_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame = dannan::sched::FrameType::loader);
-    /// The same ended by `deadline` (contract version 9), the evidence naming each copy still
-    /// awaited. Throws std::invalid_argument for a deadline that is not positive.
+    /// (Tickets::wait). Ended by `deadline` (contract version 9; the form without one went in
+    /// version 10), the evidence naming each copy still awaited. Throws std::runtime_error when
+    /// the bytes are not the id's, and std::invalid_argument for a deadline that is not positive.
     WriteEvidence put_deferred_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame, std::chrono::milliseconds deadline);
     /// In this node's pool or its cache. Asks no peer.
     bool locally_available(const ObjectId& id) const;
@@ -504,14 +498,10 @@ class DAGDA_EXPORT Context {
     /// own thread. options.deadline bounds the fetch and the cache's write together. Throws
     /// std::invalid_argument for one that is not positive.
     bool hydrate(const ObjectId& id, ReadOptions options);
-    /// Made local: held and valid, else from the cache, else fetched. On the caller's own
-    /// thread; true when the object is local on return.
-    /// @deprecated Use the form with a deadline, or its asynchronous form, which end by the
-    /// caller's deadline and name the peers given up on.
-    bool ensure_local(const ObjectId& id, bool foreground = false);
     /// What making an object local came to, when it is done.
     using LocalDone = std::function<void(store::DataLocal)>;
-    /// Made local by `deadline` (contract version 9), which replaces options.deadline: one
+    /// Made local: held and valid, else from the cache, else fetched, by `deadline` (contract
+    /// version 9; the form without one went in version 10), which replaces options.deadline: one
     /// time across admission, the cache, the fetch and the write here. A silent holder
     /// leaves time for the next, and not held, the peers that had not answered are named.
     /// Completes on `executor`. Throws std::invalid_argument for a deadline that is not
@@ -1170,14 +1160,9 @@ class DAGDA_EXPORT Context {
     /// std::runtime_error when the bytes are not the id's. False when this node's
     /// store could not take it.
     bool put(const ObjectId& id, std::span<const uint8_t> data);
-    /// Made local from a peer that holds it, verified by its id; true at once when
-    /// held here, false when no peer could supply it.
-    /// @deprecated Since contract version 9: use ensure_local(id, deadline) or its
-    /// asynchronous form, which end by the caller's deadline and name the peers given up on.
-    bool ensure_local(const ObjectId& id);
     /// A fetch's completion.
     using LocalDone = std::function<void(store::ControlLocal)>;
-    /// Made local by `deadline` (contract version 9): every present peer asked at once, the
+    /// Made local by `deadline` (contract version 9; the form without one went in version 10): every present peer asked at once, the
     /// first copy that checks against its id kept, the work ended by the deadline. Held
     /// here already, it answers held with no peer asked. The result names the peers asked
     /// and those given up on. Completes on `executor`, never inline. Throws
@@ -1186,21 +1171,16 @@ class DAGDA_EXPORT Context {
     void ensure_local(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, LocalDone done);
     /// The same, waited for on this thread.
     store::ControlLocal ensure_local(const ObjectId& id, std::chrono::milliseconds deadline);
-    /// Offered to every active node that lacks them, writing no claim: only when
-    /// every one is held here. The result says what the offer came to. From contract
-    /// version 8, an offer that reaches fewer than every node known owes the rest,
-    /// durably, and pays it as they return; so does Claims::retain(control) that
-    /// claims on fewer nodes than its scope seeks, under the same dot. Bounded by the
-    /// store's control_call and metadata_call together, every node asked at once.
-    /// Every node known here means every one not retired (dannan::Nodes::retire), and every
-    /// member Dannan has forgotten for its long absence.
-    /// @deprecated Since contract version 9: use offer(ids, deadline) or its asynchronous
-    /// form, which end by the caller's deadline and name the nodes given up on.
-    store::ControlOffer offer(const std::vector<ObjectId>& ids);
     /// An offer's completion.
     using OfferDone = std::function<void(store::ControlOffer)>;
-    /// The offer bounded by the caller (contract version 9): every node present asked
-    /// at once, the whole offer ended by `deadline`. The result names each node known
+    /// Offered to every active node that lacks them, writing no claim: only when
+    /// every one is held here. From contract version 8, an offer that reaches fewer than
+    /// every node known owes the rest, durably, and pays it as they return; so does
+    /// Claims::retain(control) that claims on fewer nodes than its scope seeks, under the
+    /// same dot. Every node known here means every one not retired (dannan::Nodes::retire),
+    /// and every member Dannan has forgotten for its long absence.
+    /// Bounded by the caller (contract version 9; the form without a deadline went in version
+    /// 10): every node present asked at once, the whole offer ended by `deadline`. The result names each node known
     /// that does not hold every object afterwards, the present ones given up on in
     /// `given_up`, the rest in `absent`; all of them are owed. Completes on `executor`,
     /// never inline. A node that is not open offers nothing and answers `held_by` 0, naming

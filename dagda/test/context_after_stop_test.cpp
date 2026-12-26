@@ -124,15 +124,12 @@ TEST(ContextAfterStop, EveryCallOnAStoppedNodeIsRefusedAndNoneCrashes) {
   EXPECT_EQ(named.id, id);
   EXPECT_TRUE(api.objects().write(id, std::span<const uint8_t>(data), bounded_write).lost);
   EXPECT_EQ(api.objects().read(id, bounded_read).end, store::ReadEnd::unavailable);
-  EXPECT_FALSE(api.objects().put_here(id, data));
-  EXPECT_TRUE(api.objects().put_deferred_here(id, data).lost);
   EXPECT_FALSE(api.objects().put_here(id, data, dannan::sched::FrameType::loader, deadline));
   EXPECT_TRUE(api.objects().put_deferred_here(id, data, dannan::sched::FrameType::loader, deadline).lost);
   EXPECT_FALSE(api.objects().locally_available(id));
   EXPECT_FALSE(api.objects().cache_local(id, data));
   EXPECT_FALSE(api.objects().hydration_available());
   EXPECT_FALSE(api.objects().hydrate(id, bounded_read));
-  EXPECT_FALSE(api.objects().ensure_local(id));
   const auto data_local = on_strand<store::DataLocal>(strand, [&](boost::asio::any_io_executor executor, Context::Objects::LocalDone done) {
     api.objects().ensure_local(id, {}, deadline, executor, std::move(done));
   });
@@ -338,14 +335,12 @@ TEST(ContextAfterStop, EveryCallOnAStoppedNodeIsRefusedAndNoneCrashes) {
   EXPECT_FALSE(api.control().has(id));
   EXPECT_FALSE(api.control().get(id));
   EXPECT_FALSE(api.control().put(id, data));
-  EXPECT_FALSE(api.control().ensure_local(id));
   const auto made_local = on_strand<store::ControlLocal>(strand, [&](boost::asio::any_io_executor executor, Context::Control::LocalDone done) {
     api.control().ensure_local(id, deadline, executor, std::move(done));
   });
   EXPECT_FALSE(made_local.held);
   EXPECT_EQ(made_local.why, stopping);
   EXPECT_EQ(api.control().ensure_local(id, deadline).why, stopping);
-  EXPECT_EQ(api.control().offer({id}).held_by, 0u);
   const auto offered = on_strand<store::ControlOffer>(
       strand, [&](boost::asio::any_io_executor executor, Context::Control::OfferDone done) { api.control().offer({id}, deadline, executor, std::move(done)); });
   EXPECT_EQ(offered.held_by, 0u);
