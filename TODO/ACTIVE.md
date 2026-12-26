@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:54Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:57Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -149,6 +149,12 @@ announcement waits for fresh yeses.
        is not.** Decided: when a copy that says a class goes to the cache, every online backend's ledger is made to
        know that classes are named (the durable `classed` marker, by a new call), so a promotion is recorded unknown. Such a copy
        that is to be promoted at once is stored with its classes, cached or not. Red first.
+     - The marker's call is made in three places: before `local_writer_loop` caches a copy that says a class, before `hydrate`
+       does (1038), and at a node's own classed `write`, for `cache_local`. A read served by the cache queues a copy too (3295): unknown likewise.
+     - Red tests, all compile without the code: `ContextClassedObjects`: a write records its class (named, and the domain's first) on every
+       holder. `StoreRepair`: a pull of many, a pull of one, a push, a prompt copy (`data().put` classed, then `put_here`, so both),
+       a read's kept copy, `ensure_local`, and `replicate_all` each keep the holder's classes; a copy promoted from the cache is unknown.
+       Wait for `held_view().identity.complete` on each node; a pull of one is forced by refusing `get_objects` with an interpose.
    - *Then:* placement and repair.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
@@ -168,8 +174,14 @@ announcement waits for fresh yeses.
      `Objects::remove` is DATA only; the collector removes CONTROL only with a host's reachability provider, which does not
      have Dagda's own tree nodes added for it. Relief without a delete: a higher `NodeOptions::control.limit`, a live
      change, so the maintainer's yes. The forge has 12,570 dead index objects, 3.87 of 4.27 GB, on one node.
-   - **To settle before step 7 ships:** what it finds unreferenced waits the grace, 30 days by default, so it would not
-     free the forge at once. Ilmarinen is asked whether that is too long.
+   - **To settle before step 7 ships; asked of the maintainer through LDC (2026-12-26): may superseded CONTROL objects go
+     sooner than the grace, 30 days by default?** Dagda's recommendation: yes, when both hold: a commit replaced or removed the
+     value that named it (so it was named, and is not one put and not yet named), and every member has answered that it
+     holds no reference, or was retired. It then waits only the retry window, for a read begun on the older value. Anything never named, and
+     anything while a member is unheard, keeps the 30 days. Why: the grace stands in for what is not known, a writer not
+     finished or a branch not seen; here both are known. On a node alone it frees at once after the window. The cost: a
+     reader keeping an older value past the window finds its CONTROL objects gone. By design, not yet tested; red first with step 7.
+     The forge's own limit is being raised meanwhile (the maintainer's yes, relayed; Ilmarinen's 0.1.2), so this does not block it.
 7. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
    "founded and empty" differs from "not founded".
    Nor how a host tells a put refused by a removal (`conflict` set, `found->tombstone`) from a stale condition, and that
