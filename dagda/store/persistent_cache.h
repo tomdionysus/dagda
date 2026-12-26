@@ -74,8 +74,13 @@ class DAGDA_EXPORT PersistentBlockCache {
   bool enabled() const;
 
   // Never fails: false if the cache is off or could not keep it. Makes room
-  // first; issues no durability barrier.
-  bool put(const ObjectId& id, std::span<const uint8_t> data);
+  // first; issues no durability barrier. `classed`: the object is not of its stored
+  // kind's class alone. The cache keeps bytes and no classes, so before the first
+  // such one goes in, that it did is made durable (`<cache>/classed`).
+  bool put(const ObjectId& id, std::span<const uint8_t> data, bool classed = false);
+  // Whether a cache open in this process ever took a classed object: from then a copy
+  // found here may be of any class. Never unset while the process runs. Waits on nothing.
+  bool names_classes() const noexcept { return _classed.load(std::memory_order_acquire); }
   // A hit marks it used; a corrupt entry is removed and counted a miss.
   std::optional<Bytes> get(const ObjectId& id);
   bool has(const ObjectId& id) const;
@@ -125,6 +130,8 @@ class DAGDA_EXPORT PersistentBlockCache {
   std::list<ObjectId> _lru DANNAN_GUARDED_BY(_state_mutex);
   std::map<ObjectId, std::list<ObjectId>::iterator> _lru_index DANNAN_GUARDED_BY(_state_mutex);
   std::atomic<size_t> _block_count{0};
+  // `classed` is beside the blocks of a cache opened here. Only ever set.
+  std::atomic_bool _classed{false};
   // Since process start; monotonic, never reset, so consumers diff two reads.
   std::atomic<uint64_t> _hits{0};
   std::atomic<uint64_t> _misses{0};

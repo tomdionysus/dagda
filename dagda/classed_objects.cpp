@@ -102,6 +102,7 @@ void ContextClassedObjects::write(const domain::DomainId& domain, store::Bytes d
   // `one_node`: the disk that took it, this node's first. `spread`: the copies sought.
   options.ack_level = how.level == WriteLevel::one_node ? Durability::persisted : Durability::replicated;
   options.spread = sought;
+  options.object_class = object_class->name;
   _objects.write(std::move(data), std::move(options), deadline, executor,
                  [self = _self, name = object_class->name, members, sought, done = std::move(done)](WriteEvidence evidence) mutable {
                    SpreadEvidence out;

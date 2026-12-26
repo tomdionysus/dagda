@@ -12,6 +12,8 @@
 #include <string>
 #include <utility>
 
+#include "dannan/identity/durable_file.h"
+
 namespace dagda::store {
 namespace {
 
@@ -38,6 +40,8 @@ void PersistentBlockCache::open_locked() {
     local.sealing = _options.sealing;
     _store = std::make_shared<LocalStore>(_options.path, local, _key, _services, LocalStoreMode::ephemeral);
     rebuild_lru_locked();
+    // Only ever set: bytes read from the cache open before are still being promoted.
+    if (std::filesystem::exists(_options.path / "classed")) _classed.store(true, std::memory_order_release);
   } catch (const std::exception& error) {
     _store.reset();
     _lru.clear();
@@ -123,21 +127,27 @@ void PersistentBlockCache::trim_to_limit(const std::shared_ptr<LocalStore>& stor
   }
 }
 
-bool PersistentBlockCache::put(const ObjectId& id, std::span<const uint8_t> data) {
+bool PersistentBlockCache::put(const ObjectId& id, std::span<const uint8_t> data, bool classed) {
   // Writers are serialised apart from reads, so two cannot both take the last
   // slot and exceed max_blocks.
   Lock writer(_writer_mutex);
 
   std::shared_ptr<LocalStore> store;
   size_t limit = 0;
+  std::filesystem::path root;
   {
     Lock lock(_state_mutex);
     store = _store;
     limit = _options.max_blocks;
+    root = _options.path;
   }
   if (!store || !limit) return false;
 
   try {
+    if (classed && !names_classes()) {
+      dannan::identity::durable_replace_file(root / "classed", "1\n", _services.file_system);
+      _classed.store(true, std::memory_order_release);
+    }
     if (store->has(id)) {
       mark_used(store, id);
       return true;
