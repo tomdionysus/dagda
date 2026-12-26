@@ -103,7 +103,8 @@ TEST(StoreClassRule, OneSetIsPlacedAsBefore) {
     ASSERT_EQ(sets.size(), 1u);
     EXPECT_EQ(sets[0].copies, 3u);
     EXPECT_EQ(ids(sets[0].order), data_order(key, all, 3));
-    EXPECT_EQ(ids(owners_of(sets)), (std::vector<NodeId>(ids(sets[0].order).begin(), ids(sets[0].order).begin() + 3)));
+    const auto ranked = ids(sets[0].order);
+    EXPECT_EQ(ids(owners_of(sets)), std::vector<NodeId>(ranked.begin(), ranked.begin() + 3));
   }
 }
 
