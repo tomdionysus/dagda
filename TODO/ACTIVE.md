@@ -93,9 +93,19 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
     the rest; a writer's change at a number carries every lower one of that writer (each head is built on the writer's
     own last), so the highest number merged covers the lower. P11, P13: taken as worded.
 - **Dagda's half of the design is `TODO/2026-12-26-cluster-design-dagda-half.md`** (brought in from build/scratch).
-- **Next, in order:** step 2, the one base: merge `feature/register-gc` and `feature/dannan-0160` with the stack on a
-  new branch off `feature/cluster-contract`, one release build and the whole suite once on a claimed Pi, counts checked;
-  then steps 3 and 4. The rest of this file below the block is still to be rationalised against the build order.
+- **Dannan took every reading as written (2026-12-26, its commit ce92a524 on `feature/contract-2`):** `domain_not_decided`
+  is in `reason.h` (the refusal of a decided call in a domain whose maker is not a member);
+  `List::member_throughout(node, incarnation, from_version)` answers P6's question; P8 went to LDC's batch from Dannan
+  with one recommendation from all three (the refusal by name), so Dagda sends no second copy. Dannan folds the mends
+  into changed sentences (4g) after its engine header and sends them to Dagda to check against its half first.
+- **Step 2 in progress, the one base:** branch `feature/cluster-base` off `feature/cluster-contract` (39a030177),
+  worktree `build/wt-base`, local only. The merge of `feature/dannan-0160` (15 commits) is open there with five files
+  in conflict, one hunk each: `dagda/heads/exchange.cpp`, `dagda/heads/spaces.cpp`, `dagda/store/messages.cpp`,
+  `dagda/store/messages.h`, `dagda/test/heads_messages_test.cpp`. Not resolved, not committed. Then merge
+  `feature/register-gc`, then one release build and the whole suite once on a claimed Pi against the 0.16.0 prefix
+  (build node B: /root/dagda-0160c/prefix/usr), counts checked, then tell LDC.
+- **Next, in order:** finish step 2; the header change above (compile, commit, push, tell LDC); then steps 3 and 4.
+  The rest of this file below the block is still to be rationalised against the build order.
 - **Stopped runs, not restarted:** the gain case's pair on build node D (the tree /root/dagda-w015 is part-built from a killed
   compile), the unfounded-reasons cases, the watch chain, the member-count red (`count-red.sh`, superseded as a mend by the
   design), item B. Whether any still runs is decided against the build order, not resumed by rote. build node A is down.
