@@ -697,11 +697,14 @@ void Node::open() {
                                                                      _context.logger("dagda.gc"), *_options.files);
     _local_cpu.emplace(_options.maintenance.cpu);
     _gates = std::make_unique<MaintenanceGates>(_options.repair.foreground_quiet);
-    _register_reachability = std::make_unique<heads::RegisterReachability>(_register_spaces, _spaces.get(), [this] {
-      std::vector<dannan::identity::NodeId> known{_context.identity().id()};
-      for (const auto& node : _context.nodes().roster()) known.push_back(node.id);
-      return known;
-    });
+    _register_reachability = std::make_unique<heads::RegisterReachability>(
+        _register_spaces, _spaces.get(),
+        [this] {
+          std::vector<dannan::identity::NodeId> known{_context.identity().id()};
+          for (const auto& node : _context.nodes().roster()) known.push_back(node.id);
+          return known;
+        },
+        &pass_time(), _options.maintenance.collector.retry_window);
     _reachability = std::make_unique<ledger::UnionReachability>(*_register_reachability);
     {
       dannan::contract::Lock providers(_providers_mutex);
@@ -928,11 +931,16 @@ void Node::ensure_collector_locked() {
   options.garbage_grace = _options.garbage_grace;
   // With no owner, nothing says an object this node never claimed is not an owner's yet to
   // come: only what was claimed here and is now released goes.
-  if (!_reachability->has_owner())
-    options.data_sweepable = [claims = _claims.get()](const store::ObjectId& id) {
-      const auto state = claims->claims(contract::RetentionClass::data, id);
-      return !state.removed.empty() && state.adds.empty();
+  if (!_reachability->has_owner()) {
+    const auto released_here = [this](contract::RetentionClass type) {
+      return [claims = _claims.get(), type](const store::ObjectId& id) {
+        const auto state = claims->claims(type, id);
+        return !state.removed.empty() && state.adds.empty();
+      };
     };
+    options.data_sweepable = released_here(contract::RetentionClass::data);
+    options.control_sweepable = released_here(contract::RetentionClass::control);
+  }
   if (_owed)
     options.control_removed = [this](const store::ObjectId& removed) {
       try {

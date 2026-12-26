@@ -168,8 +168,9 @@ std::optional<std::string> registers_behind(const RegisterSpaces& registers, con
 
 size_t open_register_spaces(const RegisterSpaces& registers, const Spaces* spaces) { return answered(registers, spaces).size(); }
 
-RegisterReachability::RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes)
-    : _registers(registers), _spaces(spaces), _nodes(std::move(nodes)) {
+RegisterReachability::RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes,
+                                           const dannan::contract::TimeSource* time, std::chrono::milliseconds epoch_window)
+    : _registers(registers), _spaces(spaces), _nodes(std::move(nodes)), _time(time), _epoch_window(epoch_window) {
   if (!_nodes) throw std::invalid_argument("the register spaces' reachability needs the nodes known");
 }
 
@@ -539,9 +540,23 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
   return out;
 }
 
-std::optional<contract::ControlEpoch> RegisterReachability::control_epoch() { return std::nullopt; }
+std::optional<contract::ControlEpoch> RegisterReachability::control_epoch() {
+  const auto stamped = _time ? generation() : 0;
+  if (!stamped) return std::nullopt;
+  const auto now = _time->now();
+  // Moved by time too: a space that is quiet would otherwise keep what it let go for ever.
+  if (!_epoch || _epoch_stamp != stamped || now - _epoch->since >= _epoch_window) {
+    _epoch = contract::ControlEpoch{_epoch ? _epoch->sequence + 1 : 1, now};
+    _epoch_stamp = stamped;
+  }
+  return _epoch;
+}
 
-bool RegisterReachability::within_control_epoch(uint64_t, const std::function<void()>&) { return false; }
+bool RegisterReachability::within_control_epoch(uint64_t sequence, const std::function<void()>& removal) {
+  if (!_epoch || _epoch->sequence != sequence) return false;
+  removal();
+  return true;
+}
 
 void RegisterReachability::collect_garbage(const contract::GarbageCollection&) {}
 

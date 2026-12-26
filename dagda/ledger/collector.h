@@ -65,6 +65,8 @@ struct DAGDA_EXPORT CollectorOptions : CollectorBudgets {
   // claimed here and fully released, never an object it never claimed. claims_pass()
   // needs it.
   std::function<bool(const store::ObjectId&)> data_sweepable;
+  // The same for the CONTROL sweep.
+  std::function<bool(const store::ObjectId&)> control_sweepable;
 };
 
 // What the collector runs on, each one per node and injected.

@@ -344,6 +344,10 @@ size_t Collector::control_gc_step(const contract::IdLookup& live, std::chrono::m
   const auto since_epoch = std::chrono::duration_cast<std::chrono::milliseconds>(_services.time.now() - epoch->since);
   const auto staged_since_epoch = since_epoch + std::chrono::milliseconds(1);
 
+  // Held as claimed when no claim was released here and the node may remove only that.
+  const auto held = [this](const ObjectId& id) {
+    return _ledger.retained(RetentionClass::control, id) || (_options.control_sweepable && !_options.control_sweepable(id));
+  };
   size_t removed = 0;
   bool exhausted = false;
   for (size_t operations = 0; operations < budget && !exhausted; ++operations) {
@@ -355,7 +359,7 @@ size_t Collector::control_gc_step(const contract::IdLookup& live, std::chrono::m
       _unreferenced_epoch.erase(*id);
       continue;
     }
-    if (sightings && _ledger.retained(RetentionClass::control, *id)) {
+    if (sightings && held(*id)) {
       sightings->forget(*id);
       continue;
     }
@@ -380,7 +384,7 @@ size_t Collector::control_gc_step(const contract::IdLookup& live, std::chrono::m
       if (!waited) return;
       // The check marks the object, as a DATA delete's does: a claim arriving before
       // the unlink finds it not present (Macha's claim_deletion, catalogue.cpp:2650).
-      const auto deletion = _data.claim_locks().deletion(*id, [&] { return _ledger.retained(RetentionClass::control, *id); });
+      const auto deletion = _data.claim_locks().deletion(*id, [&] { return held(*id); });
       if (deletion.claimed()) return;
       if (_options.before_control_removal) _options.before_control_removal(*id);
       if (_control.remove_if_older_than(*id, grace)) {

@@ -132,10 +132,10 @@ contract::Reachability UnionReachability::release(const contract::Hash256& head)
   return out;
 }
 
-std::optional<contract::ControlEpoch> UnionReachability::control_epoch() { return _owner ? _owner->control_epoch() : std::nullopt; }
+std::optional<contract::ControlEpoch> UnionReachability::control_epoch() { return _owner ? _owner->control_epoch() : _spaces.control_epoch(); }
 
 bool UnionReachability::within_control_epoch(uint64_t sequence, const std::function<void()>& removal) {
-  return _owner && _owner->within_control_epoch(sequence, removal);
+  return _owner ? _owner->within_control_epoch(sequence, removal) : _spaces.within_control_epoch(sequence, removal);
 }
 
 void UnionReachability::collect_garbage(const contract::GarbageCollection& collection) {

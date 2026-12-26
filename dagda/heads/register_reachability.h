@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -20,6 +21,7 @@
 #include "dagda/export.h"
 #include "dagda/heads/record.h"
 #include "dagda/heads/register_spaces.h"
+#include "dannan/contract/time_source.h"
 
 namespace dagda::heads {
 
@@ -66,8 +68,8 @@ struct SpaceView;
 /// start. Where that file is lost, a peer's garbage waits until its author is shown again. A declared space's
 /// commits name no writer, so of its authors only this node's own are released.
 ///
-/// It answers no retirements, no batches and no CONTROL epoch: with no owner, CONTROL is never
-/// swept.
+/// It answers no retirements and no batches. With no owner its CONTROL epoch is the collector's, and
+/// the node then sweeps only CONTROL a claim was released for here, as it does DATA.
 ///
 /// Single owner: the collector's thread (or the node's maintenance lock) calls every operation
 /// but open_spaces(), which is thread-safe. `registers` and `spaces` outlive it.
@@ -75,8 +77,11 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
  public:
   /// Reads the spaces `registers` names through `spaces`; null `spaces` (heads off) answers as
   /// with no space open. `nodes` answers the ids of the nodes known now, this one's included;
-  /// every id it has answered stays withheld, as a node away is known no longer.
-  RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes);
+  /// every id it has answered stays withheld, as a node away is known no longer. `time` dates the CONTROL
+  /// epoch, the source the collector is given, and outlives it; null answers no epoch. `epoch_window` is how
+  /// long an epoch stands while no head moves.
+  RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes,
+                       const dannan::contract::TimeSource* time = nullptr, std::chrono::milliseconds epoch_window = std::chrono::minutes(5));
 
   /// How many register and declared spaces are open here: zero makes generation() zero, and the node's
   /// collector goes by its claims alone while no owner is registered either. Thread-safe; waits on nothing.
@@ -107,9 +112,11 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   /// std::invalid_argument for a head this provider did not answer. A head that cannot be read
   /// now makes it incomplete.
   contract::Reachability release(const contract::Hash256& head) override;
-  /// None: register spaces stage no CONTROL, and with no owner CONTROL is not swept.
+  /// The spaces' epoch, none with no space open or no time source: a new one whenever generation() has
+  /// moved since the last was answered, and once the last has stood the window. What a running commit
+  /// staged is kept by its claims and by the grace on its age.
   std::optional<contract::ControlEpoch> control_epoch() override;
-  /// False: there is no epoch to hold.
+  /// Runs `removal` where `sequence` is the epoch last answered; the collector's thread alone moves it.
   bool within_control_epoch(uint64_t sequence, const std::function<void()>& removal) override;
   /// Nothing: register spaces keep no retirements.
   void collect_garbage(const contract::GarbageCollection&) override;
@@ -170,6 +177,12 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   // The release heads answered, the newest last; a few are kept.
   std::vector<Release> _releases;
   std::optional<uint64_t> _last_stamp;
+  // Dates the epoch; none answers none.
+  const dannan::contract::TimeSource* const _time;
+  const std::chrono::milliseconds _epoch_window;
+  std::optional<contract::ControlEpoch> _epoch;
+  // generation() when the epoch began.
+  uint64_t _epoch_stamp = 0;
 };
 
 /// Why an inventory of the register spaces `registers` names and of the declared spaces, stamped `generation` by a
