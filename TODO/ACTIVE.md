@@ -145,14 +145,11 @@ announcement waits for fresh yeses.
        have them; both `replicate_all` (4759, 4781, 4788) are a host's unclassed write: `written("")`.
      - `enqueue_local_copy` (3674, 3699) and `LocalCopy` carry them to 3766; also `make_local`'s `keep` (4917), repair's fetch of
        one (5719), its fetch of many (5214, the view's own, silent: the stored kind's) and `send_now` (5559, the buffer's or `copy_classes`).
-     - **The cache keeps no classes, so a copy promoted from it (4937, 5762) could be recorded as of the stored kind's class when it
-       is not.** Decided: when a copy that says a class goes to the cache, every online backend's ledger is made to
-       know that classes are named (the durable `classed` marker, by a new call), so a promotion is recorded unknown. Such a copy
-       that is to be promoted at once is stored with its classes, cached or not. Red first.
-     - The marker's call is made in three places: before `local_writer_loop` caches a copy that says a class, before `hydrate`
-       does (1038), and at a node's own classed `write`, for `cache_local`. A read served by the cache queues a copy too (3295): unknown likewise.
-     - One rule for every copy whose classes nobody said, a promotion from the cache included: `copy_classes(id)`. For an object
-       not held it answers unknown if any online backend's ledger ever named a class, else the stored kind's; no path relies on one backend's own rule.
+     - The cache: `PersistentBlockCache::put(id, data, classed)` makes its `classed` file first; `names_classes()` reads it. `classed` is said by
+       `local_writer_loop` and `hydrate` for a copy that says a class, and by `cache_local` once this process made a classed write or when the
+       copy held here says one. A copy that says a class and is to be promoted is stored at once with its classes, cached or not.
+     - One rule for every copy whose classes nobody said, a promotion included: what the ledgers record of it; else unknown if the cache
+       is `classed`; else `copy_classes(id)`.
      - Red tests written, not compiled or run (`7b28d3f87`, origin): `ContextClassedObjects.AWriteRecordsItsClassAtEveryCopy`,
        `.ACopyBroughtToAMemberThatWasAwayKeepsItsClass`; `StoreRepair.CopiesRepairMakesKeepTheirClasses` (pull many, pull one, push),
        `.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`, `.APromptCopySaysEveryClassTheCopyHereIsHeldUnder`,
@@ -1553,11 +1550,13 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   reference or was retired. Then only the collector's retry window. Never named, or any member unheard: the 30-day grace.
   LDC's condition, part of it: a reader holding an older value past the window gets a named "gone, read again" answer and
   retries, never a wrong result. Why: the grace stands in for what is not known, and here both things are known.
-- **A copy promoted from the cache is of unknown class once a class was ever named here (2026-12-26, Dagda's; no code yet).**
+- **A copy promoted from the cache is of unknown class once the cache ever took one that said a class (2026-12-26, Dagda's).**
   The cache keeps bytes only. Taking such a copy for one of its stored kind's class would let repair drop copies a
-  class asked for; unknown is copied as wanted and never removed. So a copy that says a class, on going into the cache, first
-  makes the durable `classed` marker of every online backend's held ledger. Giving the cache its own class record
-  was not chosen: it is a second record to keep in step, for copies that any holder can say the classes of.
+  class asked for; unknown is copied as wanted and never removed. So before the first such copy goes in, the cache makes one file
+  durable beside its blocks, `classed`. This replaces the marker of every backend's held ledger, decided earlier the same day:
+  a disk replaced has a new ledger with no marker while the cached copies are still there, and the cache's own file lasts exactly
+  as long as they do, with no new call through the pool and the local store. A class record for each cached block was not
+  chosen: a second record to keep in step, for copies whose classes any holder can say.
 - **An object's class is the held ledger's value, not a field of its disk record (2026-12-26, Dagda's, proposed; no code yet).**
   The disk records have no spare field and the move to layout v20 is its own step after the founding. The held ledger has a
   value for each object, is synced with the put and is what repair compares between nodes, so nothing new is synced
