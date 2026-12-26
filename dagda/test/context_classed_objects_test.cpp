@@ -403,6 +403,29 @@ TEST(ContextClassedObjects, ACallWithoutADeadlineThrows) {
   EXPECT_FALSE(a.data().has(id));
 }
 
+// One deadline a call, in its options, as a write's is (contract version 10): a form with a
+// second beside it would leave a caller to guess which of the two ends the call.
+template <class Objects>
+constexpr bool reads_take_one_deadline =
+    requires(Objects& objects, const domain::DomainId& domain, const ObjectId& id, ReadOptions options, boost::asio::any_io_executor executor) {
+      objects.read(domain, id, options, executor, [](ObjectRead) {});
+      objects.ensure_local(domain, id, options, executor, [](ObjectLocal) {});
+    };
+
+template <class Objects>
+constexpr bool reads_take_two_deadlines =
+    requires(Objects& objects, const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline,
+             boost::asio::any_io_executor executor) { objects.read(domain, id, options, deadline, executor, [](ObjectRead) {}); } ||
+    requires(Objects& objects, const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline,
+             boost::asio::any_io_executor executor) { objects.ensure_local(domain, id, options, deadline, executor, [](ObjectLocal) {}); };
+
+TEST(ContextClassedObjects, ACallTakesOneDeadlineInItsOptions) {
+  EXPECT_TRUE(reads_take_one_deadline<ClassedObjects>);
+  EXPECT_TRUE(reads_take_one_deadline<ContextClassedObjects>);
+  EXPECT_FALSE(reads_take_two_deadlines<ClassedObjects>);
+  EXPECT_FALSE(reads_take_two_deadlines<ContextClassedObjects>);
+}
+
 // A class is checked where the domain's classes are given: at least one copy, a spread from
 // one to its copies, a name no other class has. No class at all is a domain of no objects.
 TEST(ContextClassedObjects, AClassThatCannotBeIsRejectedWhenGiven) {
