@@ -277,9 +277,36 @@ std::vector<bool> decode_presence(std::span<const uint8_t> payload, size_t expec
   return out;
 }
 
-Bytes encode_unkept(const UnkeptAnswer&) { return {}; }
+Bytes encode_unkept(const UnkeptAnswer& answer) {
+  Writer writer;
+  writer.u32(static_cast<uint32_t>(answer.members.size()));
+  for (const auto& member : answer.members) writer.fixed(member.bytes);
+  writer.u32(static_cast<uint32_t>(answer.unkept.size()));
+  for (const bool unkept : answer.unkept) writer.u8(unkept ? 1 : 0);
+  return writer.take();
+}
 
-UnkeptAnswer decode_unkept(std::span<const uint8_t>, size_t) { return {}; }
+UnkeptAnswer decode_unkept(std::span<const uint8_t> payload, size_t expected) {
+  Reader reader(payload);
+  UnkeptAnswer out;
+  const auto members = reader.u32();
+  constexpr size_t id_size = sizeof(dannan::identity::NodeId{}.bytes);
+  if (reader.remaining() / id_size < members) throw DecodeError("unkept reply names more members than it carries");
+  for (uint32_t i = 0; i < members; ++i) {
+    const dannan::identity::NodeId member{reader.fixed<id_size>()};
+    if (!out.members.empty() && !(*out.members.rbegin() < member)) throw DecodeError("unkept reply members out of order");
+    out.members.insert(out.members.end(), member);
+  }
+  if (reader.u32() != expected) throw DecodeError("unkept reply count mismatch");
+  out.unkept.reserve(expected);
+  for (size_t i = 0; i < expected; ++i) {
+    const auto said = reader.u8();
+    if (said > 1) throw DecodeError("unkept reply says neither yes nor no");
+    out.unkept.push_back(said == 1);
+  }
+  reader.finish();
+  return out;
+}
 
 Bytes encode_validity(const std::vector<Validity>& answers) {
   Writer writer;
