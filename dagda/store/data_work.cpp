@@ -18,6 +18,7 @@ using dannan::contract::Lock;
 using dannan::contract::TimePoint;
 using dannan::sched::FrameType;
 using dannan::sched::WorkClass;
+using Fit = dannan::sched::ClassWaits::Fit;
 
 // How often a wait looks at what nothing notifies: a caller's cancellation flag.
 constexpr std::chrono::milliseconds cancellation_poll{25};
@@ -301,10 +302,16 @@ IoReserve::IoReserve(IoReserveOptions options, const dannan::contract::TimeSourc
 
 std::optional<IoReserve::Slot> IoReserve::data(const DataWorkContext& work, std::chrono::milliseconds wait) {
   Lock lock(_mutex);
-  const auto free = [&]() DANNAN_REQUIRES(_mutex) { return !_waits.waiting(WorkClass::control) && _data < data_share() && _data + _control < _options.slots; };
+  // Every take is one slot and every wait is on figures all DATA shares, so a waiter holds
+  // back those behind it; control work waiting closes DATA admission (law 1).
+  const auto fit = [&]() DANNAN_REQUIRES(_mutex) {
+    const bool free = !_waits.waiting(WorkClass::control) && _data < data_share() && _data + _control < _options.slots;
+    return free ? Fit::fits : Fit::wait_shared;
+  };
   const auto refused = _stopping || work.cancelled();
-  // A free slot is taken whatever the time: only one to wait for has a deadline.
-  if (refused || !free()) {
+  // A free slot is taken whatever the time, unless a waiter is owed it first: only one to
+  // wait for has a deadline.
+  if (refused || fit() != Fit::fits || _waits.blocked(work.work())) {
     bool admitted = false;
     if (!refused) {
       dannan::sched::ClassWaits::Bounds bounds;
@@ -313,7 +320,7 @@ std::optional<IoReserve::Slot> IoReserve::data(const DataWorkContext& work, std:
       bounds.cancelled = work.cancellation();
       if (work.cancellation()) bounds.cancellation_poll = cancellation_poll;
       admitted = _waits.wait(
-                     lock, _changed, work.work(), bounds, [&]() DANNAN_REQUIRES(_mutex) { return _stopping; }, free,
+                     lock, work.work(), bounds, [&]() DANNAN_REQUIRES(_mutex) { return _stopping; }, fit,
                      [&]() DANNAN_REQUIRES(_mutex) { ++_stats.data_waits; }, nothing_to_ask) == dannan::sched::ClassWaits::Outcome::admitted;
     }
     if (!admitted) {
@@ -331,24 +338,19 @@ std::optional<IoReserve::Slot> IoReserve::try_data(const DataWorkContext& work) 
 
 std::optional<IoReserve::Slot> IoReserve::control(std::chrono::milliseconds wait) {
   Lock lock(_mutex);
-  const auto free = [&]() DANNAN_REQUIRES(_mutex) { return _data + _control < _options.slots; };
-  // A free slot is taken whatever the time: only one to wait for has a deadline.
-  if (_stopping || !free()) {
+  const auto fit = [&]() DANNAN_REQUIRES(_mutex) { return _data + _control < _options.slots ? Fit::fits : Fit::wait_shared; };
+  // A free slot is taken whatever the time, unless control work already waits for it: only
+  // one to wait for has a deadline.
+  if (_stopping || fit() != Fit::fits || _waits.blocked(WorkClass::control)) {
     bool admitted = false;
     if (!_stopping) {
       dannan::sched::ClassWaits::Bounds bounds;
       bounds.deadline = _time.now() + wait;
-      bool waited = false;
-      // While control work waits, DATA admission is closed (law 1): its count is
-      // what DATA reads, so DATA looks again when it ends.
+      // While control work waits, DATA admission is closed (law 1): its count is what DATA
+      // reads, and the waiter behind it is woken when it leaves, so DATA looks again then.
       admitted = _waits.wait(
-                     lock, _changed, WorkClass::control, bounds, [&]() DANNAN_REQUIRES(_mutex) { return _stopping; }, free,
-                     [&]() DANNAN_REQUIRES(_mutex) {
-                       waited = true;
-                       ++_stats.control_waits;
-                     },
-                     nothing_to_ask) == dannan::sched::ClassWaits::Outcome::admitted;
-      if (waited) _changed.notify_all();
+                     lock, WorkClass::control, bounds, [&]() DANNAN_REQUIRES(_mutex) { return _stopping; }, fit,
+                     [&]() DANNAN_REQUIRES(_mutex) { ++_stats.control_waits; }, nothing_to_ask) == dannan::sched::ClassWaits::Outcome::admitted;
     }
     if (!admitted) {
       ++_stats.control_refusals;
@@ -364,30 +366,24 @@ std::optional<IoReserve::Slot> IoReserve::control(std::chrono::milliseconds wait
 std::optional<IoReserve::Slot> IoReserve::try_control() { return control(std::chrono::milliseconds::zero()); }
 
 void IoReserve::release(bool control) {
-  {
-    Lock lock(_mutex);
-    if (control) {
-      if (_control) --_control;
-    } else if (_data) {
-      --_data;
-    }
+  Lock lock(_mutex);
+  if (control) {
+    if (_control) --_control;
+  } else if (_data) {
+    --_data;
   }
-  _changed.notify_all();
+  _waits.released();
 }
 
 void IoReserve::stop() {
-  {
-    Lock lock(_mutex);
-    _stopping = true;
-  }
-  _changed.notify_all();
+  Lock lock(_mutex);
+  _stopping = true;
+  _waits.wake_all();
 }
 
 void IoReserve::time_advanced() {
-  {
-    Lock lock(_mutex);
-  }
-  _changed.notify_all();
+  Lock lock(_mutex);
+  _waits.wake_all();
 }
 
 IoReserveStats IoReserve::stats() const {

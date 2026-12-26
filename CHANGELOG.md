@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.10.0 (not released)
+
+**The move to 0.10.0 is one way and stops the whole cluster.** It is on Dannan 0.16.0, which speaks wire version 4
+alone: a 0.10.0 node and an earlier one refuse each other at the handshake, each saying why where it can (Dannan's
+`docs/upgrading.md`, "To 0.16.0"). Stop every node, upgrade each, start them.
+
+- **Message types and the memory owner are names.** Dannan 0.16.0 gives a message type its number from its name, so
+  Dagda's numbered ranges are gone. The store's types are `dagda/<message>` (`dagda/put_object`, `dagda/get_object`
+  and the rest of `dagda/store/messages.h`), the wrap keys' `dagda/get_wrap_key` and `dagda/wrap_key_reply`, heads'
+  `dagda/heads/<message>`, and the payload's memory owner `dagda/object_payload`, which appears by that name in
+  Dannan's `RetainedMemoryStats::owner_names`. Logs and evidence give a type by its name. Nothing changes for a host
+  that only calls the contract.
+- **A host that runs heads under its own types names them.** `heads::Numbers` (a first number and offsets) is
+  `heads::Types`, one name per message, and `ExchangeOptions::numbers` is `ExchangeOptions::types`
+  (`NodeOptions::exchange.types`). Each field is a `heads::Named`: the name, with the number Dannan gives it, usable
+  wherever a `net::MessageType` is wanted. A host that set `numbers.first` sets each name instead, as
+  `"my-system/heads/<message>"`; two owners' names cannot collide where their numbers could.
+- **The device slots wait on Dannan's `sched::ClassWaits`,** served by class and then by arrival, so a newcomer no
+  longer takes a slot that a waiter of its class or higher is owed. The DATA credit arbiter is unchanged.
+
 ## 0.9.0 (not released)
 
 **The move to 0.9.0 is one way and stops the whole cluster.** The domain key wrap is wrap/2 only (below), with no
@@ -224,6 +244,12 @@ Fixed:
   strand, so they could not deadlock, but ThreadSanitizer reports the inversion in a host's own run (found by a consumer
   on 0.8.6). The notice now posts what needs the hold. Nothing a caller sees changes
   (`HeadsCaughtUp.ATrackerLeftIdleByAnAnswerAfterItsSpaceNoticeKeepsOneLockOrder`).
+- **The SimNodes fixture fails what used to hang** (`docs/guide/simulation.md`). A simulated call to a node that is down,
+  or that stops before it answers, fails within a second or so of the world's time, as a refused or reset connection
+  does; it was held to the call's own deadline. And a world stepped on another thread than the one that made the
+  `SimStore` throws `std::logic_error` naming the mistake; it stood still until `run_paced`'s bound with no cause given
+  (found by a consumer; `SimStore.AWorldSteppedOffItsOwnThreadSaysSo`). A `SimStore` closed or destroyed on another
+  thread throws too, which from its destructor ends the process: make, step and destroy it on one thread.
 - **A fresh caught-up call is not held by an ask begun before it.** With the table kept (a watch, or keep-both's
   sweep), an ask of a peer sent into a cut was still in flight when the cut healed, and a fresh call made then waited
   for it to time out (`caught_up_call`, 2.5 s) and then for the retry backoff, so it named the healed peer unheard.

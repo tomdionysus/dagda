@@ -1708,6 +1708,60 @@ TEST(DistributedStore, DurableSkipsADeadMemberAndCatchesItUp) {
   EXPECT_TRUE(dead.data().has(object_id(data)));
 }
 
+// A member back from the dead that does not say whether it holds an owed copy has not said it
+// lacks one: silence and a refusal both leave the copy owed and send no bytes, and once it
+// answers it is brought the copy. The writer restarts while the member is away, so the write's
+// ticket, which brings its copy without asking, is gone and only the owed record is left.
+TEST(DistributedStore, AnOwedCopyIsNotSentToAMemberThatDoesNotSayItLacksIt) {
+  for (const bool silent : {true, false}) {
+    SCOPED_TRACE(silent ? "silent" : "refusing");
+    dannan::test::Gate asked;
+    std::atomic<bool> answering{false};
+    Cluster cluster;
+    auto quick = options(2);
+    quick.store.control_call = 1s;
+    quick.store.owed_retry = 200ms;
+    auto& writer = cluster.add("writer", quick);
+    auto& member = cluster.add("member", quick);
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    const auto member_id = member.id();
+    member.stop();
+    ASSERT_TRUE(cluster.dead_to(writer, member_id));
+
+    const auto data = pattern(32 * 1024, 57);
+    const auto id = object_id(data);
+    WriteOptions write;
+    write.ack_level = Durability::durable;
+    write.deadline = 10s;
+    const auto evidence = writer.store().write(id, data, write);
+    ASSERT_FALSE(evidence.settled);
+    writer.restart();
+    ASSERT_EQ(writer.store().owed_count(), 1u);
+
+    dannan::test::GateOpener opener(asked);
+    member.interpose([&](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+      if (seen != message::have_object || answering) return std::nullopt;
+      if (silent) asked.enter_and_wait();
+      return Handled::failed(503, "unavailable", "it cannot say");
+    });
+    const auto sent_before = member.calls_of(message::put_object);
+    const auto asked_before = member.calls_of(message::have_object);
+    member.start();
+    // A second question means a whole pass went by after the first went unanswered; bytes sent end
+    // the wait too.
+    ASSERT_TRUE(wait_until([&] { return member.calls_of(message::have_object) >= asked_before + 2 || member.calls_of(message::put_object) > sent_before; }));
+    EXPECT_EQ(member.calls_of(message::put_object), sent_before);
+    EXPECT_FALSE(member.data().has(id));
+    EXPECT_EQ(writer.store().owed_count(), 1u);
+
+    answering = true;
+    asked.open();
+    EXPECT_TRUE(wait_until([&] { return writer.store().owed_count() == 0; }));
+    EXPECT_TRUE(member.data().has(id));
+  }
+}
+
 // Durable with a live member that does not answer: waited on to the
 // deadline, never longer; the evidence says pending, and the ticket reports
 // once the member's copy lands.
@@ -2552,6 +2606,39 @@ TEST(StoreDistributedStore, PromptReplicationRetriesAt30_60_120And240SecondsThen
   time.advance(3600s);
   EXPECT_FALSE(wait_until([&] { return failures() > 5; }, 2s));
   EXPECT_EQ(a.store().prompt_replication_stats().copies, 0u);
+}
+
+// A node that does not say whether it holds the object has not said it lacks it: prompt
+// replication sends it no bytes, asks again at its retry, and sends the copy once told it is lacked.
+TEST(StoreDistributedStore, PromptReplicationSendsNothingToANodeThatDoesNotSayItLacksTheObject) {
+  dannan::test::SteppedTime time;
+  std::atomic<bool> answering{false};
+  Cluster cluster;
+  auto writer = options(2);
+  writer.time = &time;
+  auto& a = cluster.add("a", writer);
+  auto& b = cluster.add("b", options(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  b.interpose([&](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (seen == message::have_object && !answering) return Handled::failed(503, "unavailable", "it cannot say");
+    return std::nullopt;
+  });
+
+  const auto data = pattern(64 * 1024, 105);
+  ASSERT_TRUE(a.store().put_here(object_id(data), data));
+  ASSERT_TRUE(wait_until([&] {
+    const auto stats = a.store().prompt_replication_stats();
+    return stats.failures + stats.copies == 1;
+  }));
+  EXPECT_EQ(a.store().prompt_replication_stats().copies, 0u);
+  EXPECT_EQ(b.calls_of(message::put_object), 0u);
+  EXPECT_FALSE(b.data().has(object_id(data)));
+
+  answering = true;
+  time.advance(30s);
+  EXPECT_TRUE(wait_until([&] { return a.store().prompt_replication_stats().copies == 1; }));
+  EXPECT_TRUE(b.data().has(object_id(data)));
 }
 
 // S26: at most 4096 refused copies wait for their retry; one more drops the

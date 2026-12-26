@@ -53,7 +53,7 @@ std::string outcome_text(const CallOutcome& outcome) {
   if (!outcome.reply) return outcome.failure.empty() ? "no reply" : outcome.failure;
   if (const auto refusal = dannan::net::refusal_of(*outcome.reply))
     return std::to_string(refusal->status) + " " + refusal->code + (refusal->message.empty() ? "" : ": " + refusal->message);
-  return "reply type " + std::to_string(static_cast<uint16_t>(outcome.reply->type));
+  return "reply type " + dannan::contract::number_text(static_cast<uint64_t>(outcome.reply->type));
 }
 
 // What repair's trace says an owner answered an offer.
@@ -2269,7 +2269,13 @@ bool DistributedStore::settle_owed(const ObjectId& id) {
       settled = false;
       continue;
     }
-    if (has_on(member, id)) continue;
+    // No answer is not "lacks it": the copy stays owed, and is asked about again.
+    const auto held = has_on(member, id, _options.control_call);
+    if (!held) {
+      settled = false;
+      continue;
+    }
+    if (*held) continue;
     if (!looked) {
       looked = true;
       data = read_local(_data, _context.buffers(), id);
@@ -3061,10 +3067,17 @@ void DistributedStore::prompt_replication_loop(std::stop_token stop) {
       const uint64_t room_needed = std::max<uint64_t>(_options.extent_size, 1);
       size_t holders = 1;  // the local copy
       bool skipped_full = false;
+      bool unanswered = false;
       std::optional<NodeRecord> destination;
       for (const auto& node : nodes) {
         if (node.id == _self) continue;
-        if (has_on(node, *id)) {
+        // No answer is neither "holds it" nor "lacks it": such a node is sent nothing.
+        const auto held = has_on(node, *id, _options.control_call);
+        if (!held) {
+          unanswered = true;
+          continue;
+        }
+        if (*held) {
           if (++holders >= 2) break;
           continue;
         }
@@ -3079,6 +3092,10 @@ void DistributedStore::prompt_replication_loop(std::stop_token stop) {
       }
       if (holders >= 2) continue;
       if (!destination) {
+        if (unanswered) {
+          retry_later();
+          continue;
+        }
         if (skipped_full) {
           _prompt_skipped_no_room.fetch_add(1, std::memory_order_relaxed);
           _prompt_dropped.fetch_add(1, std::memory_order_relaxed);
