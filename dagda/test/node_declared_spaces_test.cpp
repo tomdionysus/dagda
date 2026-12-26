@@ -52,6 +52,7 @@ struct Bed {
     out.wall = &wall;
     out.network_wall = &wall;
     out.garbage_grace = 1min;
+    out.maintenance.collector.retry_window = 0ms;
     out.store.replication = copies;
     out.store.write_copies = copies;
     return out;
@@ -249,6 +250,32 @@ void a_named_control_object(size_t others) {
 }
 TEST(NodeDeclaredSpaces, AControlObjectNamedInTheLeafStaysWhileNamed) { a_named_control_object(0); }
 TEST(NodeDeclaredSpaces, AControlObjectNamedInAChildRecordStaysWhileNamed) { a_named_control_object(600); }
+
+// With no owner, nothing says a CONTROL object no claim was ever released for is not an owner's yet to
+// come: a host's own put, and what an undeclared space claims, stay whatever a declared space frees.
+TEST(NodeDeclaredSpaces, ControlNoClaimWasReleasedForStays) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  const auto undeclared = a.api().heads().open(test::founded_spec("test/undeclared"), call_deadline);
+  ASSERT_TRUE(undeclared.opened) << undeclared.why;
+  ASSERT_TRUE(a.api().heads().read(undeclared.space, HeadRead::converged, call_deadline).finished);
+  ASSERT_TRUE(put(a, undeclared.space, "k", {}));
+  const auto replaced = tree_nodes(a, undeclared.space);
+  ASSERT_FALSE(replaced.empty());
+  ASSERT_TRUE(put(a, undeclared.space, "l", {}));
+  const auto own = control_object(a, 49);
+  const auto dropped = control_object(a, 50);
+  ASSERT_TRUE(put(a, space, "k", {ref_to(dropped, true)}));
+  ASSERT_TRUE(put(a, space, "k", {}));
+  collect(a, bed.wall);
+  EXPECT_FALSE(a.control().has(dropped)) << "nothing was collected, so nothing is tested";
+  EXPECT_TRUE(a.control().has(own)) << "a host's own object, never claimed";
+  for (const auto& node : replaced) EXPECT_TRUE(a.control().has(node)) << "an undeclared space's";
+  a.stop();
+}
 
 // A value names no writer, so a peer's author is proven by that peer's own answer: what the peer
 // replaced goes here too, and what it still names stays.
