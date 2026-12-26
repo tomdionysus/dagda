@@ -53,6 +53,8 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
     minute later; the window runs out; the writer's commit then names an object that is gone. The put was before the
     replacement, so the age it renewed says nothing.
   - An object put again after its last value was replaced counts as never named: the whole grace.
+  - A commit made under a hold keeps it, whatever the caller does with its own handle, until the commit has landed or can no
+    longer land: a commit past its caller's deadline may still land (Ilmarinen, 2026-12-26).
   - DATA on other nodes is kept by the grace, not by the hold: the shorter wait is for CONTROL only, and only it asks the members.
 - `references()` and `shape()` must agree for the same value; a commit whose value says one and whose leaf reads as the
   other is refused, so that a codec's mistake is found at the write and not by the collector.
@@ -71,6 +73,8 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
 7. A reader's hold on a replaced head, on another member, past the window: the CONTROL object stays; the hold dropped, it goes.
 8. A writer under a hold puts bytes already stored, their value is replaced, the window passes: its commit finds them there.
    Without the hold the case fails. The same bytes put after the replacement, no hold: kept for the whole grace.
+   That last for a loose copy, a packed one, and a node that holds a copy and that the put did not reach.
+   And the late commit: the caller times out and drops its hold, the objects come due, the commit lands: all it names is there.
 9. A cluster turned on node by node: builds that can and cannot, the head off; on; then the one that cannot is refused by name.
 10. A codec whose `references()` and `shape()` differ over a CONTROL id: the commit is refused, naming the key.
 
