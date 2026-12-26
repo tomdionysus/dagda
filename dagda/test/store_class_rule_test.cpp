@@ -34,7 +34,7 @@ std::vector<NodeRecord> nodes(size_t count) {
   std::vector<NodeRecord> out;
   for (size_t i = 0; i < count; ++i) {
     NodeId id{};
-    id[0] = static_cast<uint8_t>(i + 1);
+    id.bytes[0] = static_cast<uint8_t>(i + 1);
     out.push_back(placement_candidate(id, 1000));
   }
   return out;
@@ -47,7 +47,7 @@ std::vector<NodeId> ids(const std::vector<NodeRecord>& records) {
 }
 
 // The even-numbered nodes hold film.
-bool film_on_even(const NodeRecord& node, const std::string& capability) { return capability == "film" && node.id[0] % 2 == 0; }
+bool film_on_even(const NodeRecord& node, const std::string& capability) { return capability == "film" && node.id.bytes[0] % 2 == 0; }
 
 }  // namespace
 
@@ -118,7 +118,7 @@ TEST(StoreClassRule, ANodeLackingTheCapabilityIsNeverPlacedOn) {
     EXPECT_EQ(sets[0].order.size(), 9u);
     EXPECT_EQ(sets[1].copies, 5u);
     EXPECT_EQ(sets[1].order.size(), 4u);
-    EXPECT_TRUE(std::all_of(sets[1].order.begin(), sets[1].order.end(), [](const NodeRecord& node) { return node.id[0] % 2 == 0; }));
+    EXPECT_TRUE(std::all_of(sets[1].order.begin(), sets[1].order.end(), [](const NodeRecord& node) { return node.id.bytes[0] % 2 == 0; }));
     // Each owner once, however many sets it is in: the four of the second and what the first adds.
     const auto owners = ids(owners_of(sets));
     const std::set<NodeId> once(owners.begin(), owners.end());

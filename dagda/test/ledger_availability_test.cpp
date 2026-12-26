@@ -490,7 +490,7 @@ TEST_F(LedgerAvailability, AnObjectIsShortOfCopiesByItsOwnCount) {
   PeerHolds holds;
   for (uint8_t i = 0; i < 5; ++i) {
     dannan::identity::NodeId peer{};
-    peer[0] = static_cast<uint8_t>(i + 1);
+    peer.bytes[0] = static_cast<uint8_t>(i + 1);
     lacks.lacks.emplace(peer, i < 2 ? list({single}) : list({single, usual, many}));
     holds.holds.emplace(peer, i == 0 ? list({far}) : list({}));
   }
