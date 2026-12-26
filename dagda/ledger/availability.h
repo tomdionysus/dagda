@@ -64,6 +64,9 @@ struct DAGDA_EXPORT PeerDiff {
   Hash256 root{};
   std::vector<ObjectId> lacks;
   std::vector<ObjectId> holds;
+  /// What the peer says of the classes of what `holds` lists, sorted by id: only the objects that
+  /// are not of their stored kind's class alone.
+  std::vector<ObjectClasses> classes;
   std::string why;
 };
 
@@ -86,9 +89,19 @@ struct DAGDA_EXPORT PeerHolds {
   // The inventory's generation, as PeerLacks'.
   uint64_t generation = 0;
   std::map<dannan::identity::NodeId, std::shared_ptr<const std::vector<ObjectId>>> holds;
+  /// The classes of what the lists name, as the peers that hold each object say between them
+  /// (joined_classes). An object it does not name is of its stored kind's class alone.
+  std::shared_ptr<const std::vector<ObjectClasses>> classes = std::make_shared<const std::vector<ObjectClasses>>();
   // Every extent-hosting peer answered.
   bool complete = false;
+  /// The classes of `id`, which some list names.
+  HeldClasses classes_of(const ObjectId& id) const;
 };
+
+/// What the peers that hold each object say of its classes between them (HeldLedger::join), sorted by
+/// id: only the objects that some holder says are not of their stored kind's class alone. A node that
+/// lacks an object reads its class here before it asks for the bytes.
+DAGDA_EXPORT std::vector<ObjectClasses> joined_classes(std::span<const PeerDiff> peers);
 
 // How many of the referenced objects are short of copies.
 struct DAGDA_EXPORT CopyCount {
@@ -109,6 +122,10 @@ struct DAGDA_EXPORT CopyCount {
 // node holds is not counted, for no repair can mend it. `pause`, if given, is called as it goes.
 DAGDA_EXPORT CopyCount count_copies(size_t objects, const PeerLacks& lacks, const PeerHolds& holds, size_t hosts, size_t replication,
                                     const std::function<void()>& pause = {});
+
+/// The same where each object has a count of its own: `wanted` says how many copies one is placed on.
+DAGDA_EXPORT CopyCount count_copies(size_t objects, const PeerLacks& lacks, const PeerHolds& holds, size_t hosts,
+                                    const std::function<size_t(const ObjectId&)>& wanted, const std::function<void()>& pause = {});
 
 // The survey from trie diffs: this node's held trie against each peer's.
 // `missing_here` (sorted) is what is referenced that this node lacks; what an

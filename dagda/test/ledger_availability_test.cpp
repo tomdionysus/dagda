@@ -405,6 +405,107 @@ TEST_F(LedgerAvailability, TheSurveyLearnsWhatAPeerSaysOfClasses) {
   EXPECT_TRUE(survey(peers_next, mine, only_theirs, only_mine).empty());
 }
 
+// A node that lacks an object has no record of its class, and its class says how many copies it has
+// and who may hold one: the survey keeps what each holder says, for what is referenced and lacking
+// here, and joins what several say. An object of its stored kind's class alone is not listed.
+TEST_F(LedgerAvailability, TheSurveySaysTheClassesOfWhatOnlyPeersHold) {
+  const auto of = [](bool unknown, bool stored_kind, std::set<std::string> names) {
+    return HeldClasses{.unknown = unknown, .stored_kind = stored_kind, .names = std::move(names)};
+  };
+  const auto plain = numbered_id(0x6000001);
+  const auto one = numbered_id(0x6000002);
+  const auto two = numbered_id(0x6000003);
+  const auto mixed = numbered_id(0x6000004);
+  const auto lost = numbered_id(0x6000005);
+  const auto unreadable = numbered_id(0x6000006);
+  const auto garbage = numbered_id(0x6000007);
+  const auto here_too = numbered_id(0x6000008);
+  const std::map<ObjectId, Bytes> mine{{here_too, HeldLedger::value_of(of(false, false, {"one"}))}};
+  const std::map<ObjectId, Bytes> first{
+      {plain, HeldLedger::value_of(of(false, true, {}))},         {one, HeldLedger::value_of(of(false, false, {"one"}))},
+      {two, HeldLedger::value_of(of(false, false, {"one"}))},     {mixed, HeldLedger::value_of(of(false, true, {}))},
+      {lost, HeldLedger::value_of(of(true, false, {}))},          {unreadable, Bytes{9, 9, 9}},
+      {garbage, HeldLedger::value_of(of(false, false, {"one"}))}, {here_too, HeldLedger::value_of(of(false, false, {"one"}))}};
+  const std::map<ObjectId, Bytes> second{{two, HeldLedger::value_of(of(false, false, {"two"}))},
+                                         {mixed, HeldLedger::value_of(of(false, false, {"two"}))},
+                                         {lost, HeldLedger::value_of(of(false, false, {"two"}))}};
+  // `garbage` is referred to by nothing.
+  std::vector<ObjectId> missing{plain, one, two, mixed, lost, unreadable};
+  std::sort(missing.begin(), missing.end());
+  auto referenced = missing;
+  referenced.push_back(here_too);
+  std::sort(referenced.begin(), referenced.end());
+
+  dannan::test::TempDir dir;
+  std::mt19937_64 random(29);
+  const auto here_trie = test::trie_of(files(), dir.path() / "here", mine, random);
+  const auto first_trie = test::trie_of(files(), dir.path() / "first", first, random);
+  const auto second_trie = test::trie_of(files(), dir.path() / "second", second, random);
+  SnapshotSource first_source(first_trie->snapshot());
+  SnapshotSource second_source(second_trie->snapshot());
+  std::vector<TrieSource*> peers{&first_source, &second_source};
+  std::vector<PeerDiff> diffs;
+  (void)survey_by_diff(std::make_shared<const TrieUnion>(std::vector{here_trie->snapshot()}), missing, contract::IdLookup(referenced), peers, diffs);
+  ASSERT_EQ(diffs.size(), 2u);
+  ASSERT_TRUE(diffs[0].answered && diffs[1].answered);
+  EXPECT_EQ(diffs[0].holds, missing);
+
+  const auto listed = [](const std::vector<ObjectClasses>& said) {
+    std::map<ObjectId, HeldClasses> out;
+    for (const auto& item : said) EXPECT_TRUE(out.emplace(item.id, item.classes).second);
+    EXPECT_TRUE(std::is_sorted(said.begin(), said.end(), [](const auto& a, const auto& b) { return a.id < b.id; }));
+    return out;
+  };
+  const std::map<ObjectId, HeldClasses> first_says{
+      {one, of(false, false, {"one"})}, {two, of(false, false, {"one"})}, {lost, of(true, false, {})}, {unreadable, of(true, false, {})}};
+  EXPECT_EQ(listed(diffs[0].classes), first_says);
+
+  PeerHolds holds;
+  holds.classes = std::make_shared<const std::vector<ObjectClasses>>(joined_classes(diffs));
+  const std::map<ObjectId, HeldClasses> together{{one, of(false, false, {"one"})},
+                                                 {two, of(false, false, {"one", "two"})},
+                                                 {mixed, of(false, true, {"two"})},
+                                                 {lost, of(false, false, {"two"})},
+                                                 {unreadable, of(true, false, {})}};
+  EXPECT_EQ(listed(*holds.classes), together);
+  EXPECT_EQ(holds.classes_of(two), of(false, false, {"one", "two"}));
+  EXPECT_EQ(holds.classes_of(plain), of(false, true, {}));
+}
+
+// Each object is short by its own count: one copy is enough for an object wanting one, and three
+// are too few for one wanting five.
+TEST_F(LedgerAvailability, AnObjectIsShortOfCopiesByItsOwnCount) {
+  const auto single = numbered_id(1);
+  const auto usual = numbered_id(2);
+  const auto many = numbered_id(3);
+  const auto far = numbered_id(4);
+  const auto wanted = [&](const ObjectId& id) -> size_t { return id == single ? 1 : id == many || id == far ? 5 : 3; };
+  const auto list = [](std::vector<ObjectId> ids) {
+    std::sort(ids.begin(), ids.end());
+    return std::make_shared<const std::vector<ObjectId>>(std::move(ids));
+  };
+  // Five peers. Held here: `single` by nobody else, `usual` by two more, `many` by two more.
+  // Lacking here: `far`, held by one.
+  PeerLacks lacks;
+  PeerHolds holds;
+  for (uint8_t i = 0; i < 5; ++i) {
+    dannan::identity::NodeId peer{};
+    peer[0] = static_cast<uint8_t>(i + 1);
+    lacks.lacks.emplace(peer, i < 2 ? list({single}) : list({single, usual, many}));
+    holds.holds.emplace(peer, i == 0 ? list({far}) : list({}));
+  }
+  const auto count = count_copies(4, lacks, holds, 5, wanted);
+  EXPECT_EQ(count.objects, 4u);
+  EXPECT_EQ(count.below, 2u);
+  EXPECT_EQ(count.last_copy, 1u);
+  // With two nodes in all no more than two are wanted of any.
+  PeerLacks alone;
+  alone.lacks.emplace(lacks.lacks.begin()->first, list({single, many}));
+  const auto small = count_copies(3, alone, {}, 1, wanted);
+  EXPECT_EQ(small.below, 1u);
+  EXPECT_EQ(small.last_copy, 1u);
+}
+
 // Macha: test_what_this_node_lacks_is_the_referenced_set_less_every_disk.
 // What this node lacks: the referenced set, a trie and a list beside it, less
 // what any of its disks holds, for none to three disks.

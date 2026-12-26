@@ -84,6 +84,15 @@ CopyCount count_copies(size_t objects, const PeerLacks& lacks, const PeerHolds& 
   return out;
 }
 
+CopyCount count_copies(size_t objects, const PeerLacks& lacks, const PeerHolds& holds, size_t hosts, const std::function<size_t(const ObjectId&)>& wanted,
+                       const std::function<void()>& pause) {
+  return count_copies(objects, lacks, holds, hosts, wanted(ObjectId{}), pause);
+}
+
+HeldClasses PeerHolds::classes_of(const ObjectId&) const { return {.unknown = false, .stored_kind = true, .names = {}}; }
+
+std::vector<ObjectClasses> joined_classes(std::span<const PeerDiff>) { return {}; }
+
 bool AvailabilitySurvey::is_unavailable(const ObjectId& id) const { return std::binary_search(unavailable.begin(), unavailable.end(), id); }
 
 bool AvailabilitySurvey::is_unknown(const ObjectId& id) const { return std::binary_search(unknown.begin(), unknown.end(), id); }
