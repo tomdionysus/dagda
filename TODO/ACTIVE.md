@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 23:12Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 23:15Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -22,7 +22,7 @@ Ilmarinen answered: every forge space was made after the 0.5.1 author change (it
 author records). Its condition, that work in flight never counts as settled, added forced test 11e: merges need a hold.
 The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 
-**The whole suite over the merged base (build node C, `run45b.sh`, started 22:09Z):** the 52 named cases pass, 52 of 52. At 23:03Z it was at 1303 cases, in
+**The whole suite over the merged base (build node C, `run45b.sh`, started 22:09Z):** the 52 named cases pass, 52 of 52. At 23:14Z it was at 1363 cases, in
 `SimStore.*`, with six failures. The first three come from tests of `feature/space-founding`, never run before this merge; each mend goes on feature/cluster-merges:
 - `DagdaNode.ASpaceKeptOnDiskIsFoundedThroughAnyNode...`: **a fault of ours, in the product.** The act runs "on any node", but its last step,
   `Agreement::found`, proposed from the node that ran it, and Dannan takes proposals only from a space's own nodes ("only the owner's nodes vote or write",
@@ -53,7 +53,13 @@ case, 4 `NodeDeclaredSpaces.Sooner*`), code `d7e808226`, docs and changelog `8df
 wherever a tree's node could not be had; `Space::read_failure` alone decides `read_again`, true only where a node or a head could not be had AND a head read is
 no longer usable here and no newer than the committed one; six answers carry it (`HeadLookup`, `HeadListing`, `HeadChanges`, `RegisterRead`, `RegisterList`,
 `RegisterChanges`). Dagda does not read again by itself: only the host knows what it had loaded. A CONTROL object got by id names no head, so its "not here" stays.
-**Next:** `run7g.sh` for all of (c): the put-again pairs, the collector's cases, the question's, the eight `Sooner` node cases and these; then (d) and test 12.
+**Next:** `run7g.sh` (made, with its whole-tree tars, on build node C; needs `run7f.exit`; its header holds the counts expected of six red sets and the green) for all of (c); then (d) and test 12.
+**(c)'s docs are done:** `58e8d0aad` on feature/space-references folds the changelog's 0.10.0 section into 0.9.0 and mends upgrade.md, restore.md, objects.md and CONTRIBUTING.md.
+**For step 6 (layout v20):** `dagda/node.cpp`'s startup WARN and two expectations in `node_seams_test.cpp` still say "0.10.0"; change them there, with the changelog's and upgrade.md's v19 lines.
+**build node C's order, one claim of 2 cores each:** run45b (running), runfound, runbound, run7a, run7b, run7c, run7d, run7e, run7f, run7g, run5cd (which must bring its own CMake lists).
+**Contract 10 drops these forms (feature/bounded-calls, not started, red test first):** `Objects::put_here`, `put_deferred_here` and `ensure_local` without a deadline; `Control::ensure_local(id)` and
+`offer(ids)`. Their descriptions move to the deadline forms, their test uses too (context_after_stop, context_test, sim_store), and objects.md's lines on them go. Still to judge: `Devices::admit_data`
+with no wait given; `cache_local`, `retain_data_here` and `Control::put` work on this node only.
 
 **Every public call bounded by its caller: a breach, in current work** (the maintainer through LDC, 2026-12-26: "That shouldn't be
 possible at all. All calls are bounded as per the laws."). In 0.7.0 `Control::ensure_local` and `offer` take no deadline and ask peers
@@ -1767,6 +1773,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### A founding act asks a voting member to agree the table (Dagda, 2026-12-26)
+The act may run on any node, but Dannan takes proposals only from a space's own nodes. So a node that does not serve the space asks the members that vote, one after another, each given
+its share of the time left. Refusing the act on such a node was the other way; it would make some nodes special and break the act's own promise ("on any node"). Code `67d6ff139`, not run.
 
 ### A blocking call keeps a tenth of its deadline for answering (Dagda, 2026-12-26)
 The blocking forms waited 5 s past the caller's figure for the completion. Without the margin alone, each timeout would race its own answer and lose the evidence
