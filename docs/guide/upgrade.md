@@ -5,21 +5,22 @@ move to 0.9.0 is not made that way: see the next section.
 
 **No test of Dagda's runs two versions together.** What follows is read from the code of both sides.
 Rehearse it on a copy of the cluster first, the way back included.
-The move to 0.9.0 has been rehearsed so with a cluster of three nodes that 0.8.6 wrote, by the steps below: all
-of it was there after the move and more could be written, and the copies put back with 0.8.6 served again.
+The move to an earlier build of 0.9.0, on Dannan 0.15.0, was rehearsed so with a cluster of three nodes that 0.8.6
+wrote, by the steps below: all of it was there after the move and more could be written, and the copies put back with
+0.8.6 served again. It has not been rehearsed on Dannan 0.16.0.
 
 ## The move to 0.9.0 is one way and stops the whole cluster
 
-0.9.0 wraps domain keys only by wrap/2, the post-quantum wrap, and runs on Dannan 0.15.0, whose custody is
-version 2 after `dannan-custody upgrade`. A node on 0.8.x cannot read what 0.9.0 wraps, and 0.9.0 refuses
-wrap/1, so the two do not serve one cluster. Every node stops, is moved, and starts together. None goes
-back to 0.8.x except from its copy, and then all together. 0.10.0, the layout v20, is a second one-way move
-of the same kind.
+0.9.0 wraps domain keys only by wrap/2, the post-quantum wrap, and runs on Dannan 0.16.0, whose custody
+is version 2 after `dannan-custody upgrade` and which speaks wire version 4 alone. A node on 0.8.x
+cannot read what 0.9.0 wraps, and 0.9.0 refuses wrap/1, so the two do not serve one cluster. Every node
+stops, is moved, and starts together. None goes back to 0.8.x except from its copy, and then all
+together.
 
-Dannan's part comes from its own guide, `docs/upgrading.md`, "To 0.15.0", which has the commands. In order,
-for a cluster with custody and certificates:
+Dannan's part comes from its own guide, `docs/upgrading.md`: "To 0.15.0", which has the commands, and
+"To 0.16.0", which is made in the same stop. In order, for a cluster with custody and certificates:
 
-1. **While the cluster still serves:** read each node's clock ceiling with 0.15.0's `dannan-custody ceiling`,
+1. **While the cluster still serves:** read each node's clock ceiling with the new `dannan-custody ceiling`,
    from unpacked packages, and make the new CA with `dannan-ca init`, in a new directory. Do not go on while
    a node answers 3: it would refuse to stamp, and so to commit.
 2. **Stop every node**, and copy each node's whole state directory and its data directories, with the old
@@ -46,7 +47,7 @@ What changes and what does not:
   leave a copy on a node with no claim there, and such a copy is never collected. At its first open on 0.9.0
   each node marks every other member once and makes its own claims on them again, step by step, over restarts
   (@ref registers_claims_owed). That mends the copies that something still claims. Those whose claims were all
-  let go before the move stay until 0.10.0: they take space and nothing else.
+  let go before the move stay: they take space and nothing else.
 - **A register space keeps the rule it was founded with.** One founded before 0.9.0 goes on as
   `later_write_wins`, whatever the options it is opened with now ask for, until the host calls
   `Context::Registers::reform()` for it, once every member is up (@ref registers "Registers", "Spaces

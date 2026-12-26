@@ -245,7 +245,7 @@ claim is released, and one never claimed there answers `kept_referenced`.
 The collector reads claims and the inventories of Dagda's own register and head spaces. A value in a Dannan
 agreement register is opaque bytes to it, even when its acceptor state is kept in Dagda's `DurableStore`, so
 an object an agreement register names is not referenced as far as the collector can tell. Until the host can
-answer for an agreement space itself (planned for 0.10.0), an object named from an agreement register must
+answer for an agreement space itself (planned), an object named from an agreement register must
 also be named from a Dagda register or head space, or be held claimed for as long as it is named.
 
 The case that bites now: release every claim on an object that only an agreement register still names, and

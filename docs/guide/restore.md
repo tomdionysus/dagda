@@ -63,7 +63,7 @@ the history where the number was first used (about 256 commits of that space): a
 other head's links that raised a number the other head's clock already counts is a fork for certain, the
 merge then keeps every register either side holds, for the owner to settle, and the restored node takes a
 new author id. Past that history, and in every other space, the step below is the only guard. The next
-layout, in 0.10.0, lets a peer tell such a commit from the one it holds under the same number.
+layout, v20, lets a peer tell such a commit from the one it holds under the same number.
 
 Three more limits of that rule, until the next layout:
 

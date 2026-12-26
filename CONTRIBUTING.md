@@ -50,7 +50,7 @@ which discipline it follows.
 ## Building and testing
 
 Dagda links an installed Dannan of the pinned minor, at least the pinned patch
-(`find_package(dannan 0.15.0 CONFIG)`; Dannan keeps its ABI across a minor's
+(`find_package(dannan 0.16.0 CONFIG)`; Dannan keeps its ABI across a minor's
 patches, and only within a minor). A dependency is linked, never copied or
 built from its sources inside Dagda's tree (the maintainer, 2026-12-07). On
 Debian 13, install `libdannan-dev` from the stack's apt repository, the newest
