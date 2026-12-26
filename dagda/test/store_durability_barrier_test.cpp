@@ -676,7 +676,9 @@ TEST(StoreDurabilityBarrier, AContractWriteShortOfAMajorityIsNotMet) {
   b.interpose(refuse);
   c.interpose(refuse);
   const auto bytes = pattern(32 * 1024, 95);
-  const auto written = a.api().objects().write(object_id(bytes), bytes, deferred_replicated());
+  auto bounded = deferred_replicated();
+  bounded.deadline = 10s;
+  const auto written = a.api().objects().write(object_id(bytes), bytes, bounded);
   ASSERT_EQ(written.holders(), 1u);
   EXPECT_EQ(written.sought, 2u);
   const auto evidence = a.api().tickets().wait(written.ticket, 10s);

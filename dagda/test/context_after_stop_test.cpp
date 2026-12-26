@@ -102,6 +102,10 @@ TEST(ContextAfterStop, EveryCallOnAStoppedNodeIsRefusedAndNoneCrashes) {
 
   // Objects.
   WriteOptions write;
+  WriteOptions bounded_write;
+  bounded_write.deadline = deadline;
+  ReadOptions bounded_read;
+  bounded_read.deadline = deadline;
   const auto written = on_strand<WriteEvidence>(strand, [&](boost::asio::any_io_executor executor, Context::Objects::WriteDone done) {
     api.objects().write(data, write, deadline, executor, std::move(done));
   });
@@ -114,12 +118,12 @@ TEST(ContextAfterStop, EveryCallOnAStoppedNodeIsRefusedAndNoneCrashes) {
   EXPECT_EQ(read.end, store::ReadEnd::unavailable);
   EXPECT_EQ(api.objects().read(id, {}, deadline).end, store::ReadEnd::unavailable);
   const auto named = on_strand<WriteEvidence>(strand, [&](boost::asio::any_io_executor executor, Context::Objects::WriteDone done) {
-    api.objects().write(id, data, write, executor, std::move(done));
+    api.objects().write(id, data, bounded_write, executor, std::move(done));
   });
   EXPECT_TRUE(named.lost);
   EXPECT_EQ(named.id, id);
-  EXPECT_TRUE(api.objects().write(id, std::span<const uint8_t>(data), write).lost);
-  EXPECT_EQ(api.objects().read(id, ReadOptions{}).end, store::ReadEnd::unavailable);
+  EXPECT_TRUE(api.objects().write(id, std::span<const uint8_t>(data), bounded_write).lost);
+  EXPECT_EQ(api.objects().read(id, bounded_read).end, store::ReadEnd::unavailable);
   EXPECT_FALSE(api.objects().put_here(id, data));
   EXPECT_TRUE(api.objects().put_deferred_here(id, data).lost);
   EXPECT_FALSE(api.objects().put_here(id, data, dannan::sched::FrameType::loader, deadline));
@@ -127,7 +131,7 @@ TEST(ContextAfterStop, EveryCallOnAStoppedNodeIsRefusedAndNoneCrashes) {
   EXPECT_FALSE(api.objects().locally_available(id));
   EXPECT_FALSE(api.objects().cache_local(id, data));
   EXPECT_FALSE(api.objects().hydration_available());
-  EXPECT_FALSE(api.objects().hydrate(id));
+  EXPECT_FALSE(api.objects().hydrate(id, bounded_read));
   EXPECT_FALSE(api.objects().ensure_local(id));
   const auto data_local = on_strand<store::DataLocal>(strand, [&](boost::asio::any_io_executor executor, Context::Objects::LocalDone done) {
     api.objects().ensure_local(id, {}, deadline, executor, std::move(done));

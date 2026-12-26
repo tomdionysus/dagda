@@ -134,6 +134,7 @@ class DagdaStore final : public harness::Store {
     dagda::WriteOptions write;
     write.ack_level = dagda::Durability::persisted;
     write.frame = frame_of(frame);
+    write.deadline = 30min;
     return api(node).objects().write(object_of(id), data, write).met;
   }
 
@@ -143,6 +144,7 @@ class DagdaStore final : public harness::Store {
       _write.ack_level = dagda::Durability::persisted;
       _write.deferred = true;
       _write.frame = frame_of(frame);
+      _write.deadline = 30min;
     }
     bool extent(const harness::Id& id, std::span<const uint8_t> data) override {
       const auto written = _api.objects().write(object_of(id), data, _write);
@@ -349,6 +351,7 @@ class DagdaRepairNode final : public harness::RepairNode {
     dagda::WriteOptions write;
     write.ack_level = dagda::Durability::persisted;
     write.frame = dannan::sched::FrameType::loader;
+    write.deadline = 30min;
     if (!_node->api().objects().write(id, data, write).met) return std::nullopt;
     harness::Id out;
     std::copy(id.bytes.begin(), id.bytes.end(), out.bytes.begin());

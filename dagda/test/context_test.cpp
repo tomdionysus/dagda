@@ -210,13 +210,18 @@ TEST(Context, EachNounCompletesOnTheCallersStrandOnATwoNodeCluster) {
   // Arguments a contract refuses: no deadline, a dot with no sequence.
   EXPECT_THROW(a.api().objects().remove({id}, {}, {}, std::chrono::milliseconds(0)), std::invalid_argument);
   EXPECT_THROW(a.api().objects().read(id, {}, std::chrono::milliseconds(0)), std::invalid_argument);
+  // The calls that take their deadline in the options refuse none as the others do: no call is without one.
+  EXPECT_THROW((void)a.api().objects().write(id, std::span<const uint8_t>(data), write), std::invalid_argument);
+  EXPECT_THROW(a.api().objects().write(id, store::Bytes(data.begin(), data.end()), write, strand, [](WriteEvidence) {}), std::invalid_argument);
+  EXPECT_THROW((void)a.api().objects().read(id, ReadOptions{}), std::invalid_argument);
+  EXPECT_THROW((void)a.api().objects().hydrate(id, ReadOptions{}), std::invalid_argument);
   EXPECT_THROW(a.api().claims().retain(contract::RetentionClass::data, {id}, {a.id(), 0}, {}, deadline), std::invalid_argument);
 }
 
 // Contract version 2's object forms, Macha's (the maintainer, 2026-11-14, the route: Context
 // serves every store call Macha makes, with Macha's semantics): a write naming its
 // id, hashed once; a blocking read and write on the caller's own thread, no worker
-// hop, with no deadline of their own unless the options name one; and one wait over
+// hop, their deadline in the options and never without one; and one wait over
 // many tickets, one barrier a place.
 TEST(Context, VersionTwoServesMachasObjectForms) {
   Cluster cluster;
@@ -244,6 +249,7 @@ TEST(Context, VersionTwoServesMachasObjectForms) {
   const auto id = store::object_id(data);
   WriteOptions write;
   write.ack_level = Durability::replicated;
+  write.deadline = std::chrono::seconds(10);
   const auto written = a.api().objects().write(id, std::span<const uint8_t>(data), write);
   EXPECT_EQ(written.id, id);
   EXPECT_TRUE(written.met);
@@ -254,7 +260,9 @@ TEST(Context, VersionTwoServesMachasObjectForms) {
     std::lock_guard lock(stages->mutex);
     stages->on.clear();
   }
-  const auto read = a.api().objects().read(id, ReadOptions{});
+  ReadOptions reading;
+  reading.deadline = std::chrono::seconds(10);
+  const auto read = a.api().objects().read(id, reading);
   ASSERT_NE(read.object, nullptr);
   EXPECT_EQ(read.end, store::ReadEnd::served);
   {
@@ -412,6 +420,7 @@ TEST(Context, VersionTwoGivesTheLogicalCapacityAsMachasStatfs) {
   const auto data = test::numbered(70);
   WriteOptions write;
   write.ack_level = Durability::replicated;
+  write.deadline = std::chrono::seconds(10);
   ASSERT_TRUE(a.api().objects().write(store::object_id(data), std::span<const uint8_t>(data), write).met);
 
   // Two domains of one pool each at two replicas: one pool's worth of logical space.
