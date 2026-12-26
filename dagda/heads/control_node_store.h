@@ -14,6 +14,7 @@
 
 #include "dagda/export.h"
 #include "dagda/heads/tree.h"
+#include "dagda/ledger/holds.h"
 #include "dagda/store/control_objects.h"
 #include "dagda/store/local_store.h"
 #include "dannan/sched/work.h"
@@ -38,8 +39,11 @@ class DAGDA_EXPORT ControlTreeNodeStore final : public TreeNodeStore {
   }
   // A commit writes each new node on this node alone; a root is committed once
   // this node holds every node it addresses. The peers are sent them afterwards.
-  static ControlTreeNodeStore for_commit(store::LocalStore& control, store::ControlObjectSource& source) {
-    return ControlTreeNodeStore(control, source, Mode::commit);
+  // `hold`: takes each node before it is asked whether it is here, so none the tree
+  // uses again is swept before the commit claims it. None: an offline tool's, with no
+  // sweep beside it. Outlives this.
+  static ControlTreeNodeStore for_commit(store::LocalStore& control, store::ControlObjectSource& source, ledger::Hold* hold = nullptr) {
+    return ControlTreeNodeStore(control, source, Mode::commit, hold);
   }
   // Replay writes every node it is given: content addressing makes a locally
   // rebuilt node identical to the committed one.
@@ -62,11 +66,13 @@ class DAGDA_EXPORT ControlTreeNodeStore final : public TreeNodeStore {
 
  private:
   enum class Mode : uint8_t { read, commit, replay };
-  ControlTreeNodeStore(store::LocalStore& control, store::ControlObjectSource& source, Mode mode) : _control(control), _source(source), _mode(mode) {}
+  ControlTreeNodeStore(store::LocalStore& control, store::ControlObjectSource& source, Mode mode, ledger::Hold* hold = nullptr)
+      : _control(control), _source(source), _mode(mode), _hold(hold) {}
 
   store::LocalStore& _control;
   store::ControlObjectSource& _source;
   Mode _mode;
+  ledger::Hold* _hold;
   std::vector<ObjectId> _written;
 };
 

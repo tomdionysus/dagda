@@ -68,6 +68,7 @@ add_executable(dagda_tests
   ledger_claim_walk_test.cpp
   ledger_collector_test.cpp
   ledger_held_ledger_test.cpp
+  ledger_holds_test.cpp
   ledger_horizon_builder_test.cpp
   ledger_object_trie_test.cpp
   ledger_claim_debts_test.cpp

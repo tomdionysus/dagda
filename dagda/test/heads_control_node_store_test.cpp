@@ -104,6 +104,31 @@ TEST(HeadsControlNodeStore, ACommitHoldsEveryNodeItsRootNamesAndWritesOnlyWhatIs
   EXPECT_EQ(again.written().size(), tree.stats(tree.build(entries, again), again).depth);
 }
 
+// Forced test 11f: a node used again is held before it is asked for, and one a sweep has marked is
+// written again, never taken for held.
+TEST(HeadsControlNodeStore, ACommitHoldsEachNodeBeforeItAsksWhetherItIsHere) {
+  Bed bed;
+  const auto tree = neutral_tree();
+  const auto entries = shaped_entries(2, 4);
+  auto first = ControlTreeNodeStore::for_commit(*bed.control, bed.peers);
+  const auto root = tree.build(entries, first);
+  const auto nodes = first.written();
+  ASSERT_GT(nodes.size(), 1u);
+
+  store::ClaimLocks locks;
+  ledger::Holds holds(locks);
+  {
+    ledger::Hold hold(holds);
+    auto again = ControlTreeNodeStore::for_commit(*bed.control, bed.peers, &hold);
+    const auto going = locks.deletion(root, [&] { return holds.held(root); });
+    ASSERT_FALSE(going.claimed());
+    EXPECT_EQ(tree.build(entries, again), root);
+    EXPECT_EQ(again.written(), std::vector<ObjectId>{root});
+    for (const auto& id : nodes) EXPECT_TRUE(holds.held(id));
+  }
+  for (const auto& id : nodes) EXPECT_FALSE(holds.held(id));
+}
+
 TEST(HeadsControlNodeStore, ACommitThatCannotHoldANodeThrowsSoNoRootIsPublished) {
   test::StoreBed bed;
   auto options = store::LocalStoreOptions::loose_only(16);

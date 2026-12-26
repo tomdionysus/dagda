@@ -54,6 +54,7 @@ add_library(dagda SHARED
   ledger/claim_walk.cpp
   ledger/collector.cpp
   ledger/held_ledger.cpp
+  ledger/holds.cpp
   ledger/node_horizon_builder.cpp
   ledger/object_trie.cpp
   ledger/claim_debts.cpp

@@ -67,6 +67,9 @@ struct DAGDA_EXPORT CollectorOptions : CollectorBudgets {
   std::function<bool(const store::ObjectId&)> data_sweepable;
   // The same for the CONTROL sweep.
   std::function<bool(const store::ObjectId&)> control_sweepable;
+  // Whether a running operation of this node holds the object (Holds::held): kept while it does,
+  // and its wait starts again after. Asked by both sweeps, under the id's claim stripe at a delete.
+  std::function<bool(const store::ObjectId&)> held_here;
 };
 
 // What the collector runs on, each one per node and injected.

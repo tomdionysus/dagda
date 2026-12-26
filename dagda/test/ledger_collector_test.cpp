@@ -31,11 +31,13 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "dagda/ledger/collector.h"
+#include "dagda/ledger/holds.h"
 #include "dagda/ledger/owed_copies.h"
 #include "dagda/ledger/retention.h"
 #include "dagda/ledger/retention_ledger.h"
@@ -91,6 +93,8 @@ struct GcBed {
   std::unique_ptr<store::LocalStore> control_store;
   std::unique_ptr<RetentionStore> retention;
   std::unique_ptr<RetentionLedger> ledger;
+  // What this node's running operations hold.
+  std::unique_ptr<Holds> holds;
   std::unique_ptr<UnreferencedSince> data_seen;
   std::unique_ptr<UnreferencedSince> control_seen;
   test::TestProvider provider;
@@ -116,9 +120,11 @@ struct GcBed {
     control_seen =
         std::make_unique<UnreferencedSince>(state / "retention" / "unreferenced-control.bin", bed.node_local, test::quiet_logger(), bed.ports.files());
     owed = std::make_unique<OwedCopies>(state / "owed-copies.bin", bed.node_local, test::quiet_logger(), bed.ports.files());
+    holds = std::make_unique<Holds>(pool->claim_locks());
     CollectorOptions options;
     options.garbage_grace = 1h;
     options.retry_window = 1s;
+    options.held_here = [this](const ObjectId& id) { return holds->held(id); };
     options.before_control_removal = [this](const ObjectId& id) {
       if (before_removal) before_removal(id);
     };
@@ -515,6 +521,63 @@ TEST(LedgerCollector, TombstoneCollectionHandsItsDecisionsToTheOwner) {
   EXPECT_FALSE(gc.pool->has(matured));
   EXPECT_TRUE(gc.pool->has(fresh));
   EXPECT_TRUE(gc.pool->has(unstamped));
+}
+
+// A running operation's hold keeps a DATA object past its grace, and the wait starts again when the
+// hold ends.
+TEST(LedgerCollector, AHeldDataObjectIsKeptAndWaitsItsWholeGraceOnceLetGo) {
+  GcBed gc;
+  const auto held = gc.put_old(1);
+  const auto loose = gc.put_old(2);
+  gc.provider.answer.complete = true;
+  gc.provider.head = head_of(1);
+  gc.provider.heads[head_of(1)] = complete_release({});
+  (void)gc.pass();
+  (void)gc.pass();
+  std::optional<Hold> hold(std::in_place, *gc.holds);
+  EXPECT_TRUE(hold->add(std::vector<ObjectId>{held}).empty());
+  gc.bed.wall.advance(61min);
+  (void)gc.pass();
+  EXPECT_TRUE(gc.pool->has(held));
+  EXPECT_FALSE(gc.pool->has(loose));
+  hold.reset();
+  (void)gc.pass();
+  EXPECT_TRUE(gc.pool->has(held));
+  gc.bed.wall.advance(61min);
+  (void)gc.pass();
+  EXPECT_FALSE(gc.pool->has(held));
+}
+
+// The same for CONTROL: held, it outlives every epoch, and what was counted of its wait is dropped.
+TEST(LedgerCollector, AHeldControlObjectIsKeptThroughEveryEpochUntilItIsLetGo) {
+  GcBed gc;
+  gc.provider.epoch = contract::ControlEpoch{1, gc.bed.time.now()};
+  const auto bytes = pattern(4096 + 41);
+  const auto id = store::object_id(bytes);
+  ASSERT_TRUE(gc.control_store->put(id, bytes));
+  const std::vector<ObjectId> no_live;
+  std::optional<Hold> hold(std::in_place, *gc.holds);
+  EXPECT_TRUE(hold->add(std::vector<ObjectId>{id}).empty());
+  const auto epochs = [&](uint64_t from, uint64_t to) {
+    for (uint64_t epoch = from; epoch <= to; ++epoch) {
+      gc.provider.epoch = contract::ControlEpoch{epoch, gc.bed.time.now()};
+      gc.bed.time.advance(5ms);
+      gc.bed.wall.advance(5ms);
+      for (int i = 0; i < 4; ++i) (void)gc.collector->control_gc_step(no_live, 0ms, 64, nullptr, gc.bed.wall.unix_ms());
+    }
+  };
+  epochs(2, 5);
+  EXPECT_TRUE(gc.control_store->has(id));
+
+  // Seen unreferenced before it was held: the sweep that finds the hold forgets it.
+  (void)gc.control_seen->matured(id, gc.bed.wall.unix_ms(), 1h);
+  gc.bed.wall.advance(61min);
+  for (int i = 0; i < 4; ++i) (void)gc.collector->control_gc_step(no_live, 1h, 64, gc.control_seen.get(), gc.bed.wall.unix_ms());
+  EXPECT_FALSE(gc.control_seen->matured(id, gc.bed.wall.unix_ms(), 1h));
+
+  hold.reset();
+  epochs(6, 8);
+  EXPECT_FALSE(gc.control_store->has(id));
 }
 
 // Macha (test_hydration_catalogue.cpp): CONTROL publication is data before
