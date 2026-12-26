@@ -17,14 +17,17 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "dagda/context.h"
+#include "dagda/heads/control_node_store.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
 #include "dagda/node.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads.h"
+#include "dagda/test/fixtures/heads_merge.h"
 #include "dagda/test/fixtures/heads_space.h"
 #include "dagda/test/fixtures/store.h"
 #include "dagda/test/fixtures/tree.h"
@@ -59,8 +62,7 @@ struct Bed {
   }
 };
 
-heads::SpaceId open_space(ClusterNode& node) {
-  auto spec = test::founded_spec(space_name);
+heads::SpaceId open_space(ClusterNode& node, heads::SpaceSpec spec = test::founded_spec(space_name)) {
   spec.values_say_references = true;
   const auto opened = node.api().heads().open(std::move(spec), call_deadline);
   EXPECT_TRUE(opened.opened) << opened.why;
@@ -117,6 +119,17 @@ std::vector<store::ObjectId> tree_nodes(ClusterNode& node, const heads::SpaceId&
   }
   space->spec().tree->collect_nodes(*space->fields(*view).root, *space->reader(), out);
   return out;
+}
+
+std::string status_text(ClusterNode& node, const std::string& name) {
+  node.dagda_node().publish_status();
+  const auto snapshot = node.context().status().snapshot();
+  const auto found = snapshot.values.find(name);
+  if (found == snapshot.values.end()) {
+    ADD_FAILURE() << name << " not published";
+    return {};
+  }
+  return std::get<std::string>(found->second);
 }
 
 // The passes that build the inventory and first see what is unreferenced.
@@ -250,6 +263,64 @@ void a_named_control_object(size_t others) {
 }
 TEST(NodeDeclaredSpaces, AControlObjectNamedInTheLeafStaysWhileNamed) { a_named_control_object(0); }
 TEST(NodeDeclaredSpaces, AControlObjectNamedInAChildRecordStaysWhileNamed) { a_named_control_object(600); }
+
+// Forced test 6: a merge brings a value that cannot say all it references from a side that had not
+// heard of the declaration. While it stands nothing the space claims goes, and Status names its key;
+// written again, what nothing names goes.
+TEST(NodeDeclaredSpaces, NothingGoesWhileAMergedValueCannotSayAll) {
+  Bed bed;
+  auto options = bed.options();
+  options.exchange.write_copies = 1;
+  options.exchange.view_ttl = 0ms;
+  auto& a = bed.cluster.add("a", std::move(options));
+  a.start();
+  const auto space = open_space(a, test::reconciling_spec(space_name));
+  auto* opened = a.dagda_node().spaces()->find(space);
+  // Stamped, as a merge reads who wrote what.
+  const auto write = [&](const std::string& key, std::vector<test::NeutralRef> refs) {
+    const auto change = test::stamped_mutation([key, refs = std::move(refs)](test::NeutralEditing& editing) {
+      auto item = test::make_group(1);
+      item.refs = refs;
+      editing.delta.upsert_keys[key] = item;
+    });
+    const auto evidence = a.api().heads().mutate_delta(space, change, call_deadline);
+    EXPECT_TRUE(evidence.finished) << evidence.why;
+  };
+  const auto dropped = data_object(a, 51);
+  const auto index = control_object(a, 52);
+  auto second = ref_to(index, true);
+  second.start = 1;
+  write("k", {ref_to(dropped), second});
+  write("k", {});
+  const auto before = opened->replica().committed();
+  ASSERT_TRUE(declare(a, space));
+
+  auto unsaid = test::make_group(2);
+  unsaid.refs.clear();
+  unsaid.weight |= test::unsaid_bit;
+  auto nodes = heads::ControlTreeNodeStore::for_commit(a.control(), a.store());
+  const auto branch =
+      test::neutral_branch(before, test::neutral_head_from(before.payload), heads::Dot{dannan::identity::NodeId::random(), 1}, {{"m", unsaid}}, {}, nodes);
+  ASSERT_TRUE(opened->replica().store_commit(branch.record));
+  ASSERT_TRUE(opened->accept(heads::Acceptance{branch.record.generation, branch.record.hash, 1, {a.id()}}));
+  ASSERT_EQ(opened->usable_heads().size(), 2u) << "no merge to make, so nothing is tested";
+  ASSERT_TRUE(a.api().heads().read(space, HeadRead::converged, call_deadline).finished);
+  ASSERT_EQ(opened->usable_heads().size(), 1u) << "not merged: two heads hold everything of themselves";
+  ASSERT_TRUE(opened->fields(*opened->current()).values_say_references);
+
+  collect(a, bed.wall);
+  EXPECT_TRUE(a.claims().retained(RetentionClass::data, dropped));
+  EXPECT_TRUE(a.data().has(dropped)) << "collected while a value may name it unsaid";
+  EXPECT_TRUE(a.control().has(index)) << "collected while a value may name it unsaid";
+  EXPECT_EQ(status_text(a, "dagda.gc.values_unsaid"), space_name + ":m");
+
+  write("m", {});
+  collect(a, bed.wall);
+  EXPECT_FALSE(a.data().has(dropped));
+  EXPECT_FALSE(a.control().has(index));
+  EXPECT_EQ(status_text(a, "dagda.gc.values_unsaid"), "");
+  a.stop();
+}
 
 // With no owner, nothing says a CONTROL object no claim was ever released for is not an owner's yet to
 // come: a host's own put, and what an undeclared space claims, stay whatever a declared space frees.
