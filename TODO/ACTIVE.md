@@ -30,8 +30,14 @@ in turn. The new line has a deadline form of both, every peer asked at once, but
   and so `ClassedObjects::write` through `ClassedWrite::options`.
 - The deadline starts late: the asynchronous `ensure_control_local`, `offer_control` and `send_copies` (`copies`, `control_copies`) pass a
   duration to a store worker, so the wait in the queue is not counted. DATA `ensure_local` does it right (an end time taken first).
-- To check: `write` and `read` asynchronous, the store's other `submit` places, the domains part of `context_v10.h`, and whether a caller
-  can end a call early (only the node's stop is known to).
+- The same in asynchronous `write` and `read`: the options' deadline starts when a worker takes the job. And in all of them, DATA
+  `ensure_local` included, nothing answers at the deadline while every worker is busy: the answer waits for one to come free.
+- To check: the domains part of `context_v10.h`, and whether a caller can end a call early (only the node's stop is known to).
+Answered to LDC at 22:02Z. Branch `feature/bounded-calls` (build/wt-boundcalls, off `faed18cb9`, local): the red tests are being written.
+The mend proposed: one way to queue a call with its end time and a timer; whichever of worker and timer takes the call first answers it,
+so a call the timer took never began and its answer can say so (a write: refused, nowhere written); one begun gets only what is left.
+The red cases hold the store's one worker with a call whose peer never answers, and want the queued call answered while it is held:
+no measured times. One case for each asynchronous form.
 Mend, red first: a call queued behind busy workers answers by its deadline (stepped clock); a deadline of zero is refused by name. In
 contract 10 the forms without a deadline go; hosts are told with the header's fourth revision. Beside step 7 (b), on its own branch.
 
