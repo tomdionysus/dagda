@@ -1613,6 +1613,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+### Whether a value says all is read from its record, not asked of the typed value (Dagda, 2026-12-26)
+`TreeRecordShape::says_all`, true unless a codec sets it. Why: a space holds only the untyped `TreeShape`, and what matters is what
+the stored bytes can say, also for a value an older build wrote. Where each refusal stands is in the reachability design.
+
 ### The administrators' adapter is in the one release; collection is continuous (through LDC, 2026-12-26)
 "Include them" (the maintainer): Dannan's admin kit, page base and `UserStore` are in the one release, so the adapter (entry 135)
 is too, after step 7 as before. LDC: collection running "continuously, in bounded pieces" is an explicit tested property of step 7,

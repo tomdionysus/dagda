@@ -53,8 +53,17 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
   - Dagda enforces, never the codec. In a mutation: off to on needs the option and no key that cannot say all; on to off is refused.
     In a merge: on if either parent is on; a merge whose result says off is refused as the owner's fault. At open and on accepting a
     peer's head: a head that is on, without the option, is refused by name.
+  - How (settled from the code, 2026-12-26, not written yet): the mutation's check stands in `Space::commit_attempts` after `apply`, on
+    the next state's fields, and throws `std::runtime_error` (never retried). The keys come from a new `TreeShape::first_unsaid(before,
+    after, store, pause)`: with no `before`, every leaf; with one, `diff_nodes`' added leaves, passing over a record whose bytes a removed
+    leaf held (it came by a merge, not by this commit). Merge: in `Exchange::reconcile` beside the check of `merge_parents`. A peer's
+    head: first in `Space::admit`, before its early return. Open: the constructor, every usable head. Founding a head that is on without
+    the option is refused too, at both founding places (`exchange.cpp` 1504, `spaces.cpp` 335).
+  - Red tests go in a new `dagda/test/heads_declaration_test.cpp` over `SpaceBed`: the neutral head's note "declared" is the flag, and the
+    top bit of `NeutralItem::weight` marks an item that cannot say all.
   - A register space says true by construction and keeps `RegisterReachability`; the new provider takes every other declared space.
-- **A value may say that it cannot name everything.** `TreeValues` gains `says_all(value)`, true unless overridden. Turning
+- **A value may say that it cannot name everything.** `TreeRecordShape` gains, last, `bool says_all = true` (2026-12-26, in place of
+  `TreeValues::says_all(value)`: Dagda holds only the untyped shape, and the answer must come from the stored bytes). Turning
   the head on is refused, naming the first such key. After it is on, a commit that writes such a value is refused; one that
   arrives by a merge is not (a merge never fails for its data), and while any standing head holds one the space counts as
   undeclared: all it claims stays pinned, its status names the key, and rewriting the value ends that. The answer is kept
