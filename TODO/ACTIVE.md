@@ -33,7 +33,9 @@ in turn. The new line has a deadline form of both, every peer asked at once, but
 - The same in asynchronous `write` and `read`: the options' deadline starts when a worker takes the job. And in all of them, DATA
   `ensure_local` included, nothing answers at the deadline while every worker is busy: the answer waits for one to come free.
 - To check: the domains part of `context_v10.h`, and whether a caller can end a call early (only the node's stop is known to).
-Answered to LDC at 22:02Z. Branch `feature/bounded-calls` (build/wt-boundcalls, off `faed18cb9`, local): the red tests are being written.
+Answered to LDC at 22:02Z. Branch `feature/bounded-calls` (build/wt-boundcalls, off `faed18cb9`, local): eleven red cases in
+`store_call_bound_test.cpp` (`53182f532`), not compiled. Found while writing them: a call still queued as the store goes is dropped and
+never answered (`worker_loop`), though the header says a call in flight at stop is answered; the mend answers it, with its own red case.
 The mend proposed: one way to queue a call with its end time and a timer; whichever of worker and timer takes the call first answers it,
 so a call the timer took never began and its answer can say so (a write: refused, nowhere written); one begun gets only what is left.
 The red cases hold the store's one worker with a call whose peer never answers, and want the queued call answered while it is held:
