@@ -406,6 +406,10 @@ class DAGDA_EXPORT Exchange {
   /// active peer is asked at once whether it does, then those that do in turn, each step within survey_call. A record
   /// whose hash does not hold over its fields is passed over. None where no peer gave it. Throws only what `pause` throws.
   std::optional<Record> fetch_record(const Hash256& hash, dannan::sched::FrameType frame, const TreePause& pause = {});
+  /// What each active peer that answered says of the authors it made for this space (Replica::own_authors), every one
+  /// asked at once and given survey_call. A peer that fails, does not have the space open or is of a build that does
+  /// not know the question is left out, and so is this node. Throws only what `pause` throws.
+  std::vector<Replica::OwnAuthors> peer_authors(dannan::sched::FrameType frame, const TreePause& pause = {});
   /// Expires what was set aside past the grace, then re-roots history past the thresholds.
   /// Under the space's mutation lock, so a commit waits for it.
   void truncate_history(size_t record_threshold, uint64_t byte_threshold);

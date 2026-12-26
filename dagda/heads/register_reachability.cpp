@@ -224,9 +224,41 @@ std::optional<std::string> RegisterReachability::unsaid_key(const Space& space, 
   return key;
 }
 
+void RegisterReachability::ask_authors(const SpaceId& id, Space& space, const std::function<void()>& pause) {
+  bool unread = false;
+  std::set<NodeId> listed;
+  for (const auto& head : space.usable_heads()) {
+    if (head.generation < 2) continue;
+    try {
+      for (const auto& [author, sequence] : space.fields(viewed(space, head)).clock) listed.insert(author);
+    } catch (const contract::MaintenanceStopping&) {
+      throw;
+    } catch (const std::exception&) {
+      unread = true;
+    }
+  }
+  for (const auto& author : space.replica().own_authors().own) listed.erase(author);
+  const auto unknown = [&] {
+    return std::any_of(listed.begin(), listed.end(), [&](const NodeId& author) { return !_proven.contains(author) && !_known_nodes.contains(author); });
+  };
+  auto* exchange = _spaces->exchange(id);
+  if (exchange && unknown())
+    for (const auto& answer : exchange->peer_authors(dannan::sched::FrameType::speculative, pause)) {
+      // Of what a peer says, only the authors listed here are of use, so the set grows no further than the clocks.
+      for (const auto& author : answer.own)
+        if (listed.contains(author)) _proven.insert(author);
+      if (answer.node) _known_nodes.insert(*answer.node);
+    }
+  if (unread || unknown()) {
+    _unread.insert(id);
+  } else {
+    _unread.erase(id);
+  }
+}
+
 void RegisterReachability::prove(const Open& entry, Space& space, const std::function<void()>& pause) {
-  // A declared space's values are an owner's own and name no writer.
-  if (!entry.map) return;
+  // A declared space's values are an owner's own and name no writer, so its authors' makers are asked.
+  if (!entry.map) return ask_authors(entry.id, space, pause);
   const auto here = space.replica().own_authors().own;
   const auto nodes = space.reader();
   // An author known for a node's stays withheld whatever is proven.

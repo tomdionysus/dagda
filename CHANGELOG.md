@@ -173,7 +173,12 @@ Added:
   more are then released, as a register space's are, and no owner need be registered. A value that cannot say all it
   references is refused at the commit; where a merge brings one, nothing that space claimed is released until the
   value is written again, and Status names it in `dagda.gc.values_unsaid` as `<space>:<key>`
-  (docs/guide/registers.md).
+  (docs/guide/registers.md). What a head names beside its tree, the owner's codec lists in full in
+  `HeadFields::named_data` and `named_control`; what it leaves out is collected.
+- **A node says which authors it made for a space.** A declared space's commits name no writer, so a node asks its
+  peers which of the space's authors are their own (two new messages, `dagda/heads/get_authors` and
+  `dagda/heads/authors_reply`), and keeps the answers over a restart. What a peer released is collected here once it
+  has answered; a peer that left for good before it was asked, or that lost its author record, leaves its garbage.
 - **With no owner, CONTROL released here is swept.** It was never swept without one. An object no claim was released
   for stays, as with DATA.
 - **A lease answer says how it settled, and names what it proposed** (contract version 9). `lease::Acquisition`

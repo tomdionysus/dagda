@@ -657,6 +657,30 @@ std::optional<Record> Exchange::fetch_record(const Hash256& hash, FrameType fram
   return std::nullopt;
 }
 
+std::vector<Replica::OwnAuthors> Exchange::peer_authors(FrameType frame, const TreePause& pause) {
+  const auto passed_over = [&](const Peer& peer, const std::exception& error) { _logger.debug("authors from " + peer.host + ": " + error.what()); };
+  if (pause) pause();
+  std::vector<std::pair<Peer, PendingCall>> asked;
+  for (const auto& peer : _context.nodes().active()) {
+    if (peer.id == self()) continue;
+    try {
+      asked.emplace_back(peer, start_call(peer, _options.types.get_authors, addressed({}), frame, _options.survey_call));
+    } catch (const std::exception& error) {
+      passed_over(peer, error);
+    }
+  }
+  std::vector<Replica::OwnAuthors> answers;
+  for (auto& [peer, pending] : asked) {
+    try {
+      const auto reply = reply_of(wait_call(pending));
+      if (reply.type == _options.types.authors_reply) answers.push_back(message::decode_authors(reply.payload));
+    } catch (const std::exception& error) {
+      passed_over(peer, error);
+    }
+  }
+  return answers;
+}
+
 bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause) {
   auto& local = _space->replica();
   if (owner.id == self()) return local.history_contains(target);

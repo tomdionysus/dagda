@@ -53,7 +53,11 @@ they reference (`HeadFields::values_say_references`) feeds the collector in the 
 beside it, which the owner's codec must list in full (`HeadFields::named_data`, `named_control`). A commit that
 would write a value which cannot say all is refused there, but a merge may bring one from a node that had not yet
 heard of the declaration. While it stands, no claim of that space is released, and Status names the space and the
-value's key in `dagda.gc.values_unsaid`; write the value again and collection goes on. With no owner registered, the DATA
+value's key in `dagda.gc.values_unsaid`; write the value again and collection goes on. Its values name no writer, so
+this node asks each member it can reach which of the space's authors are that member's own, keeps the answers over a
+restart, and asks again while one is not known. A member answers for itself alone: what one released stays on the
+others until it has been asked once, and for good where it left before that or its author record was lost. A member
+of a build before 0.9.0 does not know the question. With no owner registered, the DATA
 and CONTROL sweeps free only an object claimed on this node whose claims are all released, never one this
 node never claimed. With an owner, the tree nodes of a head the space
 has superseded go once the grace has run, so a read of an old head (`get_at`) may find its

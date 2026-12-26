@@ -394,8 +394,8 @@ Exchange* Spaces::addressed_to(const std::optional<SpaceId>& space) const {
 
 void Spaces::bind_routes() {
   const auto& n = _services.exchange.types;
-  _bound = {n.put_history_entry, n.put_commit,   n.accept_commit, n.get_history_entry, n.has_history_entry, n.get_heads, n.get_history_record, n.get_committed,
-            n.get_current,       n.get_identity, n.notice};
+  _bound = {n.put_history_entry,  n.put_commit,    n.accept_commit, n.get_history_entry, n.has_history_entry, n.get_heads,
+            n.get_history_record, n.get_committed, n.get_current,   n.get_identity,      n.get_authors,       n.notice};
   for (const auto type : _bound) {
     const bool deferred = type == n.put_history_entry || type == n.put_commit || type == n.accept_commit;
     _services.context.routes().bind_deferred(type, [this, deferred](const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame,
@@ -490,6 +490,7 @@ dannan::net::Handled Spaces::handle(const dannan::membership::NodeRecord& peer, 
   // R11: the committed identity. Macha's case compares it with current_identity(), equal
   // unless a journal is mid-replay.
   if (type == n.get_identity) return Handled::processed(Message{n.identity_reply, message::encode_identity(replica.committed_identity()), {}});
+  if (type == n.get_authors) return Handled::processed(Message{n.authors_reply, message::encode_authors(replica.own_authors()), {}});
   return Handled::unrecognised();
 }
 

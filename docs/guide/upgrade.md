@@ -41,7 +41,8 @@ What changes and what does not:
 - **Objects, claims and registers are served as they were**, on the same layout, v19.
 - **Garbage from before the move goes late, and some of it stays.** What a register dropped before the move is
   collected on a node only once the author that claimed it is known there to be a space's own, which for a
-  peer's author is once that peer has committed again (@ref registers "Registers"). 0.8.x could also
+  peer's author is once that peer has committed again, or in a space of the host's own that declares its
+  references, once that peer has been asked (@ref registers "Registers"). 0.8.x could also
   leave a copy on a node with no claim there, and such a copy is never collected. At its first open on 0.9.0
   each node marks every other member once and makes its own claims on them again, step by step, over restarts
   (@ref registers_claims_owed). That mends the copies that something still claims. Those whose claims were all
