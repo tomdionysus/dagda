@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 22:05Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 22:20Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -73,20 +73,20 @@ never shuts the collector's gates, and dropping one lets what it kept go in a qu
 (`NodeDeclaredSpaces.WhatAMergeBringsStaysThoughItsHeadIsReplacedMeanwhile`), `7cb95391b` the code: `Exchange::reconcile` holds both heads
 until the merge is published or given up, and a sweep reads heads and holds as one (`Space::kept`; no forced test, a race with no seam).
 Twelve red cases, in `run7e.sh`, made and on build node C with its six trees (checksums match). A commit needs no hold on its parent: the replica refuses one whose parent no longer stands
-(`parent_passed`). (b) a commit's hold until it can no longer land, and an object loose, packed or not reached (8, 11d). Proposed, not
-written: from its claim on, a commit is safe by the claim, whose dot no head covers yet; the gap is before it, from the host's put to
-the claim. So the host's hold is shared: the mutation keeps a share of it from the call until it has landed or can no longer land,
-and the caller dropping its own handle on a timeout ends nothing. Read 2026-12-26 (nothing run):
-- `Context::Heads::commit` queues one job on the spaces' thread (`run_on_spaces`), and the job runs `Space::mutate` to its end whatever
-  the caller's deadline did. So a share of the hold kept in that job lives exactly until the commit landed or can no longer land;
-  a job never begun (answered late, or the stop) drops it. `Space` itself needs no change.
-- `ledger::Hold` stays single owner: only the host adds ids, the job holds a `shared_ptr` and touches none. The host's noun joins it
-  with the `HeadHold` of the head it was opened on; that noun is an argument of `mutate`/`mutate_delta`, not left to the factory's captures.
-- Age: a put, loose or packed, restarts it (`LocalStore::touch`, `remove_if_older_than`), so the whole grace after a put again is
-  already so for both. The sooner window of (c) must compare that age with when the claim ended: put again since, the whole grace.
-- To check when writing: that a put of bytes already held does touch the packed copy (`put_impl`), and the node the put did not reach.
-Then (c) a member's answer counting its holds, with the
-sooner window; (d) the host's noun in the header's fourth revision. (b) to (d) need a run script of their own.
+(`parent_passed`). (b) a commit's hold until it can no longer land (8, 11d): written, not
+compiled. `abd8eacdc` is the red commit (two cases, `NodeDeclaredSpaces.WhatAWriterHoldsIsThereForItsCommit` and
+`ACommitPastItsDeadlineKeepsItsCallersHold`), `68f5e3b9b` the hold's own adds (the first case passes, the second still fails), `1cb302279`
+the commit's share. As written:
+- `heads::OperationHold` (`heads/operation_hold.h`) joins the `HeadHold` of the head it was opened on with a `ledger::Hold` for what is
+  added. `Context::Heads::hold(space, view)` opens one, or says why not ("read again"); it is the last argument of `mutate`/`mutate_delta`.
+- The job on the spaces' thread keeps a share, so it ends when the commit landed or can no longer land; a job never begun drops it.
+- `Node`'s `Holds` is shared, so a host's hold may end after the node; adding to one after the stop is not allowed, and is documented so.
+- The late case drives the collector alone: a whole pass truncates histories, which waits for the commit it stops half way.
+- `6630cc437` moved `HeldHeads`/`HeadHold` out of `SpaceView`, where they could not compile; run7e's trees were mended and resent.
+Still owed in (b): put again after the replacement with no hold, kept for the whole grace, loose, packed and on a node the put did not reach.
+By reading, the first two hold already (`put_impl` renews both ages), so those cases pass by nature; the third is not settled.
+Then (c) a member's answer counting its holds, with the sooner window, which must compare an object's age with when the claim ended (put
+again since: the whole grace); (d) the hold in the header's fourth revision. `run7f.sh` (after `run7e.exit`) covers (b).
 **Step 7, the declaration: written, not compiled or run** (same branch, local). `57b800a3b` is the red commit (the fields, the fixtures,
 nine cases `HeadsDeclaration.*`), `86e4ec6da` the code: `HeadFields::values_say_references`, the option in `SpaceSpec`,
 `TreeRecordShape::says_all`, `TreeShape::first_unsaid`, `Space::check_declaration` at every place a head is made or admitted.
@@ -1701,6 +1701,11 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### A commit keeps a share of its caller's hold (Dagda, 2026-12-26)
+The hold is an argument of the mutation, kept by the job that runs it, and not left to what the caller's own function captures. Why: a
+caller answered at its deadline drops its hold while the commit may still land, and a head must never name an object that is gone.
+Only the caller adds to a hold; the commit reads nothing from it.
 
 ### A member answers for its own authors only, and is asked while one is unknown (Dagda, 2026-12-26)
 A node asked of a space answers with the authors its own record says it made, and the node id one replaced; it does not pass on what it
