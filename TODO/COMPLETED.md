@@ -4,6 +4,24 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## The cluster design, step 2: one base, and a copy sent where no answer came (2026-12-26)
+
+`feature/cluster-base`, on both remotes at `da2dbe748`. Named cases on build node C; the whole suite was run once, at
+`d7e844f9a`, and not again since the mends.
+
+- The suite at `d7e844f9a`: 1827 ran, 1753 passed, 71 skipped, 3 failed, 9 disabled. The three: the pinned message
+  numbers (test mended, 18 of 18), and `SimStore.ACopyRepairPlacesOnANewMemberIsClaimedThere` and
+  `...PullsOntoANewMemberIsClaimedThere`, where a simulated call to a node that is gone was ended by nothing but its own
+  watch. `feature/down-node-calls` ends it, merged as `06057ff60`; both pass.
+- **The owed pass** (`fe8ad0e33`; test `d79377630`, `7113bc569`): `settle_owed` read a silent or refusing member as
+  lacking the copy and sent it the bytes. No answer now leaves the copy owed. The test restarts the writer while the
+  member is away, or the write's own ticket brings the copy first. Red without the mend, green with it; 22 of 22 owed,
+  dead-member and new-member cases.
+- **Prompt replication** (`da2dbe748`): the same reading of silence, and the same mend; it asks again at its retry.
+  Red without, green with; all 62 `DistributedStore` and `StoreDistributedStore` cases.
+- The header's third revision (`d3f71d763`), merged with the base as `feature/cluster-contract` `1f0584be5`: a brought
+  head read and merged, entry versions, `CoveringRead::stands_now`. Syntax check only; nothing serves it yet.
+
 ## The cluster design, step 1: the contract header (2026-12-26)
 
 Step 1 of the build order in `ACTIVE.md`. `dagda/context_v10.h`, namespace `dagda::v10`, declarations only

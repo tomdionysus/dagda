@@ -6,93 +6,48 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 18:20Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 18:35Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
 maintainer directly. The release of it is Dagda 0.9.0, contract version 10, the one release; every tag, bump or
-announcement waits for fresh yeses. Dagda holds no claim on the Pis at this moment.
+announcement waits for fresh yeses. Dagda holds no claim on the Pis; it is in line for two build node C cores (step 3).
 
 **In progress.**
-- **Step 2, the one base.** `feature/cluster-base` 06057ff60 (main checkout, LOCAL ONLY, one uncommitted test).
-  At d7e844f9a it built, and its suite, once, on build node C: 1827 ran, 1753 passed, 71 skipped, 3 FAILED, 9 disabled. NOT green.
-  1. The pinned message numbers: mended (`store_messages_test.cpp`, near 554), 18 of 18, committed.
-  2. and 3. `SimStore.ACopyRepairPlacesOnANewMemberIsClaimedThere` and `...PullsOntoANewMemberIsClaimedThere`,
-     steady, at `see_the_first_pass_out` (`sim_store_test.cpp:2584`), never run on Dannan 0.16.0 before.
-     KNOWN: three backtraces, about 13 s and 17 s apart, all show node 2's owed thread waiting inside `settle_owed` ->
-     `put_on` -> `call_and_wait` (a DATA copy to a peer); owed copies 2, control 2; node 1 holds neither the copy nor
-     its claim. The pass never gets past that call, so control debts and claims are never reached.
-     TWO FAULTS, by reading, neither proven by a run yet:
-     (i) THE SIMULATION'S: a call to a node that is gone was ended by nothing but its own watch (300 s for a copy),
-     so the serial owed thread was held past the case's 60 s. Mended before on `feature/down-node-calls`
-     (`f4fa64c08`, with `f832bac7e` and `4210de136` on the new-member cases), which the base lacked. MERGED into the
-     local base as `06057ff60`; the one conflict (`bind_to_world`) keeps the base's booking, posted by `post_to_world`.
-     (ii) DAGDA'S OWN: `settle_owed` (`distributed_store.cpp:2272`) reads `has_on`, where silence is "lacks it", and
-     sends the bytes. Test written in the main checkout, UNCOMMITTED, never compiled:
-     `DistributedStore.AnOwedCopyIsNotSentToAMemberThatDoesNotSayItLacksIt` (silent, and refusing). THE MEND: use the
-     optional form, `has_on(member, id, _options.control_call)` (3681; a refusal is no answer there either, unlike
-     `probe_on`); no answer leaves the debt owed and sends nothing. Red first, on the unmended store.
-     Prompt replication (3067) reads silence the same way; a put it sends in vain fails and is retried, so it is to
-     be judged by itself, after.
-     RUNNING since 18:01Z on build node C (claim held, 2 cores, one background job): `hdr.sh`, then `step2.sh`. The base with
-     the new test is ALREADY copied over `/root/dagda-base/src` (the diagnostic copy is gone; sums compared). Then:
-     `/root/dagda-base/hdr.sh` (syntax check of the header's third revision; `hdr.exit`, `hdr.log`) and
-     `/root/dagda-base/step2.sh '<filter>'` (build -j2, then the filter; `step2.exit`, `step2-build.log`,
-     `step2-run.log`). Filter: the new `DistributedStore` case, the two SimStore cases above, `StoreMessages.*`, and
-     the two calls-to-a-node-that-is-down cases at `sim_store_test.cpp:1068` and `1106`. Red expected on the new case
-     only. Then mend, green, commit, push the base, tell LDC.
-- **The base's named cases (18:06Z, `06057ff60` plus the new test): 25 ran, 24 passed, 1 red as meant**, the two
-  `SimStore` new-member cases of the suite's failures among the passes. **The owed-copy fault is mended, its test is
-  not right yet.** `d79377630` the test, `fe8ad0e33` the mend (`settle_owed`: no answer keeps the copy owed), both LOCAL
-  on `feature/cluster-base`. With the mend the writer asks again (the assertion that failed now passes), and the test
-  still fails on the next lines: the bytes are sent by the write's own ticket (`catch_up`, from `on_roster`), which
-  brings a member found dead its copy without asking, by design. NEXT: reach the owed pass with no live ticket (the
-  writer restarted before the member returns), judge by the owed counts, see it red without the mend and green with
-  it; then the named cases, commit, push the base, release build node C, tell LDC and Mimir.
-- **Prompt replication reads silence as "lacks it" too** (`distributed_store.cpp:3073`): a silent or refusing node may
-  be chosen as the destination. It sent nothing in this test (its counter is 0). To be judged by itself, test first.
-- **The merge list, ahead of the run: all four MERGED, never compiled.** `build/wt-merges` (`feature/cluster-merges`,
-  LOCAL, `bf935967f`): own-reads, claim-stripes, background-share, space-founding. The conflicts were text and one
-  registration line; the founding act's messages, which had bare numbers 779 and 780, now have types by name
-  (`dagda/founding`, `dagda/founding_reply`), with the messages test covering them. When the base is green, merge it in,
-  carry the base forward to it, the suite once.
-- **Owed to Mimir:** `feature/cluster-contract` does not compile on Dannan's `feature/contract-2` (0f5528ce):
-  `dagda_owners_first` is gone there. The base has the named owner already. Merge the base into the contract branch
-  once green, push, tell Mimir. The base has not been built against `feature/contract-2` itself.
+- **Step 3, write level and evidence.** `build/wt-writelevel` (`feature/write-level`, LOCAL), one commit `8d5d54eb9` on
+  the base `da2dbe748`: the skeleton `dagda/classed_objects.h/.cpp`, fourteen cases in
+  `context_classed_objects_test.cpp`, two store tests, `WriteOptions::spread`. NEVER COMPILED. The mend is drafted in
+  `build/scratch/classed_objects_mend.cpp`; the store's one line is the level's floor in `distributed_store.cpp`, near
+  1201 (with `kept = max(1, set.size())`: floor 1 for persisted, `min(options.spread, kept)` when a spread is named,
+  else `kept / 2 + 1`). Waiting in line for build node C, where the build tree is (`/root/dagda-base`, `step2.sh '<filter>'`:
+  build -j2, then the filter; `step2.exit`, `step2-build.log`, `step2-run.log`; its source is the base `da2dbe748`).
+- **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `da2dbe748`,
+  origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
+- **The merge list: all four MERGED, never compiled.** `build/wt-merges` (`feature/cluster-merges`, LOCAL,
+  `bf935967f`): own-reads, claim-stripes, background-share, space-founding. The conflicts were text and one
+  registration line; the founding act's messages have types by name (`dagda/founding`, `dagda/founding_reply`), with the
+  messages test covering them. The base's four commits since (`d79377630` to `da2dbe748`) are to be merged in first.
+- `feature/cluster-contract` `1f0584be5` (origin and forge): the base plus the header's third revision (`d3f71d763`).
+  Not built against Dannan's `feature/contract-2`.
 - `build/wt-read-0.5.0` and `build/wt-read-0.6.1` are detached worktrees of the two tags, for reading; remove at the end
   of the found-over work.
-- **The header's third revision** (syntax check exit 0 on build node C, 18:09Z, sha256 `e6165809`; NOT committed yet;
-  `CoveringRead::stands_now` added for Aonbharr's 3.7, who is to be told the commit)**.** `build/wt-contract` (`feature/cluster-contract`), written, UNCOMMITTED, not yet
-  compiled (staged as `/root/dagda-base/hdr`): `BroughtHead`, `BroughtMerged`, `LateDataPort::read_head` and
-  `merge_head`; `EntryVersion`, `Covering` (`cannot_say`, `covers`, `does_not_cover`), `VersionedRead`,
-  `CoveringRead`, `EntryVersions`. Commit and push after the syntax check, merge into the base, tell LDC and Dannan
-  (entry 115, for Aonbharr).
-- **Step 3, write level and evidence.** `build/wt-writelevel` (`feature/write-level`, at d7e844f9a), seven files
-  uncommitted, formatted, NEVER COMPILED: the skeleton `dagda/classed_objects.h/.cpp`, fourteen cases in
-  `context_classed_objects_test.cpp`, two store tests, `WriteOptions::spread`, both CMake lines. The mend is drafted in
-  `build/scratch/classed_objects_mend.cpp`; the store's one line is `distributed_store.cpp:1201` (with
-  `kept = max(1, set.size())`: floor 1 for persisted, `min(options.spread, kept)` when a spread is named, else
-  `kept / 2 + 1`).
 
 **Next, in order.**
-1. Step 2 as above: red, mend, green, push, tell LDC. The base is not called green before that.
-2. The header's third revision: checked, committed, pushed, told.
-3. Step 3's red run: copy the seven files over the build node C tree, touch them, build -j2, run
-   `--gtest_filter='ContextClassedObjects.*:DistributedStore.AReplicatedWriteThatNamesItsSpread*:DistributedStore.ASpreadAboveTheCopiesKept*'`,
-   16 expected, red on assertions; commit; the mend; green; commit; push; tell LDC.
-4. The merge list onto the base; the suite once at the end; tell LDC, and Ath through LDC how a host learns of each
-   own-reads exception.
-5. Code for the header's late data and entry versions comes with step 9 and step 6.
-6. Step 4, the read's four answers. Today the read asks only the nodes present (`fetch_next`, near
+1. Step 3's red run: `--gtest_filter='ContextClassedObjects.*:DistributedStore.AReplicatedWriteThatNamesItsSpread*:DistributedStore.ASpreadAboveTheCopiesKept*'`,
+   16 expected, red on assertions; the mend; green; commit; push; tell LDC.
+2. The merge list: the base merged in, compiled, the base carried forward to it, the suite once; tell LDC, and Ath
+   through LDC how a host learns of each own-reads exception.
+3. Code for the header's late data and entry versions comes with step 9 and step 6.
+4. Step 4, the read's four answers. Today the read asks only the nodes present (`fetch_next`, near
    `distributed_store.cpp:3449`) and says `not_found` when every one ASKED said absent, so a member that is down is
    never counted. Sketch: `ReadResult` and `DataLocal` gain the peers that answered absent; `Members` returns
    identities, not a count; `none` only when every member that may hold the class answered absent and no reference
    Dagda holds names it; `named_and_gone` when a reference does (the seam is `StoragePool::ClaimCheck`,
    `storage_pool.h:181`); otherwise `copies_unreachable`, naming the unheard. Tests first.
-7. Steps 5 to 12. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
+5. Steps 5 to 12. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
    4g's entries 89 to 119 are read (2026-12-26). When the base is on a Dannan carrying `dannan/cluster/reason.h`, replace the
    look-alike `Refusal` and `Absence` by `using`.
-8. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
+6. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
    "founded and empty" differs from "not founded".
 
 **Open questions (none blocks the work in hand).** With the maintainer through LDC, not ruled: what "strict" means
@@ -104,7 +59,7 @@ the stop: the law text; Ilmarinen's held-token question; `durable` after a clean
   118 holds if "no formation has opened the set since the new founding" is a decided record the opener reads, never
   silence, and if a set none of the named nodes holds is never opened empty silently (marked, so that the adopter's
   arrival is a hand-over the host is told of). (b) 115: `RegisterMap::get_register` gives stamp, writer, dot and the
-  removal flag; the contract offers no opaque version and no comparison. Both are for the header's THIRD REVISION:
+  removal flag; the contract offered no opaque version and no comparison. Both are in the header's third revision:
   an opaque version on each merged read, a marker's included, and a comparison with three answers: covers, does not
   cover, cannot say (expired, marker dropped, restored copy; a claim is never given up on it). Keep-both spaces
   compare the dot against the head's clock, never the stamp; the version is a whole key's register's. (c) Macha's
@@ -119,7 +74,7 @@ the stop: the law text; Ilmarinen's held-token question; `durable` after a clean
   of the opening that replaces it. (2) An adopter answering a close under a new incarnation (4.9) gives evidence for
   the hand-over, never choosable state. (3) Founding over old stores (step 11): the founder's opening takes its
   state from its own stores; later joiners bring theirs as late data. Decided sets only.
-- LDC and the hosts wait on Dagda: the base's result; each piece as it lands.
+- LDC and the hosts wait on Dagda: each piece as it lands (LDC, Mimir and Dannan told of the base and header, 18:30Z).
 - Owed to peers from before the stop: replies to Mimir (large-object draft 3) and Hearth; fold-rule figures for LDC.
   Lugh's P8.3 run and Hearth's cut-off write are theirs to send.
 
@@ -1439,6 +1394,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+- **No answer from a member is neither "holds it" nor "lacks it" (2026-12-26).** The owed pass and prompt replication
+  send it nothing and ask again; a refusal counts as no answer. A write's own ticket is the exception, by design: it
+  brings a member it found dead its copy on return without asking, since the member missed that very write.
 
 - **`CoveringRead::stands_now` (2026-12-26, Aonbharr's ask through LDC).** Whether the entry asked after is the key's
   whole entry now, judged at the same head; false by default. A flag rather than a promise that two versions are
