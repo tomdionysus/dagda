@@ -142,6 +142,13 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
     owed (4f 3.4: "a merged write always succeeds locally ... falling short is a report"); at `spread` it answers
     at the deadline with the same report, never a refusal. Ground: `Durability::persisted` and `WriteEvidence`
     (`store/distributed_store.h:70-173`). Owed to nobody at this moment: LDC has every answer; AthenaSIP is done.
+    Read for step 3: the store's `persisted` level already answers on the first copy on disk with the rest
+    pending (`DistributedStore.PersistedReturnsOnTheFirstCopyOnDisk`, `test/store_distributed_store_test.cpp:1589`,
+    the test `Cluster` with `options(copies, write_copies)` and `interpose(hold(...))`). So step 3 is the version 10
+    face over it (an adapter class handed the store by reference, answering `SpreadEvidence`), plus two cases not
+    yet tested: the writer cut off from every peer, and `WriteLevel::spread` (which store level waits for the
+    class's `spread` copies is NOT read yet: `write_copies` is the likely ground). Red first means the adapter's
+    skeleton answering empty evidence, then the cases failing on their assertions, not a compile failure.
   - **Macha's MA1 point 3 read and written** into Dagda's half ("Found-over: the revert, and what a released
     Dagda does with files it does not know"): 0.5.0 ignores unknown names at the top of the state directory and
     of a marked storage directory; it refuses a layout that is not v19. So the binding and mark files go at those
