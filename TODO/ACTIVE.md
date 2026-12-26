@@ -45,7 +45,7 @@ no longer usable here and no newer than the committed one; six answers carry it 
 **Next:** `run7g.sh` (made, with its whole-tree tars, on build node C; needs `run7f.exit`; its header holds the counts expected of six red sets and the green) for all of (c); then (d) and test 12.
 **(c)'s docs are done:** `58e8d0aad` on feature/space-references folds the changelog's 0.10.0 section into 0.9.0 and mends upgrade.md, restore.md, objects.md and CONTRIBUTING.md.
 **For step 6 (layout v20):** `dagda/node.cpp`'s startup WARN and two expectations in `node_seams_test.cpp` still say "0.10.0"; change them there, with the changelog's and upgrade.md's v19 lines.
-**build node C's order, one claim of 2 cores each:** runfound (running), runbound, run7a, run7b, run7c, run7d, run7e, run7f, run7g, run5cd (which must bring its own CMake lists).
+**build node C's order, one claim of 2 cores each:** runfound (running; red 5 of 5 failed as they must, green building at 23:33Z), runbound, run7a, run7b, run7c, run7d, run7e, run7f, run7g, run5cd (which must bring its own CMake lists).
 **Every public call bounded by its caller: a breach, in current work** (the maintainer through LDC, 2026-12-26: "That shouldn't be possible at all. All calls are bounded as per
 the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts the mend. On feature/bounded-calls, red then code:
 - A queued call is answered at its deadline, or by the stop, by whoever takes it out of the queue: `53182f532`, `a566e00af`, then `75f3cb8bf` (`bbbac7f8b` mends my own fault in it, an
@@ -55,8 +55,14 @@ the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts
 - A write cancelled while it is queued never begins: `d91c57cd1`, `7a8bb481c`. Why no other call has a way to end early is under Decisions.
 - Heads, registers, leases and tree reads hold, by reading; a tree node fetched for one runs on to the store's own bound.
 
-Owed there: the asynchronous write and read confirmed by the run; `Devices::admit_data` with no wait given judged
-(`cache_local`, `retain_data_here` and `Control::put` work on this node only); `Tickets::wait`'s blocking form; the changelog's older "stays" lines; `Control::copies`' "as offer(ids) says".
+- **Found 2026-12-26, a breach still in the new line:** `Devices::admit_data` takes no wait at all (the arbiter's window, re-armed by any release, so no bound under load), and with one gives
+  the device slot the whole wait again after the credit's, so up to twice the caller's figure. Red `5c3a2a519` (`StoreDataWork.ACallersWaitIsOneTimeOverTheCreditAndTheSlot`,
+  `Context.NoFormThatMayWaitGoesWithoutADeadline` widened); the code is next: `wait` a plain time, one time over both.
+- **The same for `Objects::cache_local`**, which admits with `no_caller_deadline`: it needs a deadline too. Then every other `no_caller_deadline` in `distributed_store.cpp` is read for whether
+  a public call reaches it. `runbound.sh` lacks these cases: remake its trees before it starts. Add both to the changed calls and tell LDC.
+
+Owed there: the asynchronous write and read confirmed by the run; `retain_data_here` and `Control::put` (this node only) read for any wait; `Tickets::wait`'s blocking form; the changelog's
+older "stays" lines (`offer(ids)`, `ensure_local(id)`, the puts "end where they did"); `Control::copies`' "as offer(ids) says".
 **The header's fourth revision, written** (feature/cluster-contract `c53bff393`; local, NOT compiled; the changed calls and the eight host answers sent to LDC at about 23:35Z).
 Still owed: one syntax-only compile on a claimed Pi (g++ -std=c++20 -Wall); `ClassedObjects`' implementation (`dagda/classed_objects.*`) and its tests moved to the one deadline, on the line;
 three questions to LDC, none blocking: Ath's wait for the spread of written objects by id, Ath's "is this writer finished" read, and an event for "a member came into reach".
