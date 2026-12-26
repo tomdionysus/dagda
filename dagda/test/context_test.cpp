@@ -291,6 +291,38 @@ TEST(Context, VersionTwoServesMachasObjectForms) {
   for (const auto& one : many) EXPECT_TRUE(one.met);
 }
 
+// Every call that may wait on another node or on room here has its caller's deadline (contract
+// version 10; the maintainer, 2026-12-26, "All calls are bounded as per the laws"): the forms
+// that took none are gone, and the forms with one are there.
+template <class Objects>
+constexpr bool objects_wait_without_a_deadline =
+    requires(Objects& objects, const ObjectId& id, std::span<const uint8_t> data) { objects.put_here(id, data); } ||
+    requires(Objects& objects, const ObjectId& id, std::span<const uint8_t> data) { objects.put_here(id, data, dannan::sched::FrameType::loader); } ||
+    requires(Objects& objects, const ObjectId& id, std::span<const uint8_t> data) { objects.put_deferred_here(id, data); } ||
+    requires(Objects& objects, const ObjectId& id, std::span<const uint8_t> data) { objects.put_deferred_here(id, data, dannan::sched::FrameType::loader); } ||
+    requires(Objects& objects, const ObjectId& id) { objects.ensure_local(id); } ||
+    requires(Objects& objects, const ObjectId& id) { objects.ensure_local(id, true); };
+
+template <class Control>
+constexpr bool control_waits_without_a_deadline = requires(Control& control, const ObjectId& id) { control.ensure_local(id); } ||
+                                                  requires(Control& control, const std::vector<ObjectId>& ids) { control.offer(ids); };
+
+template <class Objects, class Control>
+constexpr bool deadline_forms_stand = requires(Objects& objects, Control& control, const ObjectId& id, std::span<const uint8_t> data,
+                                               const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline) {
+  objects.put_here(id, data, dannan::sched::FrameType::loader, deadline);
+  objects.put_deferred_here(id, data, dannan::sched::FrameType::loader, deadline);
+  objects.ensure_local(id, ReadOptions{}, deadline);
+  control.ensure_local(id, deadline);
+  control.offer(ids, deadline);
+};
+
+TEST(Context, NoFormThatMayWaitGoesWithoutADeadline) {
+  EXPECT_FALSE(objects_wait_without_a_deadline<Context::Objects>);
+  EXPECT_FALSE(control_waits_without_a_deadline<Context::Control>);
+  EXPECT_TRUE((deadline_forms_stand<Context::Objects, Context::Control>));
+}
+
 // Contract version 2's filesystem forms, Macha's (distributed_store.hpp at f0597a4,
 // the callers' map's filesystem and FUSE sections): a write durable here with the
 // further copies owed, and its deferred form; the local view (pool, then cache);
