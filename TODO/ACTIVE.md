@@ -62,9 +62,13 @@ tag, bump or announcement still waits for fresh yeses.
   (genesis is generation 1, `dagda/heads/record.h` and `record.cpp`); 88cefefc3 is the unfounded-space view fix and is
   on the base; not run against Ilmarinen's probe. DOCS OWED with the 4f line: `docs/guide/registers.md` does not say
   that an empty space reads generation 1, nor how "founded and empty" differs from "not founded".
-- The read of 4g entries 72 to 88 is DONE and sent to Dannan (report `build/scratch/4g-check-pass4.md`, 500 lines, a
-  second reader's, by hand): NONE 5, OBJECT 4 (73, 74, 75, 88), QUERY 8. Two objections fall on Dagda's own words,
-  withdrawn (see Decisions). Awaiting Dannan's answer and its model's run; nothing else of Dannan's waits on Dagda.
+- 4g: Dannan took the read of entries 72 to 88 whole in a FIFTH pass (entries 89 to 101 of
+  `../dannan/build/draft4g-changes.md`, the draft now 2856 lines; NOT yet read by Dagda). It took one kind,
+  "nothing held", for an offer's read key, and asked whether Dagda's decided spaces need the engine to tell "never
+  written" from "removed": answered NO (see Decisions). Dannan will send its model's result; Dagda asked that one
+  mutation be a weakened drop. Open, unhurried: read entries 89 to 101; Dannan did not re-read 4.2 to 4.6 or 8.
+- Step 4's "named, and gone": the store has the seam already (`StoragePool::ClaimCheck`, `storage_pool.h` near 181,
+  "whether an object is claimed here"); inject the same question into `ContextClassedObjects`.
 - STEP 4, found while the suite ran (nothing written yet): today the store's read asks only the nodes present
   (`ranked(id)`, then the active peers without the extents advert; `distributed_store.cpp` `fetch_next` near 3449 to
   3469) and concludes `not_found` when every one ASKED said absent (`fetch->all_absent`), so a member that is down
@@ -1475,6 +1479,13 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+- **Dagda's decided spaces do not need the engine to tell "never written" from "removed" (2026-12-26, answered to
+  Dannan).** Reason: the register condition `absent()` already answers both alike; the one case that tells them
+  apart, `tombstone_wins` with tombstones kept for good, never removes its tombstone, so on Dannan's engine it is a
+  value Dagda writes that says "removed", not an engine removal; `at(version)` after a dropped removal is refused
+  with nothing found, as after a sweep today. So a decided space uses the engine's removal only where a swept
+  tombstone is acceptable, and a kept value everywhere else. Binds step 10.
 
 - **A removal record is offered with who has been seen to hold it; holding and standing past are judged by ballot
   (2026-12-26, from the read of 4g's fourth pass; Dannan's final words decide the draft, its model runs first).**
