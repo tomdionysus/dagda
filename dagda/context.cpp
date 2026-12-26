@@ -773,7 +773,6 @@ HoldOpened Context::Heads::hold(const heads::SpaceId& space, const heads::SpaceV
 void Context::Heads::commit(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline,
                             boost::asio::any_io_executor executor, Committed done, std::optional<heads::ExternalIdentity> identity, size_t retries,
                             dannan::sched::WorkContext work, std::shared_ptr<const heads::OperationHold> hold, bool supplied) {
-  (void)hold;
   check_deadline(deadline);
   MutationEvidence late;
   late.why = "the deadline passed with the mutation still running; it may yet land, and its identity, if it has one, will tell";
@@ -784,7 +783,8 @@ void Context::Heads::commit(const heads::SpaceId& space, heads::MutationFactory 
         refused.why = _node.spaces() ? node_stopping : heads_off;
         run_on_spaces<MutationEvidence>(
             _node, deadline, executor, std::move(done), std::move(late), std::move(refused),
-            [node = &_node, space, mutation = std::move(mutation), identity, retries, work = bounded(_node, deadline, work), supplied] {
+            [node = &_node, space, mutation = std::move(mutation), identity, retries, work = bounded(_node, deadline, work), hold = std::move(hold), supplied] {
+              // `hold` is kept by this job alone, which ends with the commit and not with its caller's wait.
               MutationEvidence out;
               auto* found = node->spaces()->find(space);
               if (!found) {
