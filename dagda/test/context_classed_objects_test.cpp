@@ -10,6 +10,9 @@
 // hold or at its deadline with what was reached; a shortfall is a report and never a
 // refusal; the copies sought are bounded by the members that may hold the class, so a node
 // alone is never short; a write is refused, by name, only where it could not happen at all.
+// And the object read's four answers (design 5, the table under R1): found; not found, final
+// only when every member said it holds neither the object nor a claim on it;
+// `copies_unreachable`, naming the members not heard; `named_and_gone`.
 // On in-process clusters of real nodes; a peer that must not answer is one whose requests
 // the test holds at a gate.
 
@@ -20,6 +23,8 @@
 #include <boost/asio/post.hpp>
 #include <boost/asio/strand.hpp>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <future>
 #include <memory>
 #include <optional>
@@ -28,6 +33,7 @@
 #include <vector>
 
 #include "dagda/classed_objects.h"
+#include "dagda/contract/claim_store.h"
 #include "dagda/domain/domain_id.h"
 #include "dagda/store/messages.h"
 #include "dagda/test/fixtures/cluster.h"
@@ -64,9 +70,15 @@ ObjectClass a_class(std::string name, uint32_t copies, uint32_t spread) {
   return out;
 }
 
-// The members that may hold any class: `count`, in reach or not.
-ContextClassedObjects::Members members(uint32_t count) {
-  return [count](const ObjectClass&) { return count; };
+// The members that may hold any class, in reach or not.
+ContextClassedObjects::Members members(std::vector<NodeId> ids) {
+  return [ids = std::move(ids)](const ObjectClass&) { return ids; };
+}
+
+std::vector<NodeId> ids_of(ClusterNode& first, const std::vector<ClusterNode*>& others) {
+  std::vector<NodeId> out{first.id()};
+  for (auto* other : others) out.push_back(other->id());
+  return out;
 }
 
 // Holds every request of `type` at `gate` until it opens.
@@ -145,7 +157,7 @@ TEST(ContextClassedObjects, ANodeAloneSeeksOneCopyAndIsNotShort) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   auto strand = boost::asio::make_strand(cluster.io().context);
-  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 3, 2)}, members(1));
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 3, 2)}, members({a.id()}));
 
   const auto data = pattern(8 * 1024, 1);
   const auto evidence = classed_write(strand, objects, domain::domain_v1, data, at(WriteLevel::spread, 10s));
@@ -174,7 +186,7 @@ TEST(ContextClassedObjects, AMemberThatIsDownCountsAndItsCopyIsShort) {
   b.stop();
   ASSERT_TRUE(cluster.dead_to(a, b_id));
   auto strand = boost::asio::make_strand(cluster.io().context);
-  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 2, 2)}, members(2));
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 2, 2)}, members({a.id(), b_id}));
 
   const auto data = pattern(8 * 1024, 2);
   const auto started = std::chrono::steady_clock::now();
@@ -205,7 +217,7 @@ TEST(ContextClassedObjects, ASpreadWriteAnswersWhenTheCopiesSoughtHold) {
   auto seen = std::make_shared<std::atomic_size_t>(0);
   for (auto* peer : peers) peer->interpose(hold_all_but_the_first(store::message::put_object, seen, held));
   auto strand = boost::asio::make_strand(cluster.io().context);
-  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 5, 2)}, members(5));
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 5, 2)}, members(ids_of(a, peers)));
 
   const auto data = pattern(8 * 1024, 3);
   const auto started = std::chrono::steady_clock::now();
@@ -233,7 +245,7 @@ TEST(ContextClassedObjects, AOneNodeWriteAnswersWhenThisNodeHoldsItAndOwesTheRes
   dannan::test::GateOpener opener(held);
   b.interpose(hold(store::message::put_object, held));
   auto strand = boost::asio::make_strand(cluster.io().context);
-  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 2, 2)}, members(2));
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 2, 2)}, members({a.id(), b.id()}));
 
   const auto data = pattern(8 * 1024, 4);
   const auto id = store::object_id(data);
@@ -267,7 +279,7 @@ TEST(ContextClassedObjects, ASpreadWriteShortAtItsDeadlineIsAReportAndNotARefusa
   dannan::test::GateOpener opener(held);
   b.interpose(hold(store::message::put_object, held));
   auto strand = boost::asio::make_strand(cluster.io().context);
-  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 2, 2)}, members(2));
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 2, 2)}, members({a.id(), b.id()}));
 
   const auto data = pattern(8 * 1024, 5);
   const auto started = std::chrono::steady_clock::now();
@@ -291,7 +303,7 @@ TEST(ContextClassedObjects, AWriteToADomainNotHeldIsRefusedNoEntry) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   auto strand = boost::asio::make_strand(cluster.io().context);
-  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 1, 1)}, members(1));
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 1, 1)}, members({a.id()}));
 
   const auto other = domain::node_local_domain(a.id());
   const auto data = pattern(8 * 1024, 6);
@@ -313,7 +325,7 @@ TEST(ContextClassedObjects, AWriteOfAClassTheDomainHasNotIsRefusedNoSuchClass) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   auto strand = boost::asio::make_strand(cluster.io().context);
-  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 1, 1)}, members(1));
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 1, 1)}, members({a.id()}));
 
   const auto data = pattern(8 * 1024, 7);
   const auto evidence = classed_write(strand, objects, domain::domain_v1, data, at(WriteLevel::spread, 10s, "archive"));
@@ -322,7 +334,7 @@ TEST(ContextClassedObjects, AWriteOfAClassTheDomainHasNotIsRefusedNoSuchClass) {
   EXPECT_EQ(evidence.spread_reached, 0u);
   EXPECT_FALSE(a.data().has(store::object_id(data)));
 
-  ContextClassedObjects none(a.api().objects(), a.id(), domain::domain_v1, {}, members(1));
+  ContextClassedObjects none(a.api().objects(), a.id(), domain::domain_v1, {}, members({a.id()}));
   const auto unclassed = classed_write(strand, none, domain::domain_v1, data, at(WriteLevel::spread, 10s));
   EXPECT_EQ(unclassed.refused.reason, "no_such_class");
   EXPECT_FALSE(a.data().has(store::object_id(data)));
@@ -333,12 +345,13 @@ TEST(ContextClassedObjects, AWriteOfAClassTheDomainHasNotIsRefusedNoSuchClass) {
 TEST(ContextClassedObjects, TheClassNamedDecidesTheCopiesSought) {
   Cluster cluster;
   auto& a = cluster.add("a", keeping(3));
-  cluster.add("b", keeping(3));
-  cluster.add("c", keeping(3));
+  auto& b = cluster.add("b", keeping(3));
+  auto& c = cluster.add("c", keeping(3));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   auto strand = boost::asio::make_strand(cluster.io().context);
-  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 3, 1), a_class("index", 3, 3)}, members(3));
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 3, 1), a_class("index", 3, 3)},
+                                members({a.id(), b.id(), c.id()}));
 
   const auto first = classed_write(strand, objects, domain::domain_v1, pattern(8 * 1024, 8), at(WriteLevel::spread, 20s));
   EXPECT_FALSE(first.refused.refused()) << first.refused.reason;
@@ -378,7 +391,7 @@ TEST(ContextClassedObjects, ACallWithoutADeadlineThrows) {
   ASSERT_TRUE(cluster.converged());
   auto strand = boost::asio::make_strand(cluster.io().context);
   const boost::asio::any_io_executor executor(strand);
-  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 1, 1)}, members(1));
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 1, 1)}, members({a.id()}));
   const auto data = pattern(1024, 12);
   const auto id = store::object_id(data);
 
@@ -396,7 +409,7 @@ TEST(ContextClassedObjects, AClassThatCannotBeIsRejectedWhenGiven) {
   auto& a = cluster.add("a", keeping(1));
   cluster.start_all();
   auto make = [&](std::vector<ObjectClass> classes) {
-    ContextClassedObjects made(a.api().objects(), a.id(), domain::domain_v1, std::move(classes), members(1));
+    ContextClassedObjects made(a.api().objects(), a.id(), domain::domain_v1, std::move(classes), members({a.id()}));
   };
   EXPECT_THROW(make({a_class("media", 0, 0)}), std::invalid_argument);
   EXPECT_THROW(make({a_class("media", 3, 0)}), std::invalid_argument);
@@ -415,8 +428,8 @@ TEST(ContextClassedObjects, AReadFindsWhatAWriteWroteAndRefusesADomainNotHeld) {
   ASSERT_TRUE(cluster.converged());
   auto strand = boost::asio::make_strand(cluster.io().context);
   const std::vector<ObjectClass> classes{a_class("media", 2, 2)};
-  ContextClassedObjects on_a(a.api().objects(), a.id(), domain::domain_v1, classes, members(2));
-  ContextClassedObjects on_b(b.api().objects(), b.id(), domain::domain_v1, classes, members(2));
+  ContextClassedObjects on_a(a.api().objects(), a.id(), domain::domain_v1, classes, members({a.id(), b.id()}));
+  ContextClassedObjects on_b(b.api().objects(), b.id(), domain::domain_v1, classes, members({a.id(), b.id()}));
 
   const auto data = pattern(8 * 1024, 13);
   const auto id = store::object_id(data);
@@ -449,7 +462,7 @@ TEST(ContextClassedObjects, AReadWithAMemberOutOfReachIsNeverNotFound) {
   b.stop();
   ASSERT_TRUE(cluster.dead_to(a, b_id));
   auto strand = boost::asio::make_strand(cluster.io().context);
-  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 2, 2)}, members(2));
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 2, 2)}, members({a.id(), b_id}));
 
   const auto answer = classed_read(strand, objects, domain::domain_v1, store::object_id(pattern(8 * 1024, 14)), 2s);
   EXPECT_FALSE(answer.refused.refused()) << answer.refused.reason;
@@ -467,8 +480,8 @@ TEST(ContextClassedObjects, EnsureLocalBringsACopyHereAndRefusesADomainNotHeld) 
   ASSERT_TRUE(cluster.converged());
   auto strand = boost::asio::make_strand(cluster.io().context);
   const std::vector<ObjectClass> classes{a_class("media", 1, 1)};
-  ContextClassedObjects on_a(a.api().objects(), a.id(), domain::domain_v1, classes, members(2));
-  ContextClassedObjects on_b(b.api().objects(), b.id(), domain::domain_v1, classes, members(2));
+  ContextClassedObjects on_a(a.api().objects(), a.id(), domain::domain_v1, classes, members({a.id(), b.id()}));
+  ContextClassedObjects on_b(b.api().objects(), b.id(), domain::domain_v1, classes, members({a.id(), b.id()}));
 
   const auto data = pattern(8 * 1024, 15);
   const auto id = store::object_id(data);
@@ -490,6 +503,228 @@ TEST(ContextClassedObjects, EnsureLocalBringsACopyHereAndRefusesADomainNotHeld) 
   EXPECT_EQ(refused.refused.reason, "no_entry");
   EXPECT_EQ(refused.refused.names, domain::to_string(other));
   EXPECT_FALSE(refused.here);
+}
+
+// Every member answered, and none holds the object or a claim on it: not found, and final.
+TEST(ContextClassedObjects, AReadEveryMemberAnswersAbsentIsFinallyNotFound) {
+  Cluster cluster;
+  auto& a = cluster.add("a", keeping(1));
+  auto& b = cluster.add("b", keeping(1));
+  auto& c = cluster.add("c", keeping(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  auto strand = boost::asio::make_strand(cluster.io().context);
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 1, 1)}, members({a.id(), b.id(), c.id()}));
+
+  const auto id = store::object_id(pattern(8 * 1024, 20));
+  const auto answer = classed_read(strand, objects, domain::domain_v1, id, 10s);
+  EXPECT_FALSE(answer.refused.refused()) << answer.refused.reason;
+  EXPECT_FALSE(answer.found);
+  EXPECT_EQ(answer.absence, Absence::none);
+  EXPECT_TRUE(answer.unheard.empty());
+  EXPECT_FALSE(answer.handover);
+
+  const auto local = ensure_local(strand, objects, domain::domain_v1, id, 10s);
+  EXPECT_FALSE(local.here);
+  EXPECT_EQ(local.absence, Absence::none);
+  EXPECT_TRUE(local.unheard.empty());
+}
+
+// Rule 1: a node that is its cluster's only member has heard every member.
+TEST(ContextClassedObjects, ANodeAloneAnswersNotFoundFinally) {
+  Cluster cluster;
+  auto& a = cluster.add("a", keeping(3));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  auto strand = boost::asio::make_strand(cluster.io().context);
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 3, 2)}, members({a.id()}));
+
+  const auto id = store::object_id(pattern(8 * 1024, 21));
+  const auto answer = classed_read(strand, objects, domain::domain_v1, id, 10s);
+  EXPECT_FALSE(answer.found);
+  EXPECT_EQ(answer.absence, Absence::none);
+  EXPECT_TRUE(answer.unheard.empty());
+  EXPECT_EQ(ensure_local(strand, objects, domain::domain_v1, id, 10s).absence, Absence::none);
+}
+
+// A member down, and long enough that it is no longer asked, is named: the one that answered
+// absent is not. Retired, it leaves the list, and the same read is final.
+TEST(ContextClassedObjects, AMemberDownIsNamedUnheardUntilItIsRetired) {
+  Cluster cluster;
+  auto& a = cluster.add("a", keeping(1));
+  auto& b = cluster.add("b", keeping(1));
+  auto& c = cluster.add("c", keeping(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto b_id = b.id();
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b_id));
+  auto strand = boost::asio::make_strand(cluster.io().context);
+  const std::vector<ObjectClass> classes{a_class("media", 1, 1)};
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, classes, members({a.id(), b_id, c.id()}));
+
+  const auto id = store::object_id(pattern(8 * 1024, 22));
+  const auto answer = classed_read(strand, objects, domain::domain_v1, id, 10s);
+  EXPECT_FALSE(answer.found);
+  EXPECT_EQ(answer.absence, Absence::copies_unreachable);
+  EXPECT_EQ(answer.unheard, std::vector<NodeId>{b_id});
+  const auto local = ensure_local(strand, objects, domain::domain_v1, id, 10s);
+  EXPECT_FALSE(local.here);
+  EXPECT_EQ(local.absence, Absence::copies_unreachable);
+  EXPECT_EQ(local.unheard, std::vector<NodeId>{b_id});
+
+  ContextClassedObjects without(a.api().objects(), a.id(), domain::domain_v1, classes, members({a.id(), c.id()}));
+  const auto retired = classed_read(strand, without, domain::domain_v1, id, 10s);
+  EXPECT_EQ(retired.absence, Absence::none);
+  EXPECT_TRUE(retired.unheard.empty());
+}
+
+// A member asked that has not answered by the deadline is not heard.
+TEST(ContextClassedObjects, AMemberSilentPastTheDeadlineIsNamedUnheard) {
+  dannan::test::Gate held;
+  Cluster cluster;
+  auto& a = cluster.add("a", keeping(1));
+  auto& b = cluster.add("b", keeping(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  dannan::test::GateOpener opener(held);
+  b.interpose(hold(store::message::get_object, held));
+  auto strand = boost::asio::make_strand(cluster.io().context);
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 1, 1)}, members({a.id(), b.id()}));
+
+  const auto answer = classed_read(strand, objects, domain::domain_v1, store::object_id(pattern(8 * 1024, 23)), 400ms);
+  EXPECT_FALSE(answer.found);
+  EXPECT_EQ(answer.absence, Absence::copies_unreachable);
+  EXPECT_EQ(answer.unheard, std::vector<NodeId>{b.id()});
+}
+
+// No member holds the object and one holds a claim on it, this node or another: named, and
+// gone. With a member not heard, the copy may be there, so it is not gone.
+TEST(ContextClassedObjects, AnObjectClaimedThatNoMemberHoldsIsNamedAndGone) {
+  Cluster cluster;
+  auto& a = cluster.add("a", keeping(1));
+  auto& b = cluster.add("b", keeping(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  auto strand = boost::asio::make_strand(cluster.io().context);
+  const std::vector<ObjectClass> classes{a_class("media", 1, 1)};
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, classes, members({a.id(), b.id()}));
+  const auto here = store::object_id(pattern(8 * 1024, 24));
+  const auto there = store::object_id(pattern(8 * 1024, 25));
+  a.claims().retain(contract::RetentionClass::data, here, {a.id(), 1});
+  b.claims().retain(contract::RetentionClass::data, there, {b.id(), 1});
+
+  for (const auto& id : {here, there}) {
+    const auto answer = classed_read(strand, objects, domain::domain_v1, id, 10s);
+    EXPECT_FALSE(answer.found);
+    EXPECT_EQ(answer.absence, Absence::named_and_gone);
+    EXPECT_TRUE(answer.unheard.empty());
+    const auto local = ensure_local(strand, objects, domain::domain_v1, id, 10s);
+    EXPECT_FALSE(local.here);
+    EXPECT_EQ(local.absence, Absence::named_and_gone);
+  }
+
+  const auto b_id = b.id();
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b_id));
+  const auto answer = classed_read(strand, objects, domain::domain_v1, here, 10s);
+  EXPECT_EQ(answer.absence, Absence::copies_unreachable);
+  EXPECT_EQ(answer.unheard, std::vector<NodeId>{b_id});
+}
+
+// A node with a disk offline cannot say it does not hold the object: neither the reader of
+// itself nor a peer it asks.
+TEST(ContextClassedObjects, ANodeWithADiskOfflineIsUnheard) {
+  Cluster cluster;
+  auto& a = cluster.add("a", keeping(1));
+  const auto offline = cluster.dir() / "b-offline";
+  std::filesystem::create_directories(offline);
+  std::ofstream(offline / store::backend_marker_name) << "not a marker\n";
+  auto with_offline = keeping(1);
+  with_offline.more_backends = {offline};
+  auto& b = cluster.add("b", with_offline);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_FALSE(b.data().every_backend_online());
+  auto strand = boost::asio::make_strand(cluster.io().context);
+  const std::vector<ObjectClass> classes{a_class("media", 1, 1)};
+  const auto both = members({a.id(), b.id()});
+  ContextClassedObjects on_a(a.api().objects(), a.id(), domain::domain_v1, classes, both);
+  ContextClassedObjects on_b(b.api().objects(), b.id(), domain::domain_v1, classes, both);
+
+  const auto id = store::object_id(pattern(8 * 1024, 26));
+  for (auto* objects : {&on_a, &on_b}) {
+    const auto answer = classed_read(strand, *objects, domain::domain_v1, id, 10s);
+    EXPECT_FALSE(answer.found);
+    EXPECT_EQ(answer.absence, Absence::copies_unreachable);
+    EXPECT_EQ(answer.unheard, std::vector<NodeId>{b.id()});
+    const auto local = ensure_local(strand, *objects, domain::domain_v1, id, 10s);
+    EXPECT_EQ(local.absence, Absence::copies_unreachable);
+    EXPECT_EQ(local.unheard, std::vector<NodeId>{b.id()});
+  }
+}
+
+// A copy that moves, during the read, from the member asked second to the one that has
+// already answered absent is missed by both. It is there all the while: the read finds it.
+TEST(ContextClassedObjects, ACopyThatMovesBetweenMembersDuringTheReadIsFound) {
+  Cluster cluster;
+  auto& a = cluster.add("a", keeping(1));
+  auto& b = cluster.add("b", keeping(1));
+  auto& c = cluster.add("c", keeping(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(8 * 1024, 27);
+  const auto id = store::object_id(data);
+  auto asked = std::make_shared<std::atomic_size_t>(0);
+  // The first asked puts the copy on the other, as though it had always been there; the
+  // second gives it to the first and drops its own before it answers.
+  const auto moving = [&](ClusterNode& self, ClusterNode& other) -> test::Interpose {
+    return [&, asked](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+      if (seen != store::message::get_object) return std::nullopt;
+      const auto turn = asked->fetch_add(1);
+      if (turn <= 1) EXPECT_TRUE(other.data().put(id, data));
+      if (turn == 1) EXPECT_TRUE(self.data().remove(id));
+      return std::nullopt;
+    };
+  };
+  b.interpose(moving(b, c));
+  c.interpose(moving(c, b));
+  auto strand = boost::asio::make_strand(cluster.io().context);
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 1, 1)}, members({a.id(), b.id(), c.id()}));
+
+  const auto answer = classed_read(strand, objects, domain::domain_v1, id, 20s);
+  EXPECT_GE(asked->load(), 3u) << "the move was not between two members asked in turn";
+  ASSERT_TRUE(answer.found);
+  EXPECT_EQ(answer.result.object->bytes, data);
+  EXPECT_EQ(answer.absence, Absence::none);
+  EXPECT_TRUE(answer.unheard.empty());
+  b.interpose({});
+  c.interpose({});
+}
+
+// Found is final whoever is away: nobody is named.
+TEST(ContextClassedObjects, AFoundReadNamesNobodyUnheard) {
+  Cluster cluster;
+  auto& a = cluster.add("a", keeping(1));
+  auto& b = cluster.add("b", keeping(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto b_id = b.id();
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b_id));
+  const auto data = pattern(8 * 1024, 28);
+  const auto id = store::object_id(data);
+  ASSERT_TRUE(a.data().put(id, data));
+  auto strand = boost::asio::make_strand(cluster.io().context);
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 1, 1)}, members({a.id(), b_id}));
+
+  const auto answer = classed_read(strand, objects, domain::domain_v1, id, 10s);
+  ASSERT_TRUE(answer.found);
+  EXPECT_EQ(answer.absence, Absence::none);
+  EXPECT_TRUE(answer.unheard.empty());
+  const auto local = ensure_local(strand, objects, domain::domain_v1, id, 10s);
+  EXPECT_TRUE(local.here);
+  EXPECT_TRUE(local.unheard.empty());
 }
 
 }  // namespace

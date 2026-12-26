@@ -40,6 +40,10 @@ using dannan::net::MessageType;
 // object_durability_barrier and durability_covered; CONTROL lane: the rest.
 inline constexpr MessageType have_object = dannan::net::message_type("dagda/have_object");
 inline constexpr MessageType get_object = dannan::net::message_type("dagda/get_object");
+// get_object's 404 says in its code whether the node that has no copy holds a claim on the
+// object: this, or "not_found". The status alone is the answer, so a peer that reads only it
+// is not misled.
+inline constexpr const char* not_found_claimed = "not_found_claimed";
 inline constexpr MessageType put_object = dannan::net::message_type("dagda/put_object");
 inline constexpr MessageType delete_object = dannan::net::message_type("dagda/delete_object");
 inline constexpr MessageType get_control_object = dannan::net::message_type("dagda/get_control_object");

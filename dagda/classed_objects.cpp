@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <boost/asio/post.hpp>
+#include <iterator>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -34,10 +35,33 @@ void need_deadline(std::chrono::milliseconds deadline, const char* what) {
   if (deadline.count() <= 0) throw std::invalid_argument(std::string(what) + " needs a deadline that is positive");
 }
 
+// What more is known of an object not found: final only when every member that may hold a
+// copy said twice that it holds none.
+template <typename Answer, typename Evidence>
+void judge_absence(Answer& out, const std::vector<NodeId>& members, const Evidence& evidence) {
+  std::set_difference(members.begin(), members.end(), evidence.absent.begin(), evidence.absent.end(), std::back_inserter(out.unheard));
+  // Each said so once and there was no time to ask again: none has been heard to the end.
+  if (out.unheard.empty() && !evidence.settled) out.unheard = members;
+  if (!out.unheard.empty())
+    out.absence = Absence::copies_unreachable;
+  else
+    out.absence = evidence.claimed ? Absence::named_and_gone : Absence::none;
+}
+
 }  // namespace
 
 ContextClassedObjects::ContextClassedObjects(Context::Objects& objects, NodeId self, domain::DomainId domain, std::vector<ObjectClass> classes, Members members)
-    : _objects(objects), _self(self), _domain(domain), _classes(std::move(classes)), _members(std::move(members)) {
+    : _objects(objects),
+      _self(self),
+      _domain(domain),
+      _classes(std::move(classes)),
+      _members(std::move(members)),
+      _may_hold(std::make_shared<const std::function<std::vector<NodeId>()>>([self, classes = _classes, members = _members] {
+        std::set<NodeId> ids{self};
+        for (const auto& object_class : classes)
+          for (const auto& id : members(object_class)) ids.insert(id);
+        return std::vector<NodeId>(ids.begin(), ids.end());
+      })) {
   std::set<std::string> names;
   for (const auto& object_class : _classes) {
     if (object_class.copies == 0) throw std::invalid_argument("object class '" + object_class.name + "' keeps no copies");
@@ -69,7 +93,7 @@ void ContextClassedObjects::write(const domain::DomainId& domain, store::Bytes d
 
   // Rule 1: the copies sought are bounded by the members that may hold the class, in reach
   // or not, so a node alone seeks one and is not short; a member that is down still counts.
-  const uint32_t members = std::max<uint32_t>(1, _members(*object_class));
+  const uint32_t members = std::max<uint32_t>(1, static_cast<uint32_t>(_members(*object_class).size()));
   const uint32_t wanted = how.spread == 0 ? object_class->spread : std::min(how.spread, object_class->copies);
   const uint32_t sought = std::min(wanted, members);
 
@@ -105,11 +129,11 @@ void ContextClassedObjects::read(const domain::DomainId& domain, const ObjectId&
     boost::asio::post(executor, [out = std::move(out), done = std::move(done)]() mutable { done(std::move(out)); });
     return;
   }
-  _objects.read(id, std::move(options), deadline, executor, [done = std::move(done)](ReadResult result) mutable {
+  options.settle_absence = true;
+  _objects.read(id, std::move(options), deadline, executor, [may_hold = _may_hold, done = std::move(done)](ReadResult result) mutable {
     ObjectRead out;
     out.found = static_cast<bool>(result.object);
-    // Until the read's four answers are served, nothing found is never final.
-    out.absence = out.found ? Absence::none : Absence::copies_unreachable;
+    if (!out.found) judge_absence(out, (*may_hold)(), result);
     out.result = std::move(result);
     done(std::move(out));
   });
@@ -124,10 +148,11 @@ void ContextClassedObjects::ensure_local(const domain::DomainId& domain, const O
     boost::asio::post(executor, [out = std::move(out), done = std::move(done)]() mutable { done(std::move(out)); });
     return;
   }
-  _objects.ensure_local(id, std::move(options), deadline, executor, [done = std::move(done)](store::DataLocal local) mutable {
+  options.settle_absence = true;
+  _objects.ensure_local(id, std::move(options), deadline, executor, [may_hold = _may_hold, done = std::move(done)](store::DataLocal local) mutable {
     ObjectLocal out;
     out.here = local.held;
-    out.absence = out.here ? Absence::none : Absence::copies_unreachable;
+    if (!out.here) judge_absence(out, (*may_hold)(), local);
     out.local = std::move(local);
     done(std::move(out));
   });

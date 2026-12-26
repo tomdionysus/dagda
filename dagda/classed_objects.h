@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -27,13 +28,15 @@ namespace dagda::v10 {
 /// class the domain has not.
 class DAGDA_EXPORT ContextClassedObjects final : public ClassedObjects {
  public:
-  /// The members that may hold a class now, in reach or not: the agreed list's, by the
-  /// class's capability. Never nought on a node that stores.
-  using Members = std::function<uint32_t(const ObjectClass&)>;
+  /// The members that may hold a copy of a class now, in reach or not: the agreed list's, by
+  /// the class's capability, and any that has lost the capability and may not have drained its
+  /// copies yet. Each once, this node among them on a node that stores. Its size bounds the
+  /// copies a write seeks.
+  using Members = std::function<std::vector<NodeId>(const ObjectClass&)>;
 
   /// `objects` is the node's and must outlive this. `self` is this node, `domain` the domain
   /// it holds, `classes` that domain's classes, the first being the one an empty name means;
-  /// none, and every write is refused `no_such_class`. `members` is asked at each write.
+  /// none, and every write is refused `no_such_class`. `members` is asked at each call.
   /// Throws std::invalid_argument for a class with no copies, a spread of nought or above
   /// its copies, or a name another class has.
   ContextClassedObjects(Context::Objects& objects, NodeId self, domain::DomainId domain, std::vector<ObjectClass> classes, Members members);
@@ -43,9 +46,13 @@ class DAGDA_EXPORT ContextClassedObjects final : public ClassedObjects {
   /// write waits without one. Waits as Context::Objects::write_waits says. Thread-safe.
   void write(const domain::DomainId& domain, store::Bytes data, ClassedWrite how, boost::asio::any_io_executor executor,
              std::function<void(SpreadEvidence)> done) override;
-  /// Reads an object and completes on `executor`, never inline. Until the read's four answers are
-  /// served it answers found, or `copies_unreachable`: never a final "not found". Throws
-  /// std::invalid_argument for a deadline that is not positive. Thread-safe.
+  /// Reads an object and completes on `executor`, never inline. Not found, the members that
+  /// answered are asked a second time within the deadline (ReadOptions::settle_absence, set
+  /// here), and the members are those `members` gives when the answer comes, so one retired
+  /// meanwhile is not waited for. `copies_unreachable` names those that did not say, both times,
+  /// that they hold no copy: down, silent, with a disk offline, or not asked twice in the time.
+  /// `named_and_gone` is a claim on the object held by a member. Throws std::invalid_argument
+  /// for a deadline that is not positive. Thread-safe.
   void read(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
             std::function<void(ObjectRead)> done) override;
   /// Makes an object local and completes on `executor`, never inline; answers as read does.
@@ -62,6 +69,9 @@ class DAGDA_EXPORT ContextClassedObjects final : public ClassedObjects {
   const domain::DomainId _domain;
   const std::vector<ObjectClass> _classes;
   const Members _members;
+  // Every member that may hold a copy in the domain, whatever its class, sorted, this node
+  // among them. Shared, so a read in flight needs nothing of this object.
+  const std::shared_ptr<const std::function<std::vector<NodeId>()>> _may_hold;
 };
 
 }  // namespace dagda::v10

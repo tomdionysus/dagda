@@ -265,6 +265,11 @@ struct DAGDA_EXPORT ReadOptions {
   size_t stripe = 0;
   /// Set to cancel; co-owned, as WriteOptions::cancelled.
   std::shared_ptr<std::atomic_bool> cancelled{};
+  /// Found nowhere, ask every node a second time within the same deadline, and tell who said
+  /// both times that it holds no copy (`absent`, `claimed`, `settled`). One round does not prove
+  /// an absence: a copy moving from a node not yet asked to one already asked is missed by both
+  /// (contract version 10).
+  bool settle_absence = false;
 };
 
 /// What a read came to: the object, where it came from, and how the read ended.
@@ -277,6 +282,11 @@ struct DAGDA_EXPORT ReadResult {
   ReadEnd end = ReadEnd::unavailable;           ///< How the read ended.
   /// Bringing nothing: the peers asked that had not answered, sorted (contract version 9).
   std::vector<dannan::identity::NodeId> given_up{};
+  /// With ReadOptions::settle_absence, bringing nothing: the nodes, sorted and this one included,
+  /// that said they hold no copy, in every round asked. A node with a disk offline cannot say so.
+  std::vector<dannan::identity::NodeId> absent{};
+  bool claimed = false;  ///< One of the nodes asked, this one included, holds no copy and holds a claim on the object.
+  bool settled = false;  ///< Two rounds were asked, each begun after the call was: `absent` is proof for the nodes in it.
 };
 
 /// What asking every node to take or drop an object came to, each node in one of the three.
@@ -295,6 +305,11 @@ struct DAGDA_EXPORT DataLocal {
   bool held = false;                               ///< In this node's pool.
   std::vector<dannan::identity::NodeId> given_up;  ///< Not held: the peers asked that had not answered, sorted.
   std::string why;                                 ///< Not held: what stopped it.
+  /// With ReadOptions::settle_absence, not held: the nodes, sorted and this one included,
+  /// that said they hold no copy, in every round asked. A node with a disk offline cannot say so.
+  std::vector<dannan::identity::NodeId> absent{};
+  bool claimed = false;  ///< One of the nodes asked, this one included, holds no copy and holds a claim on the object.
+  bool settled = false;  ///< Two rounds were asked, each begun after the call was: `absent` is proof for the nodes in it.
 };
 
 /// What an asynchronous claim came to. `ran`: it ran to its end, and then
@@ -1123,6 +1138,11 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// The stages, then how the read ended.
   ReadResult read_impl(const ObjectId& id, const ReadOptions& options);
   ReadResult read_stages(const ObjectId& id, const ReadOptions& options);
+  /// Adds this node to a read's absences when it `missed` the object with every disk online,
+  /// and its claim on it. Waits on local I/O only.
+  void add_own_absence(const ObjectId& id, bool missed, ReadResult& result) const;
+  /// One wait on the object's fetch, joined or led; `joined` says which.
+  ReadResult await_fetch(const ObjectId& id, const ReadOptions& options, bool opportunistic_persist, dannan::contract::TimePoint deadline, bool& joined);
   /// `until`: the deadline a read's earlier stages already ran on.
   ReadResult get_remote(const ObjectId& id, const ReadOptions& options, bool opportunistic_persist,
                         std::optional<dannan::contract::TimePoint> until = std::nullopt);
@@ -1137,9 +1157,10 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// `sample_link`: a fetch it leads teaches the link's estimate as it lands; repair's do
   /// not, as its window samples the link from everything it moved.
   /// `served_by`: the node whose copy it is, with a result.
+  /// `joined`: set to whether the fetch was in flight already.
   using FetchDone = std::function<void(ObjectData result, FetchAnswer answer, std::optional<dannan::identity::NodeId> served_by)>;
   std::shared_ptr<SharedFetch> start_fetch(const ObjectId& id, const ReadOptions& options, bool opportunistic_persist, FetchDone on_done = {},
-                                           bool sample_link = true);
+                                           bool sample_link = true, bool* joined = nullptr);
   /// What landed in repair's window leaves to do: the storage event once a drain, and a
   /// sample for the link's estimate.
   void repair_landed(const RepairLanding& landing);

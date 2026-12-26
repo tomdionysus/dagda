@@ -13,7 +13,9 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "dagda/domain/storage_key.h"
@@ -24,13 +26,30 @@
 
 namespace dagda::ledger {
 
+/// The object classes a held object was written under, as far as this node knows. An object
+/// written under several is of each of them.
+struct DAGDA_EXPORT HeldClasses {
+  /// It may be of classes not listed here: the record was lost and rebuilt from the disk, which
+  /// does not say. Such an object is never removed as surplus.
+  bool unknown = false;
+  /// It was written with no class named, so it is of the class its stored kind has.
+  bool stored_kind = false;
+  /// The classes named by its writes.
+  std::set<std::string> names;
+  /// Equal when all three are.
+  bool operator==(const HeldClasses&) const = default;
+};
+
 // Which objects one local store holds (requirement L3), kept on the state
 // device so a restarted store knows at once instead of walking its disk.
 // Once seeded it is the store's whole answer to "do I hold this"; until then
 // the store answers as it always has and only queues what changes. A held
-// record's value is 1 as eight big-endian bytes. Its files are Macha's
-// layout v18's: the trie's, `seeded` and `verify-next`; the trie is sealed
-// under the node-local key.
+// record's value is 1 as eight big-endian bytes for an object of its stored
+// kind's class, and says the classes for any other (HeldClasses). Its files are
+// Macha's layout v18's: the trie's, `seeded` and `verify-next`; the trie is
+// sealed under the node-local key. `classed` joins them, durably, before the
+// first record that names a class: from then an object found on the disk with no
+// record is of unknown class, where before it no object had one.
 //
 // The store queues each change under its own index lock, so they are queued
 // in the order they happened, and flushes outside that lock: a flush
@@ -55,8 +74,26 @@ class DAGDA_EXPORT HeldLedger {
   // order. Waits as held() does.
   std::vector<ObjectId> held_with_prefix(uint16_t prefix) const;
   // Queues a change. The caller holds the lock that orders its changes.
-  // Waits on nothing.
+  // Waits on nothing. An object recorded held keeps the classes it has; one
+  // with no record is of its stored kind's class, or of unknown class once
+  // this ledger has named any.
   void record(const ObjectId&, bool held);
+  /// The longest class name a record keeps, in bytes.
+  static constexpr size_t max_class_name = 255;
+  /// The most classes a record names; one of more is recorded with `unknown`.
+  static constexpr size_t max_classes = 32;
+  /// Queues that the object is held and was written under `object_class`, beside the classes it
+  /// has; empty for a write that named none. As record() otherwise. Throws std::invalid_argument,
+  /// queueing nothing, for a name longer than max_class_name.
+  void record_written(const ObjectId& id, const std::string& object_class);
+  /// Queues what another holder says of the object's classes: added to those recorded here, and
+  /// no longer unknown when the holder knows them. Nothing for an object not held when it is
+  /// installed. As record() otherwise. Throws std::invalid_argument, queueing nothing, for a name
+  /// longer than max_class_name.
+  void learn(const ObjectId& id, const HeldClasses& classes);
+  /// The classes of a held object; nothing for one not held, and nothing before the ledger is
+  /// seeded. Waits as held() does.
+  std::optional<HeldClasses> classes(const ObjectId& id) const;
   // Journals and installs every queued change, in order. Waits on the
   // state device (the journal's fsync).
   void flush();
@@ -87,6 +124,14 @@ class DAGDA_EXPORT HeldLedger {
   void set_verify_next(uint16_t);
 
  private:
+  // A change as queued. What it makes of the record depends on the record, so that is worked
+  // out as it is installed.
+  struct Queued {
+    enum class Kind : uint8_t { removed, found, written, learned };
+    ObjectId id;
+    Kind kind = Kind::found;
+    HeldClasses classes;
+  };
   // Journals and installs what is queued, in order.
   void install_queued() DANNAN_REQUIRES(_flush_mutex);
   // Journals without the lookup lock: it touches only the trie's journal,
@@ -97,6 +142,8 @@ class DAGDA_EXPORT HeldLedger {
   const std::filesystem::path _dir;
   dannan::storage::FileSystem& _files;
   std::atomic_bool _seeded{false};
+  // `classed` is on the disk: some record has named a class.
+  std::atomic_bool _classed{false};
   uint16_t _verify_next = 0;
   // Held across a flush (the journal's fsync), so journal writes and
   // installs keep the order the changes were queued in. Taken before
@@ -109,7 +156,7 @@ class DAGDA_EXPORT HeldLedger {
   std::atomic<uint64_t> _removals{0};
   // Memory only; taken inside _flush_mutex, never with _trie_mutex.
   dannan::contract::Mutex _queue_mutex;
-  std::vector<ObjectTrie::Change> _queued DANNAN_GUARDED_BY(_queue_mutex);
+  std::vector<Queued> _queued DANNAN_GUARDED_BY(_queue_mutex);
 };
 
 }  // namespace dagda::ledger

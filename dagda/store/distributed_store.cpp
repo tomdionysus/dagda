@@ -86,6 +86,41 @@ bool refused_with(const CallOutcome& outcome, uint16_t status) {
   return refusal && refusal->status == status;
 }
 
+bool refused_as(const CallOutcome& outcome, std::string_view code) {
+  if (!outcome.reply) return false;
+  const auto refusal = dannan::net::refusal_of(*outcome.reply);
+  return refusal && refusal->code == code;
+}
+
+// Who said, in every round asked, that it holds no copy of an object. Two rounds prove it: one
+// is fooled by a copy that moves from a node not yet asked to one that has answered.
+class AbsenceRounds {
+ public:
+  // A round that found nothing; true when a second could prove what it said.
+  bool take(const std::vector<NodeId>& absent, bool claimed) {
+    if (_rounds++ == 0) {
+      _absent = absent;
+    } else {
+      std::vector<NodeId> both;
+      std::set_intersection(_absent.begin(), _absent.end(), absent.begin(), absent.end(), std::back_inserter(both));
+      _absent = std::move(both);
+    }
+    _claimed = _claimed || claimed;
+    return _rounds < 2 && !_absent.empty();
+  }
+  template <typename Answer>
+  void tell(Answer& answer) const {
+    answer.absent = _absent;
+    answer.claimed = _claimed;
+    answer.settled = _rounds >= 2;
+  }
+
+ private:
+  size_t _rounds = 0;
+  std::vector<NodeId> _absent;
+  bool _claimed = false;
+};
+
 // The object in a get_object reply: checked against the id and its own
 // hash, then slid over its prefix to keep the allocation and the frame's
 // retained memory. The reply's buffer is the caller's to give back to the
@@ -541,6 +576,9 @@ struct DistributedStore::SharedFetch {
   std::map<NodeId, Asked> active DANNAN_GUARDED_BY(mutex);
   // Those whose call ended with no answer, and at the end those still unanswered.
   std::set<NodeId> silent DANNAN_GUARDED_BY(mutex);
+  // Those that answered that they hold no copy, and whether one of them holds a claim on it.
+  std::set<NodeId> absent DANNAN_GUARDED_BY(mutex);
+  bool claimed DANNAN_GUARDED_BY(mutex) = false;
   // Told once the fetch is done, outside its lock: a reader that does not wait on it
   // (repair's pull).
   std::vector<FetchDone> on_done DANNAN_GUARDED_BY(mutex);
@@ -3211,6 +3249,20 @@ std::optional<Bytes> DistributedStore::get(const ObjectId& id, ReadOptions optio
 ReadResult DistributedStore::read_impl(const ObjectId& id, const ReadOptions& options) {
   const auto until = _time.now() + options.deadline;
   auto result = read_stages(id, options);
+  if (options.settle_absence && !result.object) {
+    AbsenceRounds rounds;
+    auto again = options;
+    while (rounds.take(result.absent, result.claimed)) {
+      if (_stopping.load() || (options.cancelled && options.cancelled->load(std::memory_order_relaxed))) break;
+      if (options.deadline.count() > 0) {
+        again.deadline = std::chrono::ceil<std::chrono::milliseconds>(until - _time.now());
+        if (again.deadline.count() <= 0) break;
+      }
+      result = read_stages(id, again);
+      if (result.object) break;
+    }
+    if (!result.object) rounds.tell(result);
+  }
   if (result.object)
     result.end = ReadEnd::served;
   else if (result.answer == FetchAnswer::not_found)
@@ -3264,6 +3316,7 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
   };
   std::shared_ptr<ObjectBuffer> local;
   std::optional<dannan::sched::RetainedMemoryLedger::Lease> local_memory;
+  bool missed = false;
   {
     const auto admitted = admit_data(options.frame, _options.extent_size, wait(), options.cancelled.get());
     if (!admitted) return {};
@@ -3271,7 +3324,9 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
     // it go (Macha's ds:1749-1753 at f0597a4).
     local_memory = read_memory(options, own_deadline, until);
     if (!local_memory) return {};
+    const bool every_backend = _data.every_backend_online();
     local = read_local(_data, _context.buffers(), id);
+    missed = !local && every_backend && _data.every_backend_online();
   }
   if (_options.read_trace) _options.read_trace("local");
   if (local) {
@@ -3305,7 +3360,14 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
   auto result = get_remote(id, options, interactive, own_deadline ? std::optional(until) : std::nullopt);
   if (result.object && options.frame == FrameType::read_ahead) _activity.note(options.frame, result.object->bytes.size());
   said("remote", result.object ? result.object->bytes.size() : 0, static_cast<bool>(result.object));
+  if (options.settle_absence && !result.object) add_own_absence(id, missed, result);
   return result;
+}
+
+void DistributedStore::add_own_absence(const ObjectId& id, bool missed, ReadResult& result) const {
+  if (!missed) return;
+  result.absent.insert(std::lower_bound(result.absent.begin(), result.absent.end(), _self), _self);
+  result.claimed = result.claimed || _claims.retained(contract::RetentionClass::data, id);
 }
 
 std::optional<dannan::sched::RetainedMemoryLedger::Lease> DistributedStore::read_memory(const ReadOptions& options, bool own_deadline,
@@ -3345,8 +3407,20 @@ ReadResult DistributedStore::get_remote(const ObjectId& id, const ReadOptions& o
   // fetch does, and each peer's answer is under call_no_progress.
   // No deadline is the end of time.
   const auto deadline = until ? *until : options.deadline.count() > 0 ? _time.now() + options.deadline : dannan::contract::TimePoint::max();
+  bool joined = false;
+  auto out = await_fetch(id, options, opportunistic_persist, deadline, joined);
+  // A fetch already in flight may have been told of an absence older than this read: it
+  // proves nothing here, and the holders are asked afresh while there is time.
+  if (options.settle_absence && joined && !out.object && !_stopping.load() && _time.now() < deadline &&
+      !(options.cancelled && options.cancelled->load(std::memory_order_relaxed)))
+    out = await_fetch(id, options, opportunistic_persist, deadline, joined);
+  return out;
+}
+
+ReadResult DistributedStore::await_fetch(const ObjectId& id, const ReadOptions& options, bool opportunistic_persist, dannan::contract::TimePoint deadline,
+                                         bool& joined) {
   const bool foreground = options.frame == FrameType::foreground;
-  const auto fetch = start_fetch(id, options, opportunistic_persist);
+  const auto fetch = start_fetch(id, options, opportunistic_persist, {}, true, &joined);
 
   // A holder that has sent no byte for half of what this reader had left when it was asked
   // has the next asked beside it, so a silent one leaves time for one that answers. Its own
@@ -3391,6 +3465,10 @@ ReadResult DistributedStore::get_remote(const ObjectId& id, const ReadOptions& o
       for (const auto& [node, call] : fetch->active)
         if (!fetch->silent.contains(node)) out.given_up.push_back(node);
       std::sort(out.given_up.begin(), out.given_up.end());
+      if (options.settle_absence) {
+        out.absent.assign(fetch->absent.begin(), fetch->absent.end());
+        out.claimed = fetch->claimed;
+      }
     }
     if (!fetch->done) {
       // The transfer belongs to the object, not to any one reader: it is
@@ -3415,7 +3493,7 @@ ReadResult DistributedStore::get_remote(const ObjectId& id, const ReadOptions& o
 }
 
 std::shared_ptr<DistributedStore::SharedFetch> DistributedStore::start_fetch(const ObjectId& id, const ReadOptions& options, bool opportunistic_persist,
-                                                                             FetchDone on_done, bool sample_link) {
+                                                                             FetchDone on_done, bool sample_link, bool* joined) {
   const bool foreground = options.frame == FrameType::foreground;
   std::shared_ptr<SharedFetch> fetch;
   bool leader = false;
@@ -3464,6 +3542,7 @@ std::shared_ptr<DistributedStore::SharedFetch> DistributedStore::start_fetch(con
       leader = true;
     }
   }
+  if (joined) *joined = !leader;
   if (options.frame == FrameType::foreground || options.frame == FrameType::read_ahead)
     for (const auto& handle : promote) handle->promote(options.frame);
   if (leader) {
@@ -3596,6 +3675,7 @@ void DistributedStore::fetched(const std::shared_ptr<SharedFetch>& fetch, const 
                                CallOutcome outcome) {
   ObjectData data;
   bool absent = false;
+  bool claimed = false;
   if (outcome.reply && outcome.reply->type == message::object_reply) {
     try {
       data = take_object_reply(std::move(*outcome.reply), fetch->id, _context.buffers());
@@ -3612,6 +3692,7 @@ void DistributedStore::fetched(const std::shared_ptr<SharedFetch>& fetch, const 
     }
   } else {
     absent = refused_with(outcome, 404);
+    claimed = absent && refused_as(outcome, message::not_found_claimed);
     if (!outcome.reply) _logger.debug("object read: " + outcome_text(outcome));
   }
   {
@@ -3626,6 +3707,10 @@ void DistributedStore::fetched(const std::shared_ptr<SharedFetch>& fetch, const 
       if (!outcome.reply) fetch->silent.insert(target.id);
       ++fetch->asked;
       fetch->all_absent = fetch->all_absent && absent;
+      if (absent) {
+        fetch->absent.insert(target.id);
+        fetch->claimed = fetch->claimed || claimed;
+      }
     }
   }
   if (data) {
@@ -4879,18 +4964,14 @@ DataLocal DistributedStore::make_local(const ObjectId& id, const ReadOptions& op
   const auto held = [&] {
     out.held = true;
     out.given_up.clear();
+    out.absent.clear();
+    out.claimed = false;
     return out;
   };
   const auto failed = [&](std::string_view why) {
     out.why = options.cancelled && options.cancelled->load(std::memory_order_relaxed) ? "cancelled" : late() ? "the deadline passed" : std::string(why);
     return out;
   };
-  if (late()) return failed({});
-  {
-    const auto admitted = admit_data(options.frame, _options.extent_size, left_of(until), options.cancelled.get());
-    if (!admitted) return failed("this node's storage is busy");
-    if (_data.valid(id)) return held();
-  }
   const auto keep = [&](std::span<const uint8_t> bytes, const std::optional<NodeId>& source) {
     const auto left = left_of(until);
     if (!adopt_claims(id, source, left ? std::min(*left, claim_bound()) : claim_bound())) return false;
@@ -4900,13 +4981,36 @@ DataLocal DistributedStore::make_local(const ObjectId& id, const ReadOptions& op
     note_acknowledged(id, _self);
     return true;
   };
-  if (const auto cached = _cache.get(id); cached && keep(*cached, std::nullopt)) return held();
-  if (late()) return failed({});
-  const auto read = get_remote(id, options, false, until);
-  out.given_up = read.given_up;
-  if (!read.object) return failed(read.answer == FetchAnswer::not_found ? "no node present holds it" : "no node that answered could supply it");
-  if (keep(read.object->bytes, read.served_by)) return held();
-  return failed("this node could not store it, or could not learn its claims");
+  AbsenceRounds rounds;
+  while (true) {
+    if (late()) return failed({});
+    bool missed = false;
+    {
+      const auto admitted = admit_data(options.frame, _options.extent_size, left_of(until), options.cancelled.get());
+      if (!admitted) return failed("this node's storage is busy");
+      const bool every_backend = _data.every_backend_online();
+      if (_data.valid(id)) return held();
+      missed = every_backend && _data.every_backend_online();
+    }
+    if (const auto cached = _cache.get(id); cached && keep(*cached, std::nullopt)) return held();
+    if (late()) return failed({});
+    auto read = get_remote(id, options, false, until);
+    out.given_up = read.given_up;
+    if (read.object) {
+      if (keep(read.object->bytes, read.served_by)) return held();
+      out.absent.clear();
+      out.claimed = false;
+      return failed("this node could not store it, or could not learn its claims");
+    }
+    bool again = false;
+    if (options.settle_absence) {
+      add_own_absence(id, missed, read);
+      again =
+          rounds.take(read.absent, read.claimed) && !late() && !_stopping.load() && !(options.cancelled && options.cancelled->load(std::memory_order_relaxed));
+      rounds.tell(out);
+    }
+    if (!again) return failed(read.answer == FetchAnswer::not_found ? "no node present holds it" : "no node that answered could supply it");
+  }
 }
 
 // ---- Repair ----------------------------------------------------------------
