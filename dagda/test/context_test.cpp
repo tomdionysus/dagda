@@ -597,6 +597,91 @@ TEST(Context, ABlockingFormWaitsOnTheNodesClock) {
   EXPECT_FALSE(answer.finished);
 }
 
+// Every call is bounded by its caller's figure (the maintainer, 2026-12-26), the blocking forms by no
+// margin past it: with the spaces' thread held and the clock a little short of the deadline, the
+// evidence is already in the caller's hands.
+TEST(Context, ABlockingFormHasItsEvidenceInsideTheDeadline) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  ClusterNodeOptions stepped;
+  stepped.time = &time;
+  auto& a = cluster.add("a", stepped);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  std::promise<void> release;
+  auto released = release.get_future().share();
+  std::promise<void> holding;
+  ASSERT_TRUE(a.dagda_node().spaces()->submit([released, &holding] {
+    holding.set_value();
+    released.wait();
+  }));
+  holding.get_future().wait();
+  const heads::MutationFactory never = [](const heads::State&) -> std::unique_ptr<heads::Mutation> { return nullptr; };
+  std::promise<void> calling;
+  auto mutated = std::async(std::launch::async, [&] {
+    calling.set_value();
+    return a.api().heads().mutate(heads::SpaceId{}, never, std::chrono::milliseconds(10000));
+  });
+  calling.get_future().wait();
+  // The call takes its end time some moments after `calling`: the clock is moved on until it is
+  // seen to have been counted, and never by the whole deadline after that.
+  bool answered = false;
+  for (int step = 0; step < 99 && !answered; ++step) {
+    time.advance(std::chrono::milliseconds(100));
+    answered = mutated.wait_for(std::chrono::milliseconds(20)) == std::future_status::ready;
+  }
+  answered = answered || mutated.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+  if (!answered) time.advance(std::chrono::seconds(20));
+  release.set_value();
+  EXPECT_TRUE(answered) << "9.9 s of a 10 s deadline had passed";
+  expect_settled(mutated.get(), MutationSettled::may_land, "mutate, its deadline near");
+}
+
+// The completion itself held up: every thread of the executor is busy, so nothing posted runs. The
+// caller is answered at its figure all the same, and not a margin later.
+TEST(Context, ABlockingFormEndsAtTheDeadlineWhateverHoldsItsCompletion) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  ClusterNodeOptions stepped;
+  stepped.time = &time;
+  auto& a = cluster.add("a", stepped);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  std::promise<void> release;
+  auto released = release.get_future().share();
+  const auto executor = a.context().time().executor();
+  // One more is posted until one does not get a thread.
+  size_t held = 0;
+  for (bool ran = true; ran && held < 256; ++held) {
+    auto inside = std::make_shared<std::promise<void>>();
+    auto entered = inside->get_future();
+    boost::asio::post(executor, [inside, released] {
+      inside->set_value();
+      released.wait();
+    });
+    ran = entered.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+  }
+  std::promise<void> calling;
+  auto mutated = std::async(std::launch::async, [&] {
+    calling.set_value();
+    return a.api().heads().mutate(
+        heads::SpaceId{}, [](const heads::State&) -> std::unique_ptr<heads::Mutation> { return nullptr; }, std::chrono::milliseconds(1000));
+  });
+  calling.get_future().wait();
+  // Stepped so that the whole deadline passes and never the margin there was: 3 s at most.
+  bool answered = false;
+  for (int step = 0; step < 6 && !answered; ++step) {
+    time.advance(std::chrono::milliseconds(500));
+    answered = mutated.wait_for(std::chrono::milliseconds(1500)) == std::future_status::ready;
+  }
+  if (!answered) time.advance(std::chrono::seconds(20));
+  release.set_value();
+  EXPECT_TRUE(answered) << "the caller waited past its deadline for a completion nothing could run";
+  expect_settled(mutated.get(), MutationSettled::may_land, "mutate, its completion held up");
+}
+
 // A hosted owner reads its own tree-shaped space through the contract (Ilmarinen, 2026-11-30, the
 // maintainer: 0.5.1): one key, and a page under a prefix, through the space's own node store, on
 // the spaces' thread and completed on the caller's executor, at the current view or at a named
