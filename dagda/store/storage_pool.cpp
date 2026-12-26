@@ -807,7 +807,20 @@ std::optional<ledger::HeldClasses> StoragePool::classes(const ObjectId& id) cons
   return out;
 }
 
-ledger::PutClasses StoragePool::copy_classes(const ObjectId&) const { return {}; }
+ledger::PutClasses StoragePool::copy_classes(const ObjectId& id) const {
+  if (auto known = classes(id)) return ledger::PutClasses::copied(std::move(*known));
+  bool any_class = false;
+  for (const auto& backend : snapshot()) {
+    std::shared_ptr<LocalStore> store;
+    {
+      Lock lock(backend->mutex);
+      if (!backend->online || !backend->store) continue;
+      store = backend->store;
+    }
+    any_class |= store->names_classes();
+  }
+  return ledger::PutClasses::copied({.unknown = any_class, .stored_kind = !any_class, .names = {}});
+}
 
 uint64_t StoragePool::payload_size(const ObjectId& id) const {
   for (const auto& backend : ranked(id)) {
