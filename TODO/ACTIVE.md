@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 22:50Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 22:56Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -26,12 +26,12 @@ The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 `ARecordRebuiltFromTheDisk...` among them. The suite was at 455 cases at 22:48Z with two failures, both from `feature/space-founding`, which had
 never been run before this merge:
 - `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...`: the red that waits on Dannan's `feature/lone-genesis-recover` (its (p1), 0.16.0). Owned by
-  Dannan: the branch's tip is `e51bb1e8`, not in its develop; LDC tells Dannan Dagda depends on it landing there. Red until the Dannan we build on has it.
+  Dannan: the branch's tip is `e51bb1e8`, not in its develop; LDC has told Dannan that Dagda depends on it landing there. Red until the Dannan we build on has it.
 - `SpaceFounding.AMemberWhoseDiskIsReplacedBetweenItsBindingAndItsOpening...`: the test's own precondition. The node running the act answers its own open
   step without a request, so holding back requests leaves it opened. The design allows it: `2026-12-25-founding-a-durable-space.md` section 4, step 1 (the
   node running the act is itself a member), step 4 ("Only when all have bound: each member is told to open") and "Interrupted" ("Some opened by act X: X's
   binding was complete, so the rest are sound to open"). Mended by `cccc2572a` on feature/cluster-merges (local, not run): nodes 1 and 2 not ready, node 0
-  opened; the assertion the case is for is unchanged. LDC asked for the authority (22:52Z) and is told.
+  opened; the assertion the case is for is unchanged. LDC accepted that authority (22:53Z).
 
 **No CLEAR** (the maintainer through LDC, 22:50Z: "No need for CLEAR. Dannan, Dagda and Ilmarinen are to continue until there is no work to do."). The
 branches are still to be pushed to both remotes.
