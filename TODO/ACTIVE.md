@@ -55,18 +55,13 @@ the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts
 - A write cancelled while it is queued never begins: `d91c57cd1`, `7a8bb481c`. Why no other call has a way to end early is under Decisions.
 - Heads, registers, leases and tree reads hold, by reading; a tree node fetched for one runs on to the store's own bound.
 
-Owed there: the changed calls listed for LDC with the header's fourth revision; the asynchronous write and read confirmed by the run; `Devices::admit_data` with no wait given judged
+Owed there: the asynchronous write and read confirmed by the run; `Devices::admit_data` with no wait given judged
 (`cache_local`, `retain_data_here` and `Control::put` work on this node only); `Tickets::wait`'s blocking form; the changelog's older "stays" lines; `Control::copies`' "as offer(ids) says".
-**The header's fourth revision, begun** (feature/cluster-contract, `git log -1` there; local, not compiled): `unwatch` takes a deadline and says whether a notice still runs;
-`ClassedObjects::read` and `ensure_local` take only `options.deadline`; a deadline counts from the call and must be positive; the hold is `Context::Heads::hold`, on any space opened here;
-version 10 does not serve a host built against an earlier one, as forms are gone (Dagda's proposal: every host is rebuilt for this line; tell LDC with the list).
-Still to do in it: the brought value's founding, formation, version, ballot and `known decided`; "opened with no store" per space and domain; the late and out-of-bounds marks on each
-version of a key; the seven host questions; Found for them (2026-12-26, read, not yet in the header): Dannan has the shapes. `cluster/handover.h`: `Stood`, `Brought` (`at`, `ballot`, `founding`,
-`member_of`, `known_decided`), `compare_brought`, `HandOverItem::revision` (an answer names the revision it was given to). `cluster/standing.h`: `LossMark::made_with_no_store`. `cluster/reason.h`: `Mark::late`, `clock_out_of_bounds`.
-Lugh's 5: `heads::Register` has no mark field; a mark must be the same on every node with the same heads (4g 4.10 judges the bound per register from the two heads and the list's records, never the merging node's clock).
-Mimir's 6: yes, ballot as the register is read. Mimir's 7: `At` orders within one line of foundings; members of different foundings are unordered and the host judges, so no "later founding first".
-Ath's 2: tickets are this node's memory, so a wait by ids is a new call. Still to read in the code: a removal of a never-written key (Mimir's 8), a read with nobody in reach (3), an old handle after a rebind (1), writers' marks (4);
-then `ClassedObjects`' implementation (`dagda/classed_objects.*`) and its tests moved to the one deadline, on the line; one syntax-only compile.
+**The header's fourth revision, written** (feature/cluster-contract `c53bff393`; local, NOT compiled; the changed calls and the eight host answers sent to LDC at about 23:35Z).
+Still owed: one syntax-only compile on a claimed Pi (g++ -std=c++20 -Wall); `ClassedObjects`' implementation (`dagda/classed_objects.*`) and its tests moved to the one deadline, on the line;
+three questions to LDC, none blocking: Ath's wait for the spread of written objects by id, Ath's "is this writer finished" read, and an event for "a member came into reach".
+Known and to be made true by steps 9 to 11: a call through a space opened before a former member's rebind fails `other_founding`; versions kept out of a space are in no head
+(`VersionedRead::set_aside`), so what the heads hold is the same on every node at one head; a write out of the clock's bound is never kept as written.
 
 **Step 7, in hand: the tree layer** (branch feature/space-references, build/wt-spacerefs, off feature/cluster-merges `faed18cb9`; the
 tree, census and register reachability files are the same on every branch). `202d84d46`: the contract's fields and three red tests
@@ -396,18 +391,14 @@ failed, green 6 of 6 passed on build node D (20:42Z); `ledger_availability_test.
    Nor how a host tells a put refused by a removal (`conflict` set, `found->tombstone`) from a stale condition, and that
    a removal not yet received here is seen only after the merge, by a watch and `get_register` (told to LDC for
    AthenaSIP, 2026-12-26).
-   **Seven host questions on contract 10** (Ath 4, Lugh 1, Mimir 2; copied to `build/scratch/to-dagda-1945.txt`; none
-   blocks): answer them with the header's fourth revision, from the design and the code, not from memory. An old handle after a
-   rebind; a wait for the spread of written objects by id; what a read with no copy in reach waits for; whether a writer is
-   finished, and its highest number; the late and out-of-bounds marks on each version of a key; the brought value's
-   ballot; the order of formations across two foundings.
+   The eight host questions on contract 10 are answered with the header's fourth revision (Resume here).
 8. **Repair still to do** (Macha's ask, 2026-12-26; for 0.9.0, after the critical path; LDC has no objection).
    `RepairDiagnostics` has only counts since start, so slow repair looks like stuck repair. Wanted: objects and bytes
    still to send or fetch as the latest walk found them, less what landed since, with when that walk ended and whether a
    whole one has; what no peer can supply stays in `pull_unsourceable`. Tests first.
 9. **"Opened with no store" is readable at any later start** (Kvasir's condition on 4g's entry 127, 2026-12-26). The mark
    is durable in Dannan's formation record; Dagda's part is to show it per space and per domain from a read, not only by
-   the `set_reformed` notice. `context_v10.h` has no field for it: add one in the header's fourth revision, served with
+   the `set_reformed` notice. `context_v10.h` has it (`LossMark loss` on `DomainEntry` and `DomainSpaceOpened`), served with
    step 11. Dannan's shape is on its develop (`dannan/cluster/registers.h`,
    `dannan/cluster/reason.h`), its suite passed: `LossMark::made_with_no_store`, kept in the set's record until a newer
    mark replaces it, and `Evidence::loss` on a decided answer. **So the header's fourth revision can go on**; tell Dannan
@@ -1751,6 +1742,14 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### A version kept out of a space is shown beside the key, never among its versions (Dagda, 2026-12-26)
+4g 4.10 puts the marks `late` and `clock_out_of_bounds` on each version of a keep-both key at a read. The marked versions are in no head but in this node's batch of
+late data, so contract 10 gives them in a list of their own. Why: a host's merge must give the same bytes on every node, and a mark on a version in the head would depend
+on what each node had met. A host writes what it wants of them as an ordinary commit.
+
+### An answer to late data names the revision it was given to (Dagda, 2026-12-26)
+As Dannan's hand-over does. Why: a second former member may bring a value after the host has read the batch, and answering it unseen would drop that value.
 
 ### Only reads and writes can be ended early (Dagda, 2026-12-26; LDC's question)
 `WriteOptions::cancelled` and `ReadOptions::cancelled` end one write, read, `hydrate` or `ensure_local`: a running one looks at least every 20 ms, a queued one never begins. The other
