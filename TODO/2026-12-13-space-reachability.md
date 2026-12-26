@@ -110,6 +110,18 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
        `reconcile`, a read's merge), so a commit at the next number can land and cover it before the merge is published. What the
        merge introduces is held until it is published or given up, whatever the clock covers.
 
+12. **Collection runs continuously, in bounded pieces** (LDC, 2026-12-26: "an explicit tested property of step 7 ... not only
+    in occasional rounds"). What makes something collectable (a head landing, a clock coming to cover, a member's answer or
+    retirement, a hold dropped, a window passing) makes a piece of work due at once; no piece waits for a round's turn. A piece
+    is bounded in objects looked at and removed, keeps its place, and gives way to user access between pieces, never below the
+    share kept for background work. CONTROL's compaction is one of those pieces. On stepped time, each red first:
+    a. an object that becomes collectable just after a round ended goes without the round's interval passing;
+    b. a backlog many pieces long is worked through piece after piece, each within its bound, with user calls served between;
+    c. under user load that never stops, pieces still run and the backlog falls;
+    d. one space whose member has not answered keeps its own objects, and the other spaces' pieces go on;
+    e. with nothing collectable, no piece runs and nothing polls;
+    f. a restart in the middle goes on, and does not begin the whole backlog again.
+
 ## Dependants (swept 2026-12-13, read only)
 
 | Dependant | Objects named outside register refs | Today | What it does |

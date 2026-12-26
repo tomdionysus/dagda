@@ -24,7 +24,7 @@ The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 
 **Step 7, in hand: the tree layer** (branch feature/space-references, build/wt-spacerefs, off feature/cluster-merges `faed18cb9`; the
 tree, census and register reachability files are the same on every branch). `202d84d46`: the contract's fields and three red tests
-(`HeadsTreeControl.*`); the commit after it is the code. Neither is compiled or run: `run7a.sh` with `red7a.tar` and `green7a.tar` is on
+(`HeadsTreeControl.*`); `95f742518` is the code. Neither is compiled or run: `run7a.sh` with `red7a.tar` and `green7a.tar` is on
 build node C, to start when `run45.exit` is there (red 3 of 3, then green with every suite that reads a tree). Its design:
 - `control` last in `TreeReferences` and `TreeRecordShape`; `TreeRecords::child_control(record)`, none by default; `spill_shape` says its own.
 - `TreeNodeChild` gains, last, `named`: a CONTROL object a value names, which is no node of the tree and is never descended into.
@@ -36,6 +36,7 @@ build node C, to start when `run45.exit` is there (red 3 of 3, then green with e
 - Tests, red first, in a new `heads_tree_control_test.cpp` with a codec of its own (the neutral codec's bytes are pinned by vectors):
   inline, child record and spill each say it, in `references` and in `node_children`; the census counts it, follows it out, and equals
   a walk; `build` and `update` refuse a codec that differs, either way round, naming the key.
+Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
 Then, in order: the space's option and head state; `says_all`; the provider for a declared space (beside `RegisterReachability`, whose
 author proofs, release clock and withheld authors it must share, `register_reachability.cpp` 155-250 and 374-471); holds; the window.
 
@@ -582,20 +583,12 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
     is one write queue; a slot's walk and seed grow with its keys; neither measured).
   - **NodeId:** one type, Dannan's; asked of Dannan; `v10::NodeId` becomes it by `using`. Tell LDC the outcome.
   - Lugh's fixture question: answered (the installed `dagda_test_fixtures`: `SimStore`, `Cluster`).
-- **The decided-space engine's store port: Dagda's reading SENT to Dannan (2026-12-26); four points await Dannan.**
-  The header is `dannan/cluster/store.h` (875d1233 on Dannan's `feature/contract-2`, read at
-  `../dannan/build/wt-contract2/dannan/cluster/store.h`; pin nothing); step 10 fakes against it. Dannan's four
-  readings confirmed: (1) the summary covers the registers as stored only, floors beside the root, Dagda keeps the
-  root current; (2) the vote count is added in the keep's own durable step: Dagda keeps it a set, `mark()` answers
-  the directory's base plus the sets' sum, a `drop` folds the set's count into the mark first (too high is harmless,
-  too low is the fault: Dannan asked to confirm that is the count's only use); (3) a lease wait kept as formation,
-  length and `passed`, counted again in full after a restart not passed; (4) decided registers and merged data are
-  two trees under one head, the port touching the decided one only, merged data of an ended space going by the
-  end's own rule. Asked of Dannan: (A) what bounds `SetRecord::closed_for` and `StoreMark::starts` (growth with no
-  removal); (B) whether a removal's record is in the summary (then its drop is levelled) or beside the root (Dagda
-  prefers beside); (C) the engine must not assume keeps of two sets of one space finish in call order (one head a
-  space); (D) every decided register is on the node's state device, one directory a storing system, so a set's votes
-  count toward that directory's mark: say if the engine expects otherwise.
+- **The decided-space engine's store port, reviewed 2026-12-26 on Dannan's develop** (`dannan/cluster/store.h`; the fake for step 10
+  is written against it). All four earlier points are taken in its text: one close a set, the starts the engine's to shorten;
+  a removal's record outside the summary; keeps of two sets finish in either order; votes count toward a named directory's mark.
+  Three points sent, each wanted before Dannan's step 5: (1) `Keep` has no bound: how a levelling of a whole set is cut, the
+  record that says whose state it is in the last step; (2) `value()` and `base` name a round: say it is the round as stored, not
+  the one the "opened" mark lifts it to; (3) how names held and not in the level are found and dropped, a seed's among them.
 - **Step 2 in progress, the one base:** branch `feature/cluster-base` (d97cd85d9, local only until it has built), now
   the main checkout's branch, so the code index reads the tree being worked on. It is the stack with the contract
   header and `feature/dannan-0160` merged. The merge's five conflicts were the 0.16.0 line's move of message types from
@@ -1615,6 +1608,11 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### The administrators' adapter is in the one release; collection is continuous (through LDC, 2026-12-26)
+"Include them" (the maintainer): Dannan's admin kit, page base and `UserStore` are in the one release, so the adapter (entry 135)
+is too, after step 7 as before. LDC: collection running "continuously, in bounded pieces" is an explicit tested property of step 7,
+because CONTROL is compacted only at the end of a completed round today, and a forge that is never quiet completes few.
 
 ### One release, and it waits for the shares (the maintainer through LDC, 2026-12-26)
 "Keep one release" and "Keep the wait". I had proposed a forge-only release of the merged base plus step 7, without (g5); both
