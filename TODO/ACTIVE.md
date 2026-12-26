@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 23:15Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 23:18Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -22,7 +22,7 @@ Ilmarinen answered: every forge space was made after the 0.5.1 author change (it
 author records). Its condition, that work in flight never counts as settled, added forced test 11e: merges need a hold.
 The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 
-**The whole suite over the merged base (build node C, `run45b.sh`, started 22:09Z):** the 52 named cases pass, 52 of 52. At 23:14Z it was at 1363 cases, in
+**The whole suite over the merged base (build node C, `run45b.sh`, started 22:09Z):** the 52 named cases pass, 52 of 52. At 23:18Z it was at 1740 cases, past
 `SimStore.*`, with six failures. The first three come from tests of `feature/space-founding`, never run before this merge; each mend goes on feature/cluster-merges:
 - `DagdaNode.ASpaceKeptOnDiskIsFoundedThroughAnyNode...`: **a fault of ours, in the product.** The act runs "on any node", but its last step,
   `Agreement::found`, proposed from the node that ran it, and Dannan takes proposals only from a space's own nodes ("only the owner's nodes vote or write",
@@ -57,9 +57,12 @@ no longer usable here and no newer than the committed one; six answers carry it 
 **(c)'s docs are done:** `58e8d0aad` on feature/space-references folds the changelog's 0.10.0 section into 0.9.0 and mends upgrade.md, restore.md, objects.md and CONTRIBUTING.md.
 **For step 6 (layout v20):** `dagda/node.cpp`'s startup WARN and two expectations in `node_seams_test.cpp` still say "0.10.0"; change them there, with the changelog's and upgrade.md's v19 lines.
 **build node C's order, one claim of 2 cores each:** run45b (running), runfound, runbound, run7a, run7b, run7c, run7d, run7e, run7f, run7g, run5cd (which must bring its own CMake lists).
-**Contract 10 drops these forms (feature/bounded-calls, not started, red test first):** `Objects::put_here`, `put_deferred_here` and `ensure_local` without a deadline; `Control::ensure_local(id)` and
-`offer(ids)`. Their descriptions move to the deadline forms, their test uses too (context_after_stop, context_test, sim_store), and objects.md's lines on them go. Still to judge: `Devices::admit_data`
-with no wait given; `cache_local`, `retain_data_here` and `Control::put` work on this node only.
+**Contract 10's dropped forms: written on feature/bounded-calls, not compiled or run.** Red `a0601dae0` (`Context.NoFormThatMayWaitGoesWithoutADeadline`, 1 of 1 to fail, by the
+compiler's `requires`), code `831314fcd`: `Objects::put_here`, `put_deferred_here`, `ensure_local`, `Control::ensure_local` and `offer` keep only the forms with a deadline; tests, objects.md
+and changelog moved. It joins the line only with contract 10 (this branch still answers version 9, whose hosts have those forms). No script on build node C covers it yet: add its red and green, with
+`Context*:ContextAfterStop*:SimStore.*`, after `runbound.sh`. Heads, registers and tree reads checked by reading: each is answered at its deadline (`run_on_spaces`' late answer), though a tree
+node fetched for one runs on to the store's own bound. Still to judge: `Devices::admit_data` with no wait given; `cache_local`, `retain_data_here` and `Control::put` work on this node only.
+**Next on that branch:** the domains part of `context_v10.h` read for calls without a deadline; ending one call early, or why the deadline is enough; the list of changed calls for LDC.
 
 **Every public call bounded by its caller: a breach, in current work** (the maintainer through LDC, 2026-12-26: "That shouldn't be
 possible at all. All calls are bounded as per the laws."). In 0.7.0 `Control::ensure_local` and `offer` take no deadline and ask peers
