@@ -976,6 +976,66 @@ TEST(HeadsReconcile, AMergesClaimsOnPeersAreDeferredIfTheyFail) {
   EXPECT_EQ(barrier.left.load(), barrier.owed.load());
 }
 
+// Takes this node's copy of every CONTROL object a claim names, for as many claims as it is told: the
+// claim holds, as the store's does where a copy is not here, and the objects are gone.
+class TakesNodes final : public heads::ClaimBarrier {
+ public:
+  std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
+  std::vector<ObjectId> retain_data(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
+  bool retain_control_here(const std::vector<ObjectId>& ids, const heads::Dot&) override {
+    if (!claims) return true;
+    --claims;
+    for (const auto& id : ids) taken += control->remove(id) ? 1 : 0;
+    return true;
+  }
+  dagda::store::LocalStore* control = nullptr;
+  std::atomic_int claims{0};
+  std::atomic_uint64_t taken{0};
+};
+
+// Forced test 11f: a commit whose own node is gone by the time it is claimed is made again, and never
+// published naming a node this node does not hold.
+TEST(HeadsReconcile, ACommitWhoseOwnNodeIsGoneUnderItsClaimIsMadeAgain) {
+  TakesNodes barrier;
+  auto options = solo();
+  options.exchange.claims = &barrier;
+  Cluster cluster;
+  auto& node = cluster.add("node", options);
+  node.start();
+  write_key(node, "base");
+  barrier.control = &node.control();
+  barrier.claims = 1;
+  write_key(node, "after");
+  EXPECT_EQ(barrier.claims, 0);
+  EXPECT_GT(barrier.taken, 0u);
+  EXPECT_TRUE(node.control().has(*head_of(space_on(node).converged()).root));
+  EXPECT_TRUE(holds(node, "after"));
+}
+
+// The same of a merge: made again, and neither side set aside for it.
+TEST(HeadsReconcile, AMergeWhoseOwnNodeIsGoneUnderItsClaimIsMadeAgain) {
+  TakesNodes barrier;
+  auto options = solo();
+  options.exchange.claims = &barrier;
+  Cluster cluster;
+  auto& node = cluster.add("node", options);
+  node.start();
+  write_key(node, "base");
+  const auto base = replica_on(node).committed();
+  (void)sibling_on(node, base, new_dot(), {{"left", make_group(1)}});
+  (void)sibling_on(node, base, new_dot(), {{"right", make_group(2)}});
+  ASSERT_EQ(replica_on(node).accepted_heads().size(), 2u);
+  barrier.control = &node.control();
+  barrier.claims = 1;
+  const auto merged = head_of(space_on(node).converged());
+  EXPECT_EQ(barrier.claims, 0);
+  EXPECT_GT(barrier.taken, 0u);
+  EXPECT_EQ(replica_on(node).accepted_heads().size(), 1u) << "a head was set aside for a node this node can make again";
+  EXPECT_TRUE(node.control().has(*merged.root));
+  EXPECT_TRUE(holds(node, "left"));
+  EXPECT_TRUE(holds(node, "right"));
+}
+
 // A barrier whose peers' share a case holds, as a peer cut off in the middle of it does.
 class PeersHang final : public heads::ClaimBarrier {
  public:
