@@ -55,14 +55,13 @@ the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts
 - A write cancelled while it is queued never begins: `d91c57cd1`, `7a8bb481c`. Why no other call has a way to end early is under Decisions.
 - Heads, registers, leases and tree reads hold, by reading; a tree node fetched for one runs on to the store's own bound.
 
-- **Found 2026-12-26, a breach still in the new line:** `Devices::admit_data` takes no wait at all (the arbiter's window, re-armed by any release, so no bound under load), and with one gives
-  the device slot the whole wait again after the credit's, so up to twice the caller's figure. Red `5c3a2a519` (`StoreDataWork.ACallersWaitIsOneTimeOverTheCreditAndTheSlot`,
-  `Context.NoFormThatMayWaitGoesWithoutADeadline` widened); the code is next: `wait` a plain time, one time over both.
-- **The same for `Objects::cache_local`**, which admits with `no_caller_deadline`: it needs a deadline too. Then every other `no_caller_deadline` in `distributed_store.cpp` is read for whether
-  a public call reaches it. `runbound.sh` lacks these cases: remake its trees before it starts. Add both to the changed calls and tell LDC.
+- **Found 2026-12-26, a breach still in the new line, mended there:** `Devices::admit_data` took no wait at all (the arbiter's window, re-armed by any release, so no bound under load), and
+  with one gave the device slot the whole wait again after the credit's, so up to twice the caller's figure; `Objects::cache_local` waited for room with no bound of the caller's. Red
+  `5c3a2a519`, `dd140fe11`, code `0f1896762`: `admit_data`'s wait is always given and is one time over both, `cache_local` takes a deadline. Every other admission in the store without a
+  caller's time was read: each is background work (prompt copies, local persistence, repair) or a write or read given no deadline, which no public form allows. `retain_data_here`,
+  `Control::put` and `Tickets::wait`'s blocking form wait on no peer past the caller's time. `runbound.sh` now has the step `redadmit` (2 ran, 2 failed expected) before the green. Told to LDC.
 
-Owed there: the asynchronous write and read confirmed by the run; `retain_data_here` and `Control::put` (this node only) read for any wait; `Tickets::wait`'s blocking form; the changelog's
-older "stays" lines (`offer(ids)`, `ensure_local(id)`, the puts "end where they did"); `Control::copies`' "as offer(ids) says".
+Owed there: the runs, which confirm the asynchronous write and read too.
 **The header's fourth revision, written** (feature/cluster-contract `c53bff393`; local, NOT compiled; the changed calls and the eight host answers sent to LDC at about 23:35Z).
 Still owed: one syntax-only compile on a claimed Pi (g++ -std=c++20 -Wall); `ClassedObjects`' implementation (`dagda/classed_objects.*`) and its tests moved to the one deadline, on the line;
 three questions to LDC, none blocking: Ath's wait for the spread of written objects by id, Ath's "is this writer finished" read, and an event for "a member came into reach".
