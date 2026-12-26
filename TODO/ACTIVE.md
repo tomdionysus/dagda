@@ -24,7 +24,8 @@ The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 
 **Step 7, in hand: the tree layer** (branch feature/space-references, build/wt-spacerefs, off feature/cluster-merges `faed18cb9`; the
 tree, census and register reachability files are the same on every branch). `202d84d46`: the contract's fields and three red tests
-(`HeadsTreeControl.*`), not compiled or run; the code behind them is next. Its design:
+(`HeadsTreeControl.*`); the commit after it is the code. Neither is compiled or run: `run7a.sh` with `red7a.tar` and `green7a.tar` is on
+build node C, to start when `run45.exit` is there (red 3 of 3, then green with every suite that reads a tree). Its design:
 - `control` last in `TreeReferences` and `TreeRecordShape`; `TreeRecords::child_control(record)`, none by default; `spill_shape` says its own.
 - `TreeNodeChild` gains, last, `named`: a CONTROL object a value names, which is no node of the tree and is never descended into.
 - `ReferenceCensus` counts the named CONTROL beside the child nodes (`_counts`' node side), in `walk` and in `follow`.
