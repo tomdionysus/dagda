@@ -36,8 +36,9 @@ in turn. The new line has a deadline form of both, every peer asked at once, but
 Answered to LDC at 22:02Z. Branch `feature/bounded-calls` (build/wt-boundcalls, off `faed18cb9`, local): red `53182f532` and
 `a566e00af` (twelve cases, one for a call queued as the store stops, which was dropped unanswered), code `75f3cb8bf`: calls queued by
 serial, and whoever takes one out (a worker, its deadline's timer, the stop) answers it. Not compiled; `runbound.sh` on build node C, right
-after `run45b.sh` and before `run7a.sh`. Still to do: the callers outside the store (`heads/spaces.cpp`, `lease/head_records.cpp`,
-`Context::submit`), and contract 10's part.
+after `run45b.sh` and before `run7a.sh`. Heads and leases were read and hold: `run_on_spaces`
+(`context.cpp`) and `HeadLeaseRecords::join` arm their timer as the call is made, never begin a job already answered, and the spaces'
+thread empties its queue as it stops. Still to do: contract 10's part (the forms without a deadline removed, zero refused).
 The mend proposed: one way to queue a call with its end time and a timer; whichever of worker and timer takes the call first answers it,
 so a call the timer took never began and its answer can say so (a write: refused, nowhere written); one begun gets only what is left.
 The red cases hold the store's one worker with a call whose peer never answers, and want the queued call answered while it is held:
