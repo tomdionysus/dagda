@@ -54,10 +54,14 @@ announcement waits for fresh yeses. Dagda holds no claim on the Pis; it is in li
    look-alike `Refusal` and `Absence` by `using`.
 6. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
    "founded and empty" differs from "not founded".
-7. **Repair still to do** (Macha's ask, 2026-12-26; told planned for 0.9.0, after the critical path, unless LDC objects).
+7. **Repair still to do** (Macha's ask, 2026-12-26; for 0.9.0, after the critical path; LDC has no objection).
    `RepairDiagnostics` has only counts since start, so slow repair looks like stuck repair. Wanted: objects and bytes
    still to send or fetch as the latest walk found them, less what landed since, with when that walk ended and whether a
    whole one has; what no peer can supply stays in `pull_unsourceable`. Tests first.
+8. **"Opened with no store" is readable at any later start** (Kvasir's condition on 4g's entry 127, 2026-12-26). The mark
+   is durable in Dannan's formation record; Dagda's part is to show it per space and per domain from a read, not only by
+   the `set_reformed` notice. `context_v10.h` has no field for it: add one in the header's fourth revision, once
+   Dannan's record has its shape; served with step 11.
 
 **Open questions (none blocks the work in hand).** With the maintainer through LDC, not ruled: what "strict" means
 for a read; that merged data needs no founding; that one place decides whether a node may vote. Carried from before
