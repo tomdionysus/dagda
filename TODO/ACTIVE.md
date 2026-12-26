@@ -22,12 +22,28 @@ Ilmarinen answered: every forge space was made after the 0.5.1 author change (it
 author records). Its condition, that work in flight never counts as settled, added forced test 11e: merges need a hold.
 The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 
+**Step 7, in hand: the tree layer** (branch feature/space-references, build/wt-spacerefs, off feature/cluster-merges `faed18cb9`; the
+tree, census and register reachability files are the same on every branch). Nothing written yet. Its design:
+- `control` last in `TreeReferences` and `TreeRecordShape`; `TreeRecords::child_control(record)`, none by default; `spill_shape` says its own.
+- `TreeNodeChild` gains, last, `named`: a CONTROL object a value names, which is no node of the tree and is never descended into.
+- `ReferenceCensus` counts the named CONTROL beside the child nodes (`_counts`' node side), in `walk` and in `follow`.
+- `collect_nodes` and `collect_changes` stay the tree's own nodes; what values name comes from the census or the value.
+- The refusal of a codec whose two answers differ is in `Tree::encode_record`: the shape's `control`, with what the child and spill
+  writers saw, against `references().control`, as sets; `std::logic_error` naming the key. `TreeChildWriter` gains a form that writes
+  nothing, so asking costs no second hash. CONTROL only: a difference in DATA is not refused today and hosts may have one.
+- Tests, red first, in a new `heads_tree_control_test.cpp` with a codec of its own (the neutral codec's bytes are pinned by vectors):
+  inline, child record and spill each say it, in `references` and in `node_children`; the census counts it, follows it out, and equals
+  a walk; `build` and `update` refuse a codec that differs, either way round, naming the key.
+Then, in order: the space's option and head state; `says_all`; the provider for a declared space (beside `RegisterReachability`, whose
+author proofs, release clock and withheld authors it must share, `register_reachability.cpp` 155-250 and 374-471); holds; the window.
+
 **Answered to Dannan (20:46Z):** step 7 needs neither the served list nor the founding that keeps older nodes out, and no code here
 uses (g5) (see Decisions).
 
 **The pushes: open since 20:41Z, not made.** Every branch and tag to both remotes, unforced; the six branches whose TODO text names
 machines go as they are (the maintainer, through LDC). feature/first-commit-bound goes as
 `feature/first-commit-bound-local-20261226`. Then `ls-remote` on both, and CLEAR.
+They need the maintainer's approval in Dagda's own console; LDC knows, and that no other session is to make them.
 
 **Answered (Ilmarinen and LDC, 2026-12-26), read from 0.7.0, nothing run.** With no reachability provider registered nothing
 removes or compacts CONTROL, so the forge's 4 GiB stays until step 7 or a sooner route. With LDC for the maintainer: wait for
