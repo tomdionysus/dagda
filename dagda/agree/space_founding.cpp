@@ -24,8 +24,8 @@ using Token = DurableStore::Token;
 void message::register_founding_types(dannan::Routes& routes) {
   using dannan::net::Frames;
   using dannan::net::Lanes;
-  routes.add(founding, {"dagda.agree_founding", Lanes::control, Frames::any});
-  routes.add(founding_reply, {"dagda.agree_founding_reply", Lanes::control, Frames::any});
+  routes.add({"dagda/founding", Lanes::control, Frames::any});
+  routes.add({"dagda/founding_reply", Lanes::control, Frames::any});
 }
 
 namespace {

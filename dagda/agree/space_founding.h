@@ -33,9 +33,9 @@ namespace dagda::agree {
 namespace message {
 
 /// One step of an act of founding, asked of one member: CONTROL lane.
-inline constexpr dannan::net::MessageType founding{779};
+inline constexpr dannan::net::MessageType founding = dannan::net::message_type("dagda/founding");
 /// What that member's store could prove, and whether it did the step.
-inline constexpr dannan::net::MessageType founding_reply{780};
+inline constexpr dannan::net::MessageType founding_reply = dannan::net::message_type("dagda/founding_reply");
 
 /// Registers both types' wire rules, not the handler. Before the node starts, on every node.
 /// @throws as dannan::Routes::add does.

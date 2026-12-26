@@ -34,6 +34,7 @@
 #include <string>
 #include <vector>
 
+#include "dagda/agree/space_founding.h"
 #include "dagda/domain/storage_key.h"
 #include "dagda/domain/wrap_keys.h"
 #include "dagda/heads/exchange.h"
@@ -179,12 +180,23 @@ TEST(HeadsMessages, LanesFramesAndADuplicateRegistration) {
   EXPECT_EQ(message::Types{}.put_commit.name(), "dagda/heads/put_commit");
   EXPECT_EQ(message::Types{}.heads_reply.name(), "dagda/heads/heads_reply");
 
-  // The store's, the wrap keys', Dagda's own heads' and an owner's in one table, as a node registers
+  // The founding act's two, by the same rule.
+  for (const auto& [name, type] : std::map<std::string, dannan::net::MessageType>{{"dagda/founding", agree::message::founding},
+                                                                                  {"dagda/founding_reply", agree::message::founding_reply}}) {
+    EXPECT_EQ(type, dannan::net::message_type(name)) << name;
+    EXPECT_GE(static_cast<uint64_t>(type), dannan::contract::first_named_number) << name;
+    EXPECT_TRUE(seen.insert(type).second) << name;
+  }
+
+  // The store's, the wrap keys', the founding's, Dagda's own heads' and an owner's in one table, as a node registers
   // them: no name of one is another's number, and a number taken twice keeps every store from opening.
   auto own_table = RouteTable::with_dannan_types();
   Recorder own_routes(own_table);
   store::message::register_types(own_routes);
   EXPECT_NO_THROW(domain::message::register_wrap_types(own_routes));
+  EXPECT_NO_THROW(agree::message::register_founding_types(own_routes));
+  EXPECT_EQ(own_table.name(agree::message::founding), "dagda/founding");
+  EXPECT_EQ(own_table.name(agree::message::founding_reply), "dagda/founding_reply");
   EXPECT_NO_THROW(message::register_types(own_routes, message::Types{}));
   EXPECT_NO_THROW(message::register_types(own_routes, types));
 }
