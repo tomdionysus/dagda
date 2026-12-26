@@ -16,8 +16,10 @@ announcement waits for fresh yeses. Dagda holds two build node C cores until 20:
 **In progress.**
 - **Step 3, write level and evidence.** `build/wt-writelevel` (`feature/write-level`, LOCAL), one commit `8d5d54eb9` on
   the base `da2dbe748`: the skeleton `dagda/classed_objects.h/.cpp`, fourteen cases in
-  `context_classed_objects_test.cpp`, two store tests, `WriteOptions::spread`. Its first build and
-  red run started on build node C about 18:40Z. The mend is drafted in
+  `context_classed_objects_test.cpp`, two store tests, `WriteOptions::spread`. No red run yet: the
+  first build failed (the branch lacked the header's third revision; `feature/cluster-contract` is merged in), the second
+  on test helpers that clashed with Asio's `write` and `read` (renamed, committed). The third is running. The mend is
+  APPLIED in the worktree, uncommitted: commit it only after the red run.  The mend is drafted in
   `build/scratch/classed_objects_mend.cpp`; the store's one line is the level's floor in `distributed_store.cpp`, near
   1201 (with `kept = max(1, set.size())`: floor 1 for persisted, `min(options.spread, kept)` when a spread is named,
   else `kept / 2 + 1`). The build tree is on build node C (`/root/dagda-base`, `step2.sh '<filter>'`:
@@ -1508,6 +1510,17 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   only delays the drop. So the telling must reach a member that holds nothing: removal records are compared beside
   the summaries by their own digest, not found through a difference of summaries. Sent to Dannan as an objection;
   Dannan's words decide the draft. Binds step 10.
+
+### A brought decided value carries the ballot it is read at (Mimir's ask, 4g entry 134; 2026-12-26)
+
+Two former members may each bring a value of one key at one version, one of them never decided. The hand-over orders
+them: later formation first, then higher ballot. The ballot is the one the register is READ at, the opening's mark
+applied, not the stored one: a register not written since an opening keeps its old stored ballot, and by that a leftover
+one member alone accepted would go before an acknowledged value (put to Dannan as an addition to entry 134, not yet
+answered). So the rebind keeps the old formation's mark with the spaces it sets aside. The first in the order may have
+been decided; it is no proof. Dagda's part: the header's fourth revision gives each brought decided value its founding,
+formation, version, ballot and whether it is known decided, and says when another node's value stands before it; served
+with step 9. The accepted ballot is already on disk for every name (`durable_store.cpp`, `encode`).
 
 ### A register space founded by a released Dagda is later-write-wins (answered to LDC for every host, 2026-12-26)
 
