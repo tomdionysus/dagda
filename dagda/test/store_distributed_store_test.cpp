@@ -2608,6 +2608,39 @@ TEST(StoreDistributedStore, PromptReplicationRetriesAt30_60_120And240SecondsThen
   EXPECT_EQ(a.store().prompt_replication_stats().copies, 0u);
 }
 
+// A node that does not say whether it holds the object has not said it lacks it: prompt
+// replication sends it no bytes, asks again at its retry, and sends the copy once told it is lacked.
+TEST(StoreDistributedStore, PromptReplicationSendsNothingToANodeThatDoesNotSayItLacksTheObject) {
+  dannan::test::SteppedTime time;
+  std::atomic<bool> answering{false};
+  Cluster cluster;
+  auto writer = options(2);
+  writer.time = &time;
+  auto& a = cluster.add("a", writer);
+  auto& b = cluster.add("b", options(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  b.interpose([&](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (seen == message::have_object && !answering) return Handled::failed(503, "unavailable", "it cannot say");
+    return std::nullopt;
+  });
+
+  const auto data = pattern(64 * 1024, 105);
+  ASSERT_TRUE(a.store().put_here(object_id(data), data));
+  ASSERT_TRUE(wait_until([&] {
+    const auto stats = a.store().prompt_replication_stats();
+    return stats.failures + stats.copies == 1;
+  }));
+  EXPECT_EQ(a.store().prompt_replication_stats().copies, 0u);
+  EXPECT_EQ(b.calls_of(message::put_object), 0u);
+  EXPECT_FALSE(b.data().has(object_id(data)));
+
+  answering = true;
+  time.advance(30s);
+  EXPECT_TRUE(wait_until([&] { return a.store().prompt_replication_stats().copies == 1; }));
+  EXPECT_TRUE(b.data().has(object_id(data)));
+}
+
 // S26: at most 4096 refused copies wait for their retry; one more drops the
 // soonest due (Macha's distributed_store.cpp:1318-1320). Time stands still, so
 // none comes due and each object is tried once.
