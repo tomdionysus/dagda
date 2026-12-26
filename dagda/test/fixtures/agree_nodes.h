@@ -112,6 +112,7 @@ class AgreeNodes {
               [done = std::move(done)](std::optional<dannan::net::Bytes> reply, dannan::agree::Unanswered why) { done(std::move(reply), std::move(why.why)); });
         },
         [this](std::chrono::milliseconds after, std::function<void()> task) { world.after(static_cast<uint64_t>(after.count()), std::move(task)); },
+        [this] { return _time.now(); },
         [agreement = node.agreement.get(), this](std::string name, std::chrono::milliseconds deadline, std::function<void(dannan::agree::Outcome)> done) {
           agreement->found(std::move(name), deadline, world.io.get_executor(), std::move(done));
         },

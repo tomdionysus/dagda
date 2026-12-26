@@ -84,7 +84,9 @@ with every member named and what its store could show. `look()` asks the same an
   hold a vote. Bring it back, upgrade it, or retire it (`dannan::Nodes::retire`) if it has left for good.
 - **The members' rosters are compared.** A member that one of them counts and this node does not holds the act
   too: run it where that member is known, or retire it on every node.
-- **It may be run again, on any node.** That finishes an act a crash or a deadline left part done.
+- **It may be run again, on any node.** That finishes an act a crash or a deadline left part done. The node need
+  not serve the space: it then asks a member whose store votes to agree the space's table, and the next one if
+  that member does not answer.
 - **Restore a backup first, if there is one.** Where every node lost the space, the act makes an empty one.
 - It waits `SpaceFoundingOptions::settle` between binding and opening, 11 seconds by default, so give it a
   deadline well past that; 30 seconds is enough for a cluster that answers.
