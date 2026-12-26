@@ -215,6 +215,29 @@ TEST_F(StoreCallBound, AWriteWaitingForAWorkerEndsByItsDeadlineAndNeverBegins) {
   EXPECT_EQ(told->answers.load(), 1);
 }
 
+// A caller ends a call early by its options' flag: one still queued then is not begun when its turn
+// comes, and lands nowhere.
+TEST_F(StoreCallBound, AWriteCancelledWhileItWaitsForAWorkerNeverBegins) {
+  const auto bytes = pattern(4096, 13);
+  const auto id = object_id(bytes);
+  auto told = std::make_shared<Told<WriteEvidence>>();
+  WriteOptions options;
+  options.deadline = held_for;
+  options.cancelled = std::make_shared<std::atomic_bool>(false);
+  asker->store().write(id, bytes, options, executor(), tell(told));
+  options.cancelled->store(true);
+  drain();
+  ASSERT_EQ(told->answer.wait_for(patience), std::future_status::ready);
+  const auto evidence = told->answer.get();
+  EXPECT_EQ(evidence.id, id);
+  EXPECT_TRUE(evidence.cancelled);
+  EXPECT_TRUE(evidence.lost);
+  EXPECT_TRUE(evidence.settled);
+  EXPECT_FALSE(asker->data().has(id));
+  EXPECT_FALSE(silent->data().has(id));
+  EXPECT_EQ(told->answers.load(), 1);
+}
+
 TEST_F(StoreCallBound, AClaimWaitingForAWorkerEndsByItsDeadlineAndNeverBegins) {
   const auto bytes = pattern(4096, 8);
   const auto id = object_id(bytes);
