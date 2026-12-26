@@ -253,12 +253,14 @@ class DAGDA_EXPORT Replica {
   bool accept_commit(const Acceptance& acceptance, bool* heads_changed = nullptr, bool* behind_by_clock = nullptr) DANNAN_EXCLUDES(_mutex, _durable_mutex);
   // What became of a commit this node made.
   enum class Own : uint8_t {
-    taken,        // As accept_commit's true.
-    refused,      // As its false.
-    author_left,  // Not taken: the number it bears is another commit's, or may be. Make it again under the next number.
+    taken,          // As accept_commit's true.
+    refused,        // As its false.
+    author_left,    // Not taken: the number it bears is another commit's, or may be. Make it again under the next number.
+    parent_passed,  // Not taken: another held head has its parent behind it. Make it again on that one, under the same number.
   };
   // As accept_commit, for a commit made here under `dot` and not yet taken. Nobody else has had that number from this
   // node, so a head whose clock alone covers it shows a restore too. Without a look for restores, as accept_commit.
+  // The parent is judged under the same lock that takes the commit, so no head read here meanwhile is left beside it.
   Own accept_own_commit(const Acceptance& acceptance, const Dot& dot, bool* heads_changed = nullptr) DANNAN_EXCLUDES(_mutex, _durable_mutex);
   // Whether this node no longer writes as `author`.
   bool has_left(const NodeId& author) const DANNAN_EXCLUDES(_mutex);

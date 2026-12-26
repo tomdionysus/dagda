@@ -1721,6 +1721,7 @@ void Node::publish_status() {
       head("mutation_retention_ms_max", u64(timing.retention_ms_max));
       head("mutation_publish_ms_total", u64(timing.publish_ms_total));
       head("mutation_publish_ms_max", u64(timing.publish_ms_max));
+      head("mutations_remade", u64(timing.remade));
       const auto owed = space.owed_backlog();
       head("claims_owed_commits", u64(owed.commits));
       head("claims_owed_bytes", u64(owed.claim_bytes));

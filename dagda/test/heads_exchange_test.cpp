@@ -1783,6 +1783,7 @@ TEST(HeadsStatus, StaysWritableThroughPendingReconciliationAndReportsStable) {
                              "mutation_retention_ms_max",
                              "mutation_publish_ms_total",
                              "mutation_publish_ms_max",
+                             "mutations_remade",
                              "availability",
                              "write_available",
                              "stable",

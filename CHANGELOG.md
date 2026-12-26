@@ -489,6 +489,17 @@ New:
   `dagda.wrap_key_reply` (776). Tests: `DomainClusterKeys.APeersWrapKeyIsFetchedFromItCheckedAndKeptByDigest`,
   `DomainClusterKeys.AWrapKeyRequestCarryingBytesIsRefused`, `DomainWrapKeys.AWrapKeyReplyIsTheKemIdThenTheKey`; fuzz
   target `domain_wrap_key_reply`.
+- **A node's own reads never go back.** `Space::local()` (`HeadRead::local`) could show a commit and then an answer
+  without it: when another node's head tied with the one shown and had the lower hash, or when a commit made here took
+  the place of its parent while a head past that parent had been read. A tie now stays with the head shown, or one that
+  covers it, and a commit whose parent another head passed while it was made is made again on that head, under the same
+  dot. That spends no attempt; after `Space::remakes_max` (32) of them, or past the caller's deadline, the commit is
+  refused with `HeadsNotReady` naming it, and nothing was committed. **NOTICE:** an edit can run more often than
+  `retries` says, so it must be safe to run again, as before. The promise holds for the life of the process, and not
+  past a head set aside, a recovery, or a head that can no longer be rebuilt. New Status figure per space:
+  `mutations_remade`. Tests: `HeadsCommit.AConcurrentHeadDoesNotTakeBackWhatALocalReadHasShown`,
+  `.ACommitDoesNotTakeBackAHeadReadWhileItWasMade`, `.AParentPassedOnceDoesNotSpendTheOnlyAttempt`,
+  `.ACommitWhoseParentIsAlwaysPassedIsRefusedAndNamesIt`.
 - **Layout v20's storage key label**, `domain::storage_key_label_v2` ("dagda/storage/2"): the key the v20 cut
   re-seals the store under, `StorageKey(v2.derive(storage_key_label_v2, 32))`, pinned to Dannan's known answer
   (`DomainStorageKey.MatchesDannansVersionTwoKnownAnswer`).
