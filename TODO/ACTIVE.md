@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:20Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:26Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -66,12 +66,11 @@ hidden where there is no owner, which the design now says goes through.
 **`run7c.sh` with `red7c.tar`, `part7c.tar` and `green7c.tar` is on build node C**, not started; it refuses before `run7b.exit`. Expected:
 red7c 8 ran, 7 failed; part7c (no guard) 1 ran, 1 failed on `own` and `replaced`, not on `dropped`; green7c with the suites beside
 it, where `WhatAPeerReplacedGoesHereToo` alone still fails, until the members' answer exists. `build/scratch/t7c` holds the trees unpacked.
-Then, in order: forced test 6, not written: a new case in `node_declared_spaces_test.cpp`, the merge made as in
-`HeadsDeclaration.AMergeKeepsWhatEitherSideDeclared` (`reconciling_spec`, `stamped_mutation`, `neutral_branch` off an already declared
-base, `unsaid_bit`): nothing the space claims is released until the value is rewritten, then what is unnamed goes. With it a
-**gap found in the code**: the design has the space's status name the key, and nothing says it. `says_all` keeps only yes or no;
-keep the key `first_unsaid` answers, and publish it as `merges_past_bound` is (`node.cpp` 968-971, 1624, 1855 and `node.h` 709 on the
-main checkout; `docs/guide/registers.md` 51). Then
+**Forced test 6 is written** (`78b2d9b8d`, `NodeDeclaredSpaces.NothingGoesWhileAMergedValueCannotSayAll`, not compiled): the merge
+brings the value from a side made before the declaration; nothing goes until it is rewritten. Its code, next: `says_all` in
+`register_reachability` keeps the key `first_unsaid` answers, and Status publishes it as `dagda.gc.values_unsaid`
+(`<space>:<key>`, comma-separated, empty when none), carried as `merges_past_bound` is; then `docs/guide/registers.md`, the
+changelog and a `run7d.sh` whose broken tree is HEAD without the `says_all` line in `release()` (1 ran, 1 failed). Then
 `named_data`/`named_control`, the members' answer, holds, the sooner window, test 12 (the compaction mend inside it).
 
 **Answered to Dannan (20:46Z):** step 7 needs neither the served list nor the founding that keeps older nodes out, and no code here
