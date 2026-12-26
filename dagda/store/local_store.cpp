@@ -260,6 +260,8 @@ contract::HeldView LocalStore::held_view() const {
   return out;
 }
 
+std::optional<ledger::HeldClasses> LocalStore::classes(const ObjectId& id) const { return _ledger ? _ledger->classes(id) : std::nullopt; }
+
 void LocalStore::flush_ledger() const {
   if (_ledger) _ledger->flush();
 }
@@ -936,7 +938,8 @@ bool LocalStore::store_sealed_locked(const ObjectId& id, const SealedRecord& sea
   return pack ? put_packed_locked(id, sealed, generation, lock) : put_loose_locked(id, sealed, generation, lock);
 }
 
-bool LocalStore::put_sealed(const ObjectId& id, const SealedObject& sealed) {
+bool LocalStore::put_sealed(const ObjectId& id, const SealedObject& sealed, const ledger::PutClasses& classes) {
+  (void)classes;
   if (sealed.ciphertext.size() != sealed.plain_size) throw std::invalid_argument("sealed object size mismatch");
   await_accounting();
   ObjectLock object_guard(_object_locks.mutex(id));
@@ -1270,13 +1273,15 @@ bool LocalStore::remove_locked(const ObjectId& id, Lock& lock) {
   return true;
 }
 
-bool LocalStore::put(const ObjectId& id, std::span<const uint8_t> data) {
+bool LocalStore::put(const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes) {
+  (void)classes;
   const auto stored = put_impl(id, data, {}, WriteDurability::immediate, nullptr);
   flush_ledger();
   return stored;
 }
 
-std::optional<uint64_t> LocalStore::put_deferred(const ObjectId& id, std::span<const uint8_t> data) {
+std::optional<uint64_t> LocalStore::put_deferred(const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes) {
+  (void)classes;
   uint64_t generation = 0;
   const auto stored = put_impl(id, data, {}, WriteDurability::deferred, &generation);
   flush_ledger();
@@ -1284,13 +1289,15 @@ std::optional<uint64_t> LocalStore::put_deferred(const ObjectId& id, std::span<c
   return generation;
 }
 
-bool LocalStore::put_in_place(const ObjectId& id, std::span<uint8_t> data) {
+bool LocalStore::put_in_place(const ObjectId& id, std::span<uint8_t> data, const ledger::PutClasses& classes) {
+  (void)classes;
   const auto stored = put_impl(id, data, data, WriteDurability::immediate, nullptr);
   flush_ledger();
   return stored;
 }
 
-std::optional<uint64_t> LocalStore::put_deferred_in_place(const ObjectId& id, std::span<uint8_t> data) {
+std::optional<uint64_t> LocalStore::put_deferred_in_place(const ObjectId& id, std::span<uint8_t> data, const ledger::PutClasses& classes) {
+  (void)classes;
   uint64_t generation = 0;
   const auto stored = put_impl(id, data, data, WriteDurability::deferred, &generation);
   flush_ledger();

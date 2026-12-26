@@ -572,13 +572,17 @@ std::vector<std::shared_ptr<StoragePool::Backend>> StoragePool::ranked(const Obj
   return out;
 }
 
-bool StoragePool::put(const ObjectId& id, std::span<const uint8_t> data) { return put_impl(id, data, {}); }
+bool StoragePool::put(const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses&) { return put_impl(id, data, {}); }
 
-bool StoragePool::put_in_place(const ObjectId& id, std::span<uint8_t> data) { return put_impl(id, data, data); }
+bool StoragePool::put_in_place(const ObjectId& id, std::span<uint8_t> data, const ledger::PutClasses&) { return put_impl(id, data, data); }
 
-std::optional<DurabilityTicket> StoragePool::put_deferred(const ObjectId& id, std::span<const uint8_t> data) { return put_deferred_impl(id, data, {}); }
+std::optional<DurabilityTicket> StoragePool::put_deferred(const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses&) {
+  return put_deferred_impl(id, data, {});
+}
 
-std::optional<DurabilityTicket> StoragePool::put_deferred_in_place(const ObjectId& id, std::span<uint8_t> data) { return put_deferred_impl(id, data, data); }
+std::optional<DurabilityTicket> StoragePool::put_deferred_in_place(const ObjectId& id, std::span<uint8_t> data, const ledger::PutClasses&) {
+  return put_deferred_impl(id, data, data);
+}
 
 bool StoragePool::put_impl(const ObjectId& id, std::span<const uint8_t> data, std::span<uint8_t> writable) {
   if (_role != domain::Role::member) throw std::logic_error("a blind pool holds ciphertext only: put_sealed");
@@ -735,7 +739,7 @@ void StoragePool::observe_get(size_t bytes, uint64_t elapsed_ms) const {
                          " avg_ms=" + std::to_string(total_ms / gets) + " max_ms=" + std::to_string(max_ms));
 }
 
-bool StoragePool::put_sealed(const ObjectId& id, const LocalStore::SealedObject& sealed) {
+bool StoragePool::put_sealed(const ObjectId& id, const LocalStore::SealedObject& sealed, const ledger::PutClasses&) {
   // The record's fault, not a backend's.
   if (sealed.ciphertext.size() != sealed.plain_size) throw std::invalid_argument("sealed object size mismatch");
   for (const auto& backend : ranked(id)) {
@@ -775,6 +779,28 @@ std::optional<LocalStore::SealedObject> StoragePool::get_sealed(const ObjectId& 
     }
   }
   return std::nullopt;
+}
+
+std::optional<ledger::HeldClasses> StoragePool::classes(const ObjectId& id) const {
+  std::optional<ledger::HeldClasses> out;
+  for (const auto& backend : ranked(id)) {
+    std::shared_ptr<LocalStore> store;
+    {
+      Lock lock(backend->mutex);
+      if (!backend->online || !backend->store) continue;
+      store = backend->store;
+    }
+    auto here = store->classes(id);
+    if (!here) continue;
+    if (!out) {
+      out = std::move(here);
+      continue;
+    }
+    out->unknown &= here->unknown;
+    out->stored_kind |= here->stored_kind;
+    out->names.merge(here->names);
+  }
+  return out;
 }
 
 uint64_t StoragePool::payload_size(const ObjectId& id) const {

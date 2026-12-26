@@ -100,6 +100,28 @@ TEST(StoreStoragePool, ARefusedPutFallsThroughToABackendWithRoom) {
   for (const auto& id : ids) EXPECT_TRUE(pool->valid(id));
 }
 
+// A put's class goes with it to the backend that takes it, and the pool answers for whichever holds it.
+TEST(StoreStoragePool, APutsClassGoesToTheBackendThatTakesIt) {
+  StoreBed bed;
+  const auto first = bed.dir.path() / "first";
+  const auto second = bed.dir.path() / "second";
+  std::filesystem::create_directories(first);
+  std::filesystem::create_directories(second);
+  auto pool = bed.pool(bed.dir.path() / "state", {{first, 16 * mib, 0}, {second, 16 * mib, 0}}, 0ms);
+  ASSERT_TRUE(wait_until([&] { return pool->held_view().identity.complete; }));
+  const ledger::HeldClasses one{.unknown = false, .stored_kind = false, .names = {"one"}};
+  for (size_t i = 0; i < 8; ++i) {
+    auto data = pattern(100 * 1024 + i);
+    const auto id = object_id(data);
+    if (i % 2)
+      ASSERT_TRUE(pool->put_deferred_in_place(id, data, ledger::PutClasses::written("one")));
+    else
+      ASSERT_TRUE(pool->put(id, data, ledger::PutClasses::written("one")));
+    EXPECT_EQ(pool->classes(id), one);
+  }
+  EXPECT_EQ(pool->classes(object_id(pattern(5))), std::nullopt);
+}
+
 // Macha: test_admission_respects_reserve_and_capacity, its placement block,
 // through the store's scheme: one copy's logical capacity is the sum of the
 // nodes, not the smallest.

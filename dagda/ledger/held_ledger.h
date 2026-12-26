@@ -16,6 +16,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "dagda/domain/storage_key.h"
@@ -38,6 +39,31 @@ struct DAGDA_EXPORT HeldClasses {
   std::set<std::string> names;
   /// Equal when all three are.
   bool operator==(const HeldClasses&) const = default;
+};
+
+/// What a put says of its object's classes.
+struct DAGDA_EXPORT PutClasses {
+  /// Who says it.
+  enum class Said : uint8_t {
+    nothing,  ///< Nobody: the object is of its stored kind's class, or of unknown class once any was named.
+    writer,   ///< The writer, who wrote it under these.
+    holder,   ///< Another holder, whose copy it is and whose record says these.
+  };
+  /// Who says it.
+  Said said = Said::nothing;
+  /// What is said; read only when something is.
+  HeldClasses classes;
+  /// A write under `object_class`; empty for one that names none.
+  static PutClasses written(const std::string& object_class) {
+    PutClasses out{.said = Said::writer, .classes = {}};
+    if (object_class.empty())
+      out.classes.stored_kind = true;
+    else
+      out.classes.names.insert(object_class);
+    return out;
+  }
+  /// A copy from a holder whose record says `classes`.
+  static PutClasses copied(HeldClasses classes) { return {.said = Said::holder, .classes = std::move(classes)}; }
 };
 
 // Which objects one local store holds (requirement L3), kept on the state
@@ -86,6 +112,12 @@ class DAGDA_EXPORT HeldLedger {
   /// has; empty for a write that named none. As record() otherwise. Throws std::invalid_argument,
   /// queueing nothing, for a name longer than max_class_name.
   void record_written(const ObjectId& id, const std::string& object_class);
+  /// Queues that the object is held and what its put says of its classes. A writer's are added to
+  /// those it has, as record_written() does. A holder's are all it has when it had no record, and
+  /// are learnt (learn()) when it had one. `anew`: the put installed it, so it was not held before
+  /// and a seed's record of it says nothing of its classes. As record() otherwise. Throws
+  /// std::invalid_argument, queueing nothing, for a name longer than max_class_name.
+  void record_put(const ObjectId& id, const PutClasses& classes, bool anew);
   /// Queues what another holder says of the object's classes: added to those recorded here, and
   /// no longer unknown when the holder knows them. Nothing for an object not held when it is
   /// installed. As record() otherwise. Throws std::invalid_argument, queueing nothing, for a name

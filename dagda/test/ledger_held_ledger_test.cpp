@@ -352,5 +352,53 @@ TEST_F(LedgerHeldLedger, AClassNameItCannotKeepIsRefused) {
   EXPECT_EQ(ledger.classes(id)->names.size(), HeldLedger::max_classes);
 }
 
+// A write under a named class while the first walk's seed is being built: the seed's snapshot
+// has the object, and says nothing of its class.
+TEST_F(LedgerHeldLedger, AClassNamedBeforeTheSeedIsKept) {
+  dannan::test::TempDir dir;
+  HeldLedger ledger(dir.path(), key_of(16), small_options(), quiet_logger(), files());
+  std::mt19937_64 random(22);
+  const auto older = id_of(random);
+  const auto named = id_of(random);
+  const auto both = id_of(random);
+  const auto gone = id_of(random);
+  ledger.record_put(named, PutClasses::written("one"), true);
+  ledger.record_put(both, PutClasses::written("one"), false);
+  ledger.record_put(gone, PutClasses::written("one"), true);
+  ledger.record(gone, false);
+  ledger.seed([&] {
+    ledger.drop_queued();
+    std::vector<ObjectId> present{older, named, both};
+    std::sort(present.begin(), present.end());
+    return present;
+  });
+  EXPECT_EQ(ledger.classes(older), (HeldClasses{.unknown = false, .stored_kind = true, .names = {}}));
+  EXPECT_EQ(ledger.classes(named), (HeldClasses{.unknown = false, .stored_kind = false, .names = {"one"}}));
+  // Held before the walk, when no class had been named, and written again under one.
+  EXPECT_EQ(ledger.classes(both), (HeldClasses{.unknown = false, .stored_kind = true, .names = {"one"}}));
+  EXPECT_EQ(ledger.classes(gone), std::nullopt);
+}
+
+// A copy is of the classes its holder says, and of no other.
+TEST_F(LedgerHeldLedger, ACopyIsOfTheClassesItsHolderSays) {
+  dannan::test::TempDir dir;
+  HeldLedger ledger(dir.path(), key_of(16), small_options(), quiet_logger(), files());
+  std::mt19937_64 random(23);
+  const auto id = id_of(random);
+  const auto lost = id_of(random);
+  ledger.seed([] { return std::vector<ObjectId>{}; });
+  const HeldClasses one{.unknown = false, .stored_kind = false, .names = {"one"}};
+  const HeldClasses unknown{.unknown = true, .stored_kind = false, .names = {}};
+  ledger.record_put(id, PutClasses::copied(one), true);
+  ledger.record_put(lost, PutClasses::copied(unknown), true);
+  ledger.flush();
+  EXPECT_EQ(ledger.classes(id), one);
+  EXPECT_EQ(ledger.classes(lost), unknown);
+  // A holder that knows supplies what one that did not left unknown.
+  ledger.record_put(lost, PutClasses::copied(one), false);
+  ledger.flush();
+  EXPECT_EQ(ledger.classes(lost), one);
+}
+
 }  // namespace
 }  // namespace dagda::ledger
