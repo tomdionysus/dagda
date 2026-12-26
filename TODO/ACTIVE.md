@@ -66,8 +66,10 @@ announcement waits for fresh yeses. Dagda holds two build node C cores until 20:
    whole one has; what no peer can supply stays in `pull_unsourceable`. Tests first.
 8. **"Opened with no store" is readable at any later start** (Kvasir's condition on 4g's entry 127, 2026-12-26). The mark
    is durable in Dannan's formation record; Dagda's part is to show it per space and per domain from a read, not only by
-   the `set_reformed` notice. `context_v10.h` has no field for it: add one in the header's fourth revision, once
-   Dannan's record has its shape; served with step 11.
+   the `set_reformed` notice. `context_v10.h` has no field for it: add one in the header's fourth revision, served with
+   step 11. Dannan's shape, written and NOT yet built (it will say when it passes): `LossMark::made_with_no_store`, a
+   bool, last field, kept in the set's record until a newer mark replaces it; and `Evidence::loss`, a `LossMark`, last
+   field, on every decided answer.
 
 **Open questions (none blocks the work in hand).** With the maintainer through LDC, not ruled: what "strict" means
 for a read; that merged data needs no founding; that one place decides whether a node may vote. Carried from before
@@ -1516,8 +1518,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 Two former members may each bring a value of one key at one version, one of them never decided. The hand-over orders
 them: later formation first, then higher ballot. The ballot is the one the register is READ at, the opening's mark
 applied, not the stored one: a register not written since an opening keeps its old stored ballot, and by that a leftover
-one member alone accepted would go before an acknowledged value (put to Dannan as an addition to entry 134, not yet
-answered). So the rebind keeps the old formation's mark with the spaces it sets aside. The first in the order may have
+one member alone accepted would go before an acknowledged value (Dannan agreed; it is in entry 134. Reasoned by
+both, checked by no run: the model covers no hand-over, and an offer over several keys waits for the 4.7 model). So the rebind keeps the old formation's mark with the spaces it sets aside. The first in the order may have
 been decided; it is no proof. Dagda's part: the header's fourth revision gives each brought decided value its founding,
 formation, version, ballot and whether it is known decided, and says when another node's value stands before it; served
 with step 9. The accepted ballot is already on disk for every name (`durable_store.cpp`, `encode`).
