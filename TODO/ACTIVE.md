@@ -62,8 +62,17 @@ tag, bump or announcement still waits for fresh yeses.
   (genesis is generation 1, `dagda/heads/record.h` and `record.cpp`); 88cefefc3 is the unfounded-space view fix and is
   on the base; not run against Ilmarinen's probe. DOCS OWED with the 4f line: `docs/guide/registers.md` does not say
   that an empty space reads generation 1, nor how "founded and empty" differs from "not founded".
-- Running in the background at this point: the base's release build on build node C (2 cores claimed to 18:50Z; restarted
-  16:22Z from 130 of 226; writes `/root/dagda-base/build.exit`), and the reader of entries 72 to 88.
+- THE BASE BUILDS (release, build node C, exit 0, no error line; the build ended 16:47Z). The header's second revision
+  passed its one syntax-only compile and is committed: 2bd42dd22 on `feature/cluster-contract` (origin and forge),
+  sha256 c9c752f4326d0026554f9ee7a78bdb88c8c58b9d0ca279571995d347bc5d1b2f; merged into the base (d7e844f9a, LOCAL
+  ONLY until the suite is in) and fast-forwarded into `build/wt-writelevel`. LDC told of both.
+- Running in the background at this point: the base's suite, once, on build node C (`/root/dagda-base`, built at
+  0b4eda68e; writes `suite.log` and `suite.exit`; the claim of 2 cores runs to 18:50Z), and the reader of 4g entries
+  72 to 88. When the suite ends: exact counts, push `feature/cluster-base` to origin and forge, tell LDC; then, still
+  under the claim, step 3's red run: ship `build/wt-writelevel` to build node C (git archive of HEAD will NOT carry the
+  uncommitted files: copy the seven changed files over `/root/dagda-base/src`, touch them), build `dagda_tests` -j2,
+  run `--gtest_filter='ContextClassedObjects.*:DistributedStore.AReplicatedWriteThatNamesItsSpread*:DistributedStore.ASpreadAboveTheCopiesKept*'`
+  and check 16 ran; commit red; then the mend; release the claim the moment the last run ends.
 - Step 3's red commit is ready but for the header: `build/wt-writelevel` (fast-forwarded to the base, 0b4eda68e) holds
   the tests, both CMake lines, `WriteOptions::spread` (declared, read nowhere yet) and two store tests
   (`AReplicatedWriteThatNamesItsSpreadWaitsForThatManyCopies`, `ASpreadAboveTheCopiesKeptIsTheCopiesKept`), all
