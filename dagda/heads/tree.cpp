@@ -729,6 +729,49 @@ void TreeShape::collect_changes(const std::optional<ObjectId>& before, const Obj
   collect_changed(after, before, store, out, pause);
 }
 
+void TreeShape::collect_leaves(const ObjectId& id, const TreeNodeStore& store, std::vector<ObjectId>& out, const TreePause& pause) const {
+  if (pause) pause();
+  const auto node = read_spine_node(id, store);
+  if (node.level == 0) {
+    out.push_back(id);
+    return;
+  }
+  for (const auto& child : node.children) collect_leaves(child.id, store, out, pause);
+}
+
+std::optional<std::string> TreeShape::first_unsaid(const std::optional<ObjectId>& before, const ObjectId& after, const TreeNodeStore& store,
+                                                   const TreePause& pause) const {
+  std::vector<ObjectId> added, removed;
+  if (before)
+    diff_nodes(*before, after, store, added, removed, pause);
+  else
+    collect_leaves(after, store, added, pause);
+  // The records of the leaves among `nodes` that do not say all, each leaf's bytes let go once read.
+  const auto unsaid_in = [&](const std::vector<ObjectId>& nodes) {
+    std::map<std::string, Bytes> out;
+    for (const auto& id : nodes) {
+      if (pause) pause();
+      if (read_spine_node(id, store).level != 0) continue;
+      std::deque<Bytes> backing;
+      std::vector<LeafRecord> records;
+      read_leaf_records(id, store, backing, records);
+      for (auto& record : records) {
+        Reader reader(record.raw);
+        if (!_records.shape(reader).says_all) out.emplace(std::move(record.key), Bytes(record.raw.begin(), record.raw.end()));
+      }
+    }
+    return out;
+  };
+  const auto unsaid = unsaid_in(added);
+  if (unsaid.empty()) return std::nullopt;
+  const auto stood = unsaid_in(removed);
+  for (const auto& [key, raw] : unsaid) {
+    const auto found = stood.find(key);
+    if (found == stood.end() || found->second != raw) return key;
+  }
+  return std::nullopt;
+}
+
 void TreeShape::require_same_control(const std::string& key, std::span<const uint8_t> value, const std::vector<ObjectId>& children,
                                      std::vector<ObjectId> said) const {
   Reader reader(value);

@@ -1359,6 +1359,10 @@ void Exchange::reconcile(const std::vector<Peer>& nodes, const Record& left, con
   if (!result.state) throw MergeUnavailable(result.why.empty() ? "the owner's merge gave no state" : result.why);
   const auto merged_fields = codec.head_fields(result.state);
   if (merged_fields.merge_parents != std::vector<Hash256>{right.hash}) throw std::logic_error("a merge names exactly its secondary as its merge parent");
+  // A flag the owner's merge must join: on where either side is.
+  if ((left_fields.values_say_references || right_fields.values_say_references) && !merged_fields.values_say_references)
+    throw std::logic_error("a merge of a head that declared its values say their references declares it too: the owner's merge of head space " +
+                           _space->name() + " lost it");
   const auto merge_ms = stage_ms();
 
   Record reconciliation;
@@ -1519,6 +1523,7 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
     refused.asked(std::move(owed));
     throw;
   }
+  _space->check_declaration(nullptr, _space->codec()->head_fields(state), *nodes);
   Record formed;
   formed.generation = base.generation + 1;
   formed.previous = base.hash;

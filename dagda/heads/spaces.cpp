@@ -336,6 +336,7 @@ Space& Spaces::open_node_local_locked(SpaceSpec spec, const SpaceId& id) {
     const auto base = genesis_record(out.codec()->genesis());
     const auto writer = nodes->factory()();
     State state = out.spec().founding(*writer);
+    out.check_declaration(nullptr, out.codec()->head_fields(state), *writer);
     Record formed;
     formed.generation = base.generation + 1;
     formed.previous = base.hash;

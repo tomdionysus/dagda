@@ -365,6 +365,13 @@ class DAGDA_EXPORT TreeShape {
   void collect_changes(const std::optional<ObjectId>& before, const ObjectId& after, const TreeNodeStore& store, std::vector<ObjectId>& out,
                        const TreePause& pause = {}) const;
 
+  // The first key, in key order, whose value does not say all it references
+  // (TreeRecordShape::says_all); none when every value does. With `before`, only what `after`
+  // changed: a record standing as it is in both trees is passed over. Reads every leaf without
+  // `before`, and with it only where the trees differ.
+  std::optional<std::string> first_unsaid(const std::optional<ObjectId>& before, const ObjectId& after, const TreeNodeStore& store,
+                                          const TreePause& pause = {}) const;
+
   // A node's direct children in the order it lists them: a function of its bytes
   // alone, so every holder numbers its children alike. Throws DecodeError on
   // anything that is not a node of this form.
@@ -408,6 +415,7 @@ class DAGDA_EXPORT TreeShape {
   void read_leaf_records(const ObjectId& id, const TreeNodeStore& store, std::deque<Bytes>& backing, std::vector<LeafRecord>& out) const;
   // A branch's (first key, id) children, the items passed over.
   std::vector<std::pair<std::string, ObjectId>> read_branch_keys(dannan::net::Reader& reader) const;
+  void collect_leaves(const ObjectId& id, const TreeNodeStore& store, std::vector<ObjectId>& out, const TreePause& pause) const;
   // Throws std::logic_error naming `key` unless the encoded value, with what its child
   // records name (`children`), names the same set of CONTROL objects as `said`.
   void require_same_control(const std::string& key, std::span<const uint8_t> value, const std::vector<ObjectId>& children, std::vector<ObjectId> said) const;

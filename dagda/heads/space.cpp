@@ -66,6 +66,22 @@ Space::Space(SpaceSpec spec, ReplicaOptions replica, SpaceServices services)
         "head space " + name() +
         " wrote until now under an author that may be a node id, as 0.5.0 and earlier had every space do; it has an author of its own from here on. Objects it "
         "claimed before stay claimed, as no space can tell those claims from another's");
+  // Before anything is told of a head this node may not stand on. One that cannot be decoded here is
+  // left to the first read, as below; a commit on it meets the same refusal.
+  if (!_spec.values_say_references) {
+    for (const auto& head : _replica->usable_head_identities()) {
+      if (head.generation <= 1) continue;
+      std::optional<HeadFields> fields;
+      try {
+        if (const auto held = _replica->materialized(head.hash)) fields = _spec.codec->head_fields(held->state);
+      } catch (const contract::MaintenanceStopping&) {
+        throw;
+      } catch (const std::exception&) {
+      }
+      if (!fields) continue;
+      if (const auto why = declaration_refusal(*fields)) throw std::runtime_error(*why);
+    }
+  }
   if (_services.seed) _services.seed->remember(_services.space, _replica->committed());
   // The owner hears of the head it opens on, so what it reports of it is said on start. A head
   // that cannot be decoded is the first read's to refuse, with its error, not the open's.
@@ -300,6 +316,8 @@ Record Space::maybe_reconfigure(const Record& initial) {
   const auto reconfigured = _spec.reconfigure(state_of(initial));
   if (!reconfigured) return initial;
   const State& changed = *reconfigured;
+  const auto unchanged_fields = _spec.codec->head_fields(state_of(initial));
+  check_declaration(&unchanged_fields, _spec.codec->head_fields(changed), *_services.read_nodes());
   // R2: no dot, so its clock equals its parent's. It goes to the active set on the
   // control frame.
   Record proposed;
@@ -659,6 +677,7 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
     mutation->apply(context);
 
     const auto next = mutation->state();
+    check_declaration(&parent_fields, _spec.codec->head_fields(next), *nodes, pause);
     Bytes payload = _spec.codec->encode_full(next);
     if (_costs) _costs->record_bytes_encoded.fetch_add(payload.size(), std::memory_order_relaxed);
     // R1: the dot is already in the clock, and the clock in the payload, so this holds
@@ -847,13 +866,14 @@ Replica::Own Space::accept_locally(const Record& record, std::span<const uint8_t
 }
 
 std::optional<std::string> Space::admit(const Hash256& hash, const NodeId& peer) const {
-  if (!_spec.admit && !_spec.admit_rewrite) return std::nullopt;
+  if (_spec.values_say_references && !_spec.admit && !_spec.admit_rewrite) return std::nullopt;
   std::optional<State> state;
   try {
     if (const auto held = _replica->materialized(hash)) state = held->state;
   } catch (const std::exception&) {
   }
   if (!state) return std::nullopt;
+  if (auto refused = declaration_refusal(_spec.codec->head_fields(*state))) return refused;
   if (_spec.admit_rewrite) {
     const auto heads = _replica->usable_head_identities();
     const SpaceSpec::HeldHead held = [&](const Hash256& head) {
@@ -866,6 +886,27 @@ std::optional<std::string> Space::admit(const Hash256& hash, const NodeId& peer)
   }
   if (!_spec.admit) return std::nullopt;
   return _spec.admit(*state, peer);
+}
+
+std::optional<std::string> Space::declaration_refusal(const HeadFields& fields) const {
+  if (!fields.values_say_references || _spec.values_say_references) return std::nullopt;
+  return "head space " + name() +
+         " records that its values say all their references, and this node opened it without SpaceSpec::values_say_references: open it with a build of its "
+         "owner's "
+         "that sets it";
+}
+
+void Space::check_declaration(const HeadFields* before, const HeadFields& after, const TreeNodeStore& nodes, const TreePause& pause) const {
+  const bool stood = before != nullptr && before->values_say_references;
+  if (!after.values_say_references) {
+    if (stood) throw std::runtime_error("head space " + name() + " records that its values say all their references, and that is never turned off");
+    return;
+  }
+  if (const auto why = declaration_refusal(after)) throw std::runtime_error(*why);
+  if (!_spec.tree || !after.root) return;
+  if (const auto key = _spec.tree->first_unsaid(stood ? before->root : std::nullopt, *after.root, nodes, pause))
+    throw std::runtime_error("head space " + name() + (stood ? " records" : " cannot record") +
+                             " that its values say all their references: the value at key '" + *key + "' does not");
 }
 
 bool Space::hold_introduced(const Hash256& hash) const {

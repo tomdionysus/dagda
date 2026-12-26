@@ -791,9 +791,19 @@ class DAGDA_EXPORT Space {
   /// here is asked of a peer, so a read through it waits as entries_waits.
   std::unique_ptr<TreeNodeStore> reader() const { return _services.read_nodes(); }
   /// The owner's judgement of the head `hash` a peer offers (SpaceSpec::admit): nothing to
-  /// admit it, or why not. A head whose state cannot be had here is left to acceptance, which
-  /// refuses it. Waits on what materializing it reads.
+  /// admit it, or why not; and Dagda's own (declaration_refusal), which stands before it. A head
+  /// whose state cannot be had here is left to acceptance, which refuses it. Waits on what materializing it reads.
   std::optional<std::string> admit(const Hash256& hash, const NodeId& peer) const;
+  /// Why this node may not stand on a head with these fields: the head records that its values
+  /// say their references and the space was opened without SpaceSpec::values_say_references.
+  /// Nothing when it may. Waits on nothing.
+  std::optional<std::string> declaration_refusal(const HeadFields& fields) const;
+  /// Throws std::runtime_error, never retried, unless a commit may lead from `before` (none: a
+  /// founding) to `after`: HeadFields::values_say_references is not turned off; it is on only
+  /// where the space was opened with it; turned on, every value of the tree says all it
+  /// references; on already, every value this commit wrote does. The refusal names the first key
+  /// at fault. Reads the whole tree when it is turned on, else only where the trees differ.
+  void check_declaration(const HeadFields* before, const HeadFields& after, const TreeNodeStore& nodes, const TreePause& pause = {}) const;
   /// Brings here every tree node the head `hash` introduced over its parent (the whole tree
   /// when the parent is not held), each asked of a peer through reader() when not held: a node
   /// takes a peer's acceptance only holding them, so a head a majority accepted has its tree on
