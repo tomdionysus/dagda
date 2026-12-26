@@ -134,6 +134,17 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
     section 11 beside G2, named, not closed). Nothing for the store; no reply owed. 4g's sentences come to Dagda next.
   - **15:45Z: the cores are granted** (2 on build node C, claim `main`, until 18:45Z; confirmed by claims_list). The
     order below is being carried out; release the claim between steps.
+    **Done 15:53Z:** the header revision is checked (one syntax-only compile on build node C, exit 0, no warning),
+    committed b0d1aeaf7 on `feature/cluster-contract` (origin and forge), sha256 32c6a324f1b0f94a, merged into
+    `feature/cluster-base` (0ac9744ba, local only). LDC told. **Running since 15:55Z:** the base's release build
+    with tests, build node C `/root/dagda-base/build` (Ninja, ccache, Dannan 0.16.0 prefix), log `/root/dagda-base/build.log`,
+    exit in `/root/dagda-base/build.exit`; background task banyr3jtm wakes the session. Then: release the claim,
+    claim again for the suite, run `dagda_tests` once, check the exact counts.
+    **The merge list, tried with `git merge-tree` against the base (nothing merged yet):** own-reads (5) and
+    claim-stripes (2) merge clean; down-node-calls (7) conflicts in `test/fixtures/sim_nodes.h`; background-share
+    (32) in `CHANGELOG.md` and `node.cpp`; space-founding (10) in `node.cpp`. Order: own-reads, claim-stripes,
+    down-node-calls, background-share, space-founding (the never-built one last), each conflict read before it is
+    settled, the suite once at the end.
   - **State at 15:40Z, 2026-12-26 (resume here):** in the queue for 2 cores (background wait b1q19zkyy; build node C
     reserved 16:31Z; confirm the grant with claims_list, never by the wait's exit). On the grant, in order: (1) the
     header's syntax check and its commit (see the next item); (2) step 2's build of `feature/cluster-base` and the
