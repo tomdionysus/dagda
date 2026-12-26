@@ -132,12 +132,23 @@ announcement waits for fresh yeses.
      - A classed write records the class it resolved to by its name, the domain's first class too. "The stored kind's" means
        only an unclassed write, whose class is the one `ClassOfKind` gives at a founding: in a domain whose first class
        is not that one, the two would differ.
-   - *Next in 5c, nothing of it written:* the server's red tests go beside `StoreRepair.TheServerRefusesInMachasCodes`
-     (`store_repair_test.cpp`, its `Cluster` fixture and raw calls); then `get_object`, `get_objects` (the tail's size is charged
-     to the extent) and `handle_put`; not `put_control_object`. Then the store: `take_object_reply` wants
-     exactly `size` bytes left and must take the tail; `ObjectBuffer` must carry the classes to `LocalCopy`, `make_local`'s
-     `keep` and repair. Undecided: what a copy from the cache says (candidate: unknown if this node ever named a
-     class, else the stored kind's). `copy_classes` should ask `names_classes()` first.
+   - *5c, the server: written, tests first, not compiled* (feature/object-classes: red `05c582281`, two cases,
+     `StoreRepair.TheServerKeepsAndSaysAnObjectsClasses` and `.ClassesCountTowardsAFetchsExtent`; green `04ca98875`; origin). What a
+     fetch of many says of classes counts towards its extent.
+   - *5c, the store: designed from the code, nothing written.* Lines are build/wt-classes's `distributed_store.cpp`.
+     - `ObjectBuffer` gains `ledger::PutClasses classes`: `read_local` (156) sets it from `copy_classes(id)` before it
+       reads; `take_object_reply` (129) decodes the tail (silent: `copied` of the stored kind's); a buffer from the cache says nothing.
+     - `WriteOptions` gains the class's name (`classed_objects.cpp` `write` sets it); the launch in `write` (1294, 1297,
+       1319) and `put_here_by` (1695) say `written(name)`.
+     - `put_on` (1702) takes a `PutClasses`; nothing said becomes `copy_classes(id)`, never silence on the wire, which
+       a receiver reads as an unclassed write. Callers: 2251, 2335, 3155 give the buffer's; 4019 must read by `read_impl`, not `get`, to
+       have them; both `replicate_all` (4759, 4781, 4788) are a host's unclassed write: `written("")`.
+     - `enqueue_local_copy` (3674, 3699) and `LocalCopy` carry them to 3766; also `make_local`'s `keep` (4917), repair's fetch of
+       one (5719), its fetch of many (5214, the view's own, silent: the stored kind's) and `send_now` (5559, the buffer's or `copy_classes`).
+     - **The cache keeps no classes, so a copy promoted from it (4937, 5762) could be recorded as of the stored kind's class when it
+       is not.** Decided: when a copy that says a class goes to the cache, every online backend's ledger is made to
+       know that classes are named (the durable `classed` marker, by a new call), so a promotion is recorded unknown. Such a copy
+       that is to be promoted at once is stored with its classes, cached or not. Red first.
    - *Then:* placement and repair.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
