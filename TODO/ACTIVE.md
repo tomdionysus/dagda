@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:55Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:54Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -1537,6 +1537,11 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **A copy promoted from the cache is of unknown class once a class was ever named here (2026-12-26, Dagda's; no code yet).**
+  The cache keeps bytes only. Taking such a copy for one of its stored kind's class would let repair drop copies a
+  class asked for; unknown is copied as wanted and never removed. So a copy that says a class, on going into the cache, first
+  makes the durable `classed` marker of every online backend's held ledger. Giving the cache its own class record
+  was not chosen: it is a second record to keep in step, for copies that any holder can say the classes of.
 - **An object's class is the held ledger's value, not a field of its disk record (2026-12-26, Dagda's, proposed; no code yet).**
   The disk records have no spare field and the move to layout v20 is its own step after the founding. The held ledger has a
   value for each object, is synced with the put and is what repair compares between nodes, so nothing new is synced
