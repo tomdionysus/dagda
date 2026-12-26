@@ -126,6 +126,10 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
   - **AthenaSIP's two questions answered (2026-12-26):** expiry is the writer's absolute wall time, judged by each
     reader's clock; the merge is per key (a commit can be split: a key only the earlier commit wrote stays); a
     delete is a write, remembered for the space's window; T13 named to them as ours and unmended.
+    Their answer: a split commit does them no harm; **they want T13 mended before they ship on Dagda** (bindings,
+    sessions and presence all carry lifetimes); later-write-wins with the 30-day window suits them. T13 is in step 6.
+    Dannan took the corrected starts rule (store.h ed3c64ce: `Start::shown`, no promised length); Dagda's last word
+    sent: a claim below the kept range convicts nobody, a member not yet heard counts as heard at the lowest start kept.
   - **Macha's MA1 point 3 read and written** into Dagda's half ("Found-over: the revert, and what a released
     Dagda does with files it does not know"): 0.5.0 ignores unknown names at the top of the state directory and
     of a marked storage directory; it refuses a layout that is not v19. So the binding and mark files go at those
