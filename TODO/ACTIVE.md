@@ -6,24 +6,18 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 18:45Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:10Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
 maintainer directly. The release of it is Dagda 0.9.0, contract version 10, the one release; every tag, bump or
-announcement waits for fresh yeses. Dagda holds two build node C cores until 20:05Z (step 3).
+announcement waits for fresh yeses.
 
 **In progress.**
-- **Step 3, write level and evidence.** `build/wt-writelevel` (`feature/write-level`, LOCAL), one commit `8d5d54eb9` on
-  the base `da2dbe748`: the skeleton `dagda/classed_objects.h/.cpp`, fourteen cases in
-  `context_classed_objects_test.cpp`, two store tests, `WriteOptions::spread`. No red run yet: the
-  first build failed (the branch lacked the header's third revision; `feature/cluster-contract` is merged in), the second
-  on test helpers that clashed with Asio's `write` and `read` (renamed, committed). The third is running. The mend is
-  APPLIED in the worktree, uncommitted: commit it only after the red run.  The mend is drafted in
-  `build/scratch/classed_objects_mend.cpp`; the store's one line is the level's floor in `distributed_store.cpp`, near
-  1201 (with `kept = max(1, set.size())`: floor 1 for persisted, `min(options.spread, kept)` when a spread is named,
-  else `kept / 2 + 1`). The build tree is on build node C (`/root/dagda-base`, `step2.sh '<filter>'`:
-  build -j2, then the filter; `step2.exit`, `step2-build.log`, `step2-run.log`; its source is the base `da2dbe748` with step 3's seven files over it).
+- **Step 3, write level and evidence: DONE at `523e1b6bd`** (`feature/write-level`, `build/wt-writelevel`), 77 of 77
+  named cases; the record is in `COMPLETED.md`. The whole suite is not run on it; it runs once with the merge list.
+- The build tree is on build node C (`/root/dagda-base`, `step2.sh '<filter>'`: build -j2, then the filter; `step2.exit`,
+  `step2-build.log`, `step2-run.log`). Its source is step 3's. No claim is held.
 - **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `9be0d0af2`
   (`da2dbe748` and one line of docs), origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
 - **The merge list: all four MERGED, never compiled.** `build/wt-merges` (`feature/cluster-merges`, LOCAL,
@@ -36,9 +30,9 @@ announcement waits for fresh yeses. Dagda holds two build node C cores until 20:
   of the found-over work.
 
 **Next, in order.**
-1. Step 3's red run: `--gtest_filter='ContextClassedObjects.*:DistributedStore.AReplicatedWriteThatNamesItsSpread*:DistributedStore.ASpreadAboveTheCopiesKept*'`,
-   16 expected, red on assertions; the mend; green; commit; push; tell LDC.
-2. The merge list: compiled, the base carried forward to it, the suite once; tell LDC, and Ath
+1. Push `feature/write-level` to the forge: refused twice at 19:06Z to 19:10Z ("cluster could not store the pack", its
+   own storage); origin has it. Never forced.
+2. The merge list with step 3 merged in: compiled, the base carried forward to it, the suite once; tell LDC, and Ath
    through LDC how a host learns of each own-reads exception.
 3. Code for the header's late data and entry versions comes with step 9 and step 6.
 4. Step 4, the read's four answers. Today the read asks only the nodes present (`fetch_next`, near

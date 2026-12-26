@@ -4,6 +4,21 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## The cluster design, step 3: a write's level, and what it reached (2026-12-26)
+
+`feature/write-level` `523e1b6bd`, on the base `da2dbe748` with the contract header's third revision merged in. Release
+build on build node C, named cases only; the whole suite is not run on it.
+
+- `dagda/classed_objects.h/.cpp`: writes, reads and `ensure_local` by object class. A write answers at its level with
+  its evidence (members, copies sought and reached, holders, whether this node holds it, whether it is short); a
+  short write is a report, not a refusal. Refusals by name: `no_entry`, `no_such_class`. A read that finds nothing
+  answers `copies_unreachable`, never "not found", until step 4 serves the four answers.
+- `WriteOptions::spread` in the store: a replicated write that names a spread waits for that many copies, at most the
+  copies kept; one that names none waits for more than half, as before.
+- Red: 15 of 15 failed without the mend (thirteen `ContextClassedObjects`, two `DistributedStore`). Green: 77 of 77,
+  those and the 62 store cases that were there. Two earlier builds failed on the branch's own mistakes (the header's
+  second revision; test helpers named `write` and `read`, which drew in Asio's).
+
 ## The cluster design, step 2: one base, and a copy sent where no answer came (2026-12-26)
 
 `feature/cluster-base`, on both remotes at `da2dbe748`. Named cases on build node C; the whole suite was run once, at
