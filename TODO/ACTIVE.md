@@ -113,6 +113,13 @@ Then (c), the sooner window: **the put again time is written; the question and t
      `store::call_and_wait` (`store/peer_call.h`) with a deadline, stopping at the first that does not answer or names a member not asked; `begin_stop()` beside `_availability`'s in `Node::stop`.
   4. `StorageServer::served()` and `handle`: under `admit_control`, as `have_control_objects`.
   5. `Node::ensure_collector_locked`: `control_sooner` = released here (a record with no adds) and no `put_again_ms` within the grace; `control_unkept` = the survey. Then the changelog, `docs/guide/registers.md`, `upgrade.md`.
+- *Its shape, settled 2026-12-26 on reading the code it joins:* `message::UnkeptAnswer{members, unkept}` with `encode_unkept`/`decode_unkept(payload, expected)`, the count of
+  members checked against the bytes left. `UnkeptReplica{claims, ledger, currency, held_here, put_again_grace, wall}` is the node's, handed to the server as the last
+  field of `StorageServer::Stores` (none: 503, not answered) and used by the node's own `control_sooner`, so the two judge a put again alike. `unkept_here` takes the inventory, asks the currency, looks at
+  claims, holds and references, then asks the currency again: a claim made, published and released meanwhile has moved the generation. `UnkeptSurvey(context, deadline, logger)`:
+  `unkept(ids)` returns those every member said it does not keep; a later peer is asked only about what the earlier ones let go; a member or active peer that came while it asked voids the answer.
+  A Dannan-only peer has no route for the question, so it does not answer, and the object waits its 30 days: said in `docs/guide/registers.md`.
+  Red commit: the declarations with stubs that let everything go, `store_messages_test`, `store_fuzz`, a new `store_unkept_test.cpp` over `Cluster` (`Owners` and `ScriptedCurrency` of `store_remove_test.cpp` as patterns, `ClusterNode::interpose` for a silent peer).
 - *Tests, red first:* all answered, it goes after the window; one member silent, kept; one names a member not asked, kept; never named, 30 days; put
   again on another member, kept on a node the put did not reach; test 7, a reader's hold on another member; 11 a to d; a reader past the window is told
   "gone, read again" (which call answers that today is not read yet).
