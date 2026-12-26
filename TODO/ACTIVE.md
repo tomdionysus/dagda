@@ -25,16 +25,21 @@ The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 **The whole suite over the merged base (build node C, `run45b.sh`, started 22:09Z):** the 52 named cases pass, 52 of 52, the mended
 `ARecordRebuiltFromTheDisk...` among them. The suite was at 455 cases at 22:48Z with two failures, both from `feature/space-founding`, which had
 never been run before this merge:
-- `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...`: the red that waits on Dannan's `feature/lone-genesis-recover` (its (p1), 0.16.0). Ours to leave red
-  until the Dannan we build on has it.
+- `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...`: the red that waits on Dannan's `feature/lone-genesis-recover` (its (p1), 0.16.0). Owned by
+  Dannan: the branch's tip is `e51bb1e8`, not in its develop; LDC tells Dannan Dagda depends on it landing there. Red until the Dannan we build on has it.
 - `SpaceFounding.AMemberWhoseDiskIsReplacedBetweenItsBindingAndItsOpening...`: the test's own precondition. The node running the act answers its own open
-  step without a request, so holding back requests leaves it opened, which is safe: every store was bound first. The line meant the two others. To mend
-  on feature/cluster-merges: nodes 1 and 2 not ready, node 0 opened; the assertion the case is for is unchanged.
+  step without a request, so holding back requests leaves it opened. The design allows it: `2026-12-25-founding-a-durable-space.md` section 4, step 1 (the
+  node running the act is itself a member), step 4 ("Only when all have bound: each member is told to open") and "Interrupted" ("Some opened by act X: X's
+  binding was complete, so the rest are sound to open"). Mended by `cccc2572a` on feature/cluster-merges (local, not run): nodes 1 and 2 not ready, node 0
+  opened; the assertion the case is for is unchanged. LDC asked for the authority (22:52Z) and is told.
 
 **No CLEAR** (the maintainer through LDC, 22:50Z: "No need for CLEAR. Dannan, Dagda and Ilmarinen are to continue until there is no work to do."). The
 branches are still to be pushed to both remotes.
-**In hand on bounded calls:** the calls whose deadline is in the options (`write` twice, `read`, `hydrate`) refuse a zero by name (red first). Callers that pass
-none and need one: context_after_stop_test 117 to 130, context_test 247 to 272 and 415, store_durability_barrier_test 679, tools/harness/harness_dagda.cpp (six).
+**Bounded calls, the options' deadline:** `write` by id (both forms), `read` and `hydrate` refuse a zero by name: red `1f2b9cbdb`, code `66e32311f`, not compiled.
+`runbound.sh` on build node C (repacked) runs in turn: founding2 (the founding cases, one red expected, the lone genesis one), redbound 12 of 12 failed, greenbound, redmargin
+2 of 2 failed, greenmargin, redoptions (`Context.EachNoun...`, 1 of 1 failed), greenoptions (`Context*`), suitebound; then it puts the base back, `cccc2572a`'s test included.
+**Next after it:** step 7 (c)'s "gone, read again". Read so far: a tree read that finds a node gone throws `DecodeError("tree node unavailable: ...")` from every read in
+`heads/tree.cpp` and `tree.h`, the same type as damaged bytes, so a reader cannot tell "gone" from "broken"; and an object read by id answers `ReadEnd::unavailable`.
 
 **Every public call bounded by its caller: a breach, in current work** (the maintainer through LDC, 2026-12-26: "That shouldn't be
 possible at all. All calls are bounded as per the laws."). In 0.7.0 `Control::ensure_local` and `offer` take no deadline and ask peers
