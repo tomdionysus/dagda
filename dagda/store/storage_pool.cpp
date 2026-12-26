@@ -796,15 +796,42 @@ std::optional<ledger::HeldClasses> StoragePool::classes(const ObjectId& id) cons
     }
     auto here = store->classes(id);
     if (!here) continue;
-    if (!out) {
-      out = std::move(here);
-      continue;
-    }
-    out->unknown &= here->unknown;
-    out->stored_kind |= here->stored_kind;
-    out->names.merge(here->names);
+    out = out ? ledger::HeldLedger::join(*out, *here) : std::move(*here);
   }
   return out;
+}
+
+ledger::PutClasses StoragePool::copy_classes(const ObjectId& id) const {
+  if (auto known = classes(id)) return ledger::PutClasses::copied(std::move(*known));
+  bool any_class = false;
+  for (const auto& backend : snapshot()) {
+    std::shared_ptr<LocalStore> store;
+    {
+      Lock lock(backend->mutex);
+      if (!backend->online || !backend->store) continue;
+      store = backend->store;
+    }
+    any_class |= store->names_classes();
+  }
+  return ledger::PutClasses::copied({.unknown = any_class, .stored_kind = !any_class, .names = {}});
+}
+
+void StoragePool::learn_classes(std::span<const ledger::ObjectClasses> learnt) {
+  for (const auto& backend : snapshot()) {
+    std::shared_ptr<LocalStore> store;
+    std::filesystem::path path;
+    {
+      Lock lock(backend->mutex);
+      if (!backend->online || !backend->store) continue;
+      store = backend->store;
+      path = backend->options.path;
+    }
+    try {
+      store->learn_classes(learnt);
+    } catch (const std::exception& error) {
+      _services.logger.warn("recording objects' classes on " + path.string() + ": " + error.what());
+    }
+  }
 }
 
 uint64_t StoragePool::payload_size(const ObjectId& id) const {
@@ -993,7 +1020,7 @@ contract::HeldView StoragePool::held_view() const {
   std::shared_ptr<const ledger::TrieUnion> trie;
   {
     Lock lock(_union_mutex);
-    _union = std::make_shared<const ledger::TrieUnion>(std::move(tries), _union.get());
+    _union = std::make_shared<const ledger::TrieUnion>(std::move(tries), _union.get(), &ledger::HeldLedger::join_values);
     trie = _union;
   }
   identity.hash = trie->root_hash();

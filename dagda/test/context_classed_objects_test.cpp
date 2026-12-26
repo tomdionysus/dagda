@@ -35,6 +35,7 @@
 #include "dagda/classed_objects.h"
 #include "dagda/contract/claim_store.h"
 #include "dagda/domain/domain_id.h"
+#include "dagda/ledger/held_ledger.h"
 #include "dagda/store/messages.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/store.h"
@@ -682,8 +683,12 @@ TEST(ContextClassedObjects, ACopyThatMovesBetweenMembersDuringTheReadIsFound) {
     return [&, asked](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
       if (seen != store::message::get_object) return std::nullopt;
       const auto turn = asked->fetch_add(1);
-      if (turn <= 1) EXPECT_TRUE(other.data().put(id, data));
-      if (turn == 1) EXPECT_TRUE(self.data().remove(id));
+      if (turn <= 1) {
+        EXPECT_TRUE(other.data().put(id, data));
+      }
+      if (turn == 1) {
+        EXPECT_TRUE(self.data().remove(id));
+      }
       return std::nullopt;
     };
   };
@@ -725,6 +730,79 @@ TEST(ContextClassedObjects, AFoundReadNamesNobodyUnheard) {
   const auto local = ensure_local(strand, objects, domain::domain_v1, id, 10s);
   EXPECT_TRUE(local.here);
   EXPECT_TRUE(local.unheard.empty());
+}
+
+// A copy's classes as `node`'s record has them: the stored kind's, and those named.
+ledger::HeldClasses classes_on(ClusterNode& node, const ObjectId& id) { return node.data().copy_classes(id).classes; }
+
+ledger::HeldClasses named(std::string name) { return {.unknown = false, .stored_kind = false, .names = {std::move(name)}}; }
+
+// The held record of every node is whole, so what it says of an object's classes is known.
+bool records_whole(const std::vector<ClusterNode*>& nodes) {
+  return wait_until([&] { return std::all_of(nodes.begin(), nodes.end(), [](auto* node) { return node->data().held_view().identity.complete; }); });
+}
+
+// A write records the class it resolved to, by name, at every copy: the one it names, and the
+// domain's first when it names none, so a later change of which is first moves no object.
+TEST(ContextClassedObjects, AWriteRecordsItsClassAtEveryCopy) {
+  Cluster cluster;
+  auto& a = cluster.add("a", keeping(2));
+  auto& b = cluster.add("b", keeping(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(records_whole({&a, &b}));
+  auto strand = boost::asio::make_strand(cluster.io().context);
+  ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 2, 2), a_class("small", 2, 2)}, members({a.id(), b.id()}));
+
+  uint8_t seed = 61;
+  for (const std::string object_class : {"small", ""}) {
+    for (const auto level : {WriteLevel::spread, WriteLevel::one_node}) {
+      SCOPED_TRACE(object_class + (level == WriteLevel::spread ? " spread" : " one_node"));
+      const auto data = pattern(8 * 1024, seed++);
+      const auto id = store::object_id(data);
+      const auto evidence = classed_write(strand, objects, domain::domain_v1, data, at(level, 10s, object_class));
+      ASSERT_FALSE(evidence.refused.refused()) << evidence.refused.reason;
+      ASSERT_TRUE(wait_until([&] { return a.data().has(id) && b.data().has(id); }));
+      const auto wanted = named(object_class.empty() ? "media" : object_class);
+      EXPECT_EQ(classes_on(a, id), wanted);
+      EXPECT_EQ(classes_on(b, id), wanted);
+    }
+  }
+}
+
+// A member away when an object was written is brought its copy with the class it was written
+// under: by the write's own ticket, and, the writer restarted meanwhile, by the owed record.
+TEST(ContextClassedObjects, ACopyBroughtToAMemberThatWasAwayKeepsItsClass) {
+  for (const bool restarted : {false, true}) {
+    SCOPED_TRACE(restarted ? "the writer restarted" : "the writer up throughout");
+    Cluster cluster;
+    auto quick = keeping(2);
+    quick.store.control_call = 1s;
+    quick.store.owed_retry = 200ms;
+    auto& a = cluster.add("a", quick);
+    auto& b = cluster.add("b", quick);
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    ASSERT_TRUE(records_whole({&a, &b}));
+    const auto b_id = b.id();
+    b.stop();
+    ASSERT_TRUE(cluster.dead_to(a, b_id));
+    const auto data = pattern(8 * 1024, 71);
+    const auto id = store::object_id(data);
+    {
+      auto strand = boost::asio::make_strand(cluster.io().context);
+      ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 2, 2)}, members({a.id(), b_id}));
+      const auto evidence = classed_write(strand, objects, domain::domain_v1, data, at(WriteLevel::spread, 10s));
+      ASSERT_FALSE(evidence.refused.refused()) << evidence.refused.reason;
+      ASSERT_TRUE(evidence.short_of_spread);
+    }
+    if (restarted) a.restart();
+    b.start();
+    ASSERT_TRUE(wait_until([&] { return b.data().has(id); }));
+    ASSERT_TRUE(records_whole({&a, &b}));
+    EXPECT_EQ(classes_on(a, id), named("media"));
+    EXPECT_EQ(classes_on(b, id), named("media"));
+  }
 }
 
 }  // namespace

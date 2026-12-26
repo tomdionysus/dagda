@@ -216,6 +216,8 @@ struct DAGDA_EXPORT WriteOptions {
   /// refuses it stores nothing and says why in the evidence.
   std::optional<dannan::contract::Principal> principal;
   std::string prefix;  ///< The prefix the scope is checked under; empty, the domain's name.
+  /// The object class it is written under, which every copy records; empty, its stored kind's.
+  std::string object_class{};
 };
 
 /// Dagda's owner on the node's retained-memory budget for object bytes a read or
@@ -236,6 +238,9 @@ struct DAGDA_EXPORT ObjectBuffer {
   /// The node's transfer pool the bytes go back to when the last reader lets
   /// go (Context::buffers); none, and they are freed.
   std::shared_ptr<dannan::sched::BufferPool> pool;
+  /// What a peer's reply says of the copy's classes; nothing for one read here, whose classes the
+  /// store is asked for when the copy is passed on.
+  ledger::PutClasses classes{};
   ~ObjectBuffer() {
     if (pool) pool->give(std::move(bytes));
   }
@@ -1122,8 +1127,13 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void note_unsourceable(const ObjectId& id);
   void note_local_unreadable(const ObjectId& id);
 
-  bool put_on(const dannan::membership::NodeRecord& target, const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame,
-              std::optional<std::chrono::milliseconds> within = std::nullopt);
+  /// `classes`: what the copy says of itself (said_or_known()).
+  bool put_on(const dannan::membership::NodeRecord& target, const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes,
+              dannan::sched::FrameType frame, std::optional<std::chrono::milliseconds> within = std::nullopt);
+  /// What is recorded of a copy, or sent with it: what its source said, if it said anything; else what
+  /// the ledgers here record; else of unknown class if this node ever cached or named one, or its
+  /// stored kind's. Asked after the bytes are in hand. Waits as StoragePool::classes does.
+  ledger::PutClasses said_or_known(const ObjectId& id, const ledger::PutClasses& said) const;
   /// What a claim ending by a deadline has left, and the nodes that did not answer it.
   struct ClaimBound {
     std::function<std::chrono::milliseconds()> remaining;
@@ -1184,8 +1194,10 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void fetched(const std::shared_ptr<SharedFetch>& fetch, const dannan::membership::NodeRecord& target, ReplicaWorkClass work,
                std::chrono::steady_clock::time_point started, dannan::net::CallOutcome outcome);
   void finish_fetch(const std::shared_ptr<SharedFetch>& fetch, ObjectData result, FetchAnswer answer, std::optional<dannan::identity::NodeId> served_by);
-  /// `source`: the node that served the bytes; none for bytes from the cache.
-  void enqueue_local_copy(const ObjectId& id, std::span<const uint8_t> data, bool promote, std::optional<dannan::identity::NodeId> source);
+  /// `source`: the node that served the bytes; none for bytes from the cache. `classes`: what it
+  /// said of them.
+  void enqueue_local_copy(const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes, bool promote,
+                          std::optional<dannan::identity::NodeId> source);
   void local_writer_loop(std::stop_token stop);
   void queue_prompt_replication(const ObjectId& id);
   void prompt_replication_loop(std::stop_token stop);
@@ -1323,6 +1335,9 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   mutable dannan::contract::Mutex _fetch_mutex;
   std::map<ObjectId, std::weak_ptr<SharedFetch>> _fetches DANNAN_GUARDED_BY(_fetch_mutex);
 
+  /// This process made a write under a class, so bytes a host caches may be of one.
+  std::atomic_bool _wrote_classed{false};
+
   /// Prompt second copy: objects that reached only their floor, pushed to the
   /// next owner by one worker as speculative DATA work.
   mutable dannan::contract::Mutex _prompt_mutex;
@@ -1343,6 +1358,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
     bool promote = false;
     /// The node that served it, whose claims a promoted copy takes.
     std::optional<dannan::identity::NodeId> source;
+    /// What its source said of its classes; nothing for one from the cache.
+    ledger::PutClasses classes;
     /// The speculative memory its bytes hold until written or dropped.
     dannan::sched::RetainedMemoryLedger::Lease memory;
   };

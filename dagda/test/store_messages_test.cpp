@@ -13,11 +13,14 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "dagda/ledger/held_ledger.h"
 #include "dagda/ledger/trie_diff.h"
 #include "dagda/store/messages.h"
 #include "dannan/contract/names.h"
@@ -546,6 +549,138 @@ TEST(StoreMessages, AFetchOfManyNamesItsIdsAndItsReplyCarriesEachOrSaysWhyNot) {
     EXPECT_FALSE(table.allowed(type, Lane::control, FrameType::speculative)) << table.name(type);
   }
   EXPECT_FALSE(table.allowed(get_objects, Lane::data, FrameType::control));
+}
+
+// Step 5: an object of a named class, or of an unknown one, says so after its principal, or straight
+// after its bytes when none is named. One of its stored kind's class says nothing: its bytes stay.
+TEST(StoreMessages, AnObjectSaysItsClassesUnlessItIsOfItsStoredKindsAlone) {
+  using ledger::PutClasses;
+  const WritePrincipal alice{{dannan::contract::Principal::Kind::directory, "alice"}, "lugh/secrets"};
+  const auto plain = encode_object(id_a, dagda_bytes);
+  const auto principal = encode_object(id_a, dagda_bytes, alice);
+  for (const auto& quiet : {PutClasses{}, PutClasses::written(""), PutClasses::copied({.unknown = false, .stored_kind = true, .names = {}})}) {
+    EXPECT_FALSE(says_classes(quiet));
+    EXPECT_EQ(encode_object(id_a, dagda_bytes, std::nullopt, {}, quiet), plain);
+    EXPECT_EQ(encode_object(id_a, dagda_bytes, alice, {}, quiet), principal);
+  }
+  EXPECT_FALSE(decode_object(principal).classes.has_value());
+
+  const auto written = PutClasses::written("one");
+  const auto by_writer = encode_object(id_a, dagda_bytes, alice, {}, written);
+  EXPECT_EQ(hex(by_writer), hex(principal) + "ff" + "00" + "00000001" + "000000036f6e65");
+  const auto view = decode_object_view(by_writer);
+  EXPECT_EQ(view.principal, std::optional<WritePrincipal>(alice));
+  ASSERT_TRUE(view.classes.has_value());
+  EXPECT_EQ(view.classes->said, PutClasses::Said::writer);
+  EXPECT_EQ(view.classes->classes, written.classes);
+
+  const auto copied = PutClasses::copied({.unknown = true, .stored_kind = true, .names = {"five", "one"}});
+  const auto by_holder = encode_object(id_a, dagda_bytes, std::nullopt, {}, copied);
+  EXPECT_EQ(hex(by_holder), hex(plain) + "ff" + "07" + "00000002" + "0000000466697665" + "000000036f6e65");
+  const auto decoded = decode_object(by_holder);
+  EXPECT_FALSE(decoded.principal.has_value());
+  EXPECT_EQ(decoded.data, dagda_bytes);
+  ASSERT_TRUE(decoded.classes.has_value());
+  EXPECT_EQ(decoded.classes->said, PutClasses::Said::holder);
+  EXPECT_EQ(decoded.classes->classes, copied.classes);
+  EXPECT_EQ(by_holder.capacity(), by_holder.size());
+  EXPECT_TRUE(says_classes(PutClasses::copied({.unknown = true, .stored_kind = false, .names = {}})));
+
+  // A reply built in place ends as the encoded one does.
+  Bytes payload;
+  const auto room = object_room(payload, id_a, dagda_bytes.size());
+  std::copy(dagda_bytes.begin(), dagda_bytes.end(), room.begin());
+  append_classes(payload, copied);
+  EXPECT_EQ(payload, by_holder);
+}
+
+// What no sender writes is refused: another flag, nothing said, a name empty, out of order or
+// repeated, more or longer ones than a record keeps, and a cut or trailing payload.
+TEST(StoreMessages, ClassesNoSenderWritesAreRefused) {
+  using ledger::HeldLedger;
+  using ledger::PutClasses;
+  const auto plain = encode_object(id_a, dagda_bytes);
+  const auto with = [&](const std::string& tail) {
+    auto out = plain;
+    const auto more = unhex(tail);
+    out.insert(out.end(), more.begin(), more.end());
+    return out;
+  };
+  ASSERT_TRUE(decode_object(with("ff000000000100000001"
+                                 "61"))
+                  .classes.has_value());
+  for (const char* tail : {"ff08000000010000000161", "ff0000000000", "ff0200000000", "ff000000000100000000",
+                           "ff0000000002"
+                           "0000000162"
+                           "0000000161",
+                           "ff0000000002"
+                           "0000000161"
+                           "0000000161",
+                           "ff0000000001"
+                           "00000001",
+                           "ff000000000100000001"
+                           "6100",
+                           "ff"})
+    EXPECT_THROW(decode_object(with(tail)), dannan::net::DecodeError) << tail;
+
+  PutClasses most;
+  most.said = PutClasses::Said::writer;
+  for (size_t i = 0; i < HeldLedger::max_classes; ++i) most.classes.names.insert(std::string(HeldLedger::max_class_name - 1, 'c') + static_cast<char>('0' + i));
+  Bytes payload;
+  append_classes(payload, most);
+  EXPECT_EQ(payload.size(), classes_overhead);
+  EXPECT_EQ(decode_object(encode_object(id_a, dagda_bytes, std::nullopt, {}, most)).classes->classes, most.classes);
+  auto more = most;
+  more.classes.names.insert("one more");
+  EXPECT_THROW(append_classes(payload, more), std::invalid_argument);
+  EXPECT_THROW(append_classes(payload, PutClasses::written(std::string(HeldLedger::max_class_name + 1, 'x'))), std::invalid_argument);
+  EXPECT_EQ(payload.size(), classes_overhead);
+}
+
+// A fetch of many says the classes of each object sent that is not of its stored kind's alone.
+TEST(StoreMessages, AFetchOfManySaysEachObjectsClasses) {
+  using ledger::PutClasses;
+  const auto copied = PutClasses::copied({.unknown = false, .stored_kind = false, .names = {"one"}});
+  std::vector<FetchedObject> objects(3);
+  objects[0] = {Fetched::sent, Bytes{0xab, 0xcd}, copied};
+  objects[1] = {Fetched::sent, Bytes{0x01}};
+  objects[2].as = Fetched::left;
+  const auto reply = encode_fetched(objects);
+  EXPECT_EQ(hex(reply),
+            "00000003"
+            "04"
+            "00000002abcd"
+            "ff040000000100000003"
+            "6f6e65"
+            "00"
+            "0000000101"
+            "03");
+  const auto decoded = decode_fetched(reply, 3);
+  ASSERT_EQ(decoded.size(), 3u);
+  EXPECT_EQ(decoded[0].as, Fetched::sent);
+  EXPECT_EQ(decoded[0].data, objects[0].data);
+  ASSERT_TRUE(decoded[0].classes.has_value());
+  EXPECT_EQ(decoded[0].classes->said, PutClasses::Said::holder);
+  EXPECT_EQ(decoded[0].classes->classes, copied.classes);
+  EXPECT_EQ(decoded[1].as, Fetched::sent);
+  EXPECT_FALSE(decoded[1].classes.has_value());
+
+  Bytes payload;
+  fetched_count(payload, 3);
+  auto mark = payload.size();
+  auto room = fetched_room(payload, mark, 2);
+  std::copy(objects[0].data.begin(), objects[0].data.end(), room.begin());
+  fetched_classes(payload, mark, copied);
+  mark = payload.size();
+  room = fetched_room(payload, mark, 1);
+  room[0] = 0x01;
+  fetched_classes(payload, mark, PutClasses::written(""));
+  fetched_answer(payload, Fetched::left);
+  EXPECT_EQ(payload, reply);
+
+  auto unknown = reply;
+  unknown.back() = 5;
+  EXPECT_THROW(decode_fetched(unknown, 3), dannan::net::DecodeError);
 }
 
 // The claims a node holds on the objects it has sent: asked by ids, answered with the dots of as many of

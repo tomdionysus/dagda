@@ -48,7 +48,7 @@ Bytes encode_classes(const HeldClasses& classes) {
   return out;
 }
 
-// A value this version cannot read is an object of unknown class, never one of none.
+// A value this version cannot read, or one naming no class at all, is an object of unknown class.
 HeldClasses decode_classes(const Bytes& value) {
   if (value == held_value) return stored_kind_only;
   if (value.size() < 2 || (value[0] & ~(flag_unknown | flag_stored_kind)) != classes_form) return not_known;
@@ -56,11 +56,12 @@ HeldClasses decode_classes(const Bytes& value) {
   size_t at = 2;
   for (size_t left = value[1]; left; --left) {
     if (at >= value.size() || value[at] > value.size() - at - 1) return not_known;
+    if (value[at] > HeldLedger::max_class_name) return not_known;
     const auto first = value.begin() + static_cast<std::ptrdiff_t>(at + 1);
     out.names.emplace(first, first + value[at]);
     at += 1 + static_cast<size_t>(value[at]);
   }
-  return at == value.size() ? out : not_known;
+  return at == value.size() && out != HeldClasses{} ? out : not_known;
 }
 
 void check_name(const std::string& name) {
@@ -155,10 +156,28 @@ void HeldLedger::check(const PutClasses& classes) {
   for (const auto& name : classes.classes.names) check_name(name);
 }
 
+HeldClasses HeldLedger::classes_of(const Bytes& value) { return decode_classes(value); }
+
+Bytes HeldLedger::value_of(const HeldClasses& classes) { return encode_classes(classes); }
+
+HeldClasses HeldLedger::join(const HeldClasses& a, const HeldClasses& b) {
+  // An unknown record as full as one can be may have left a name out, and no other holder's says which.
+  const auto left_out = [](const HeldClasses& classes) { return classes.unknown && classes.names.size() >= max_classes; };
+  HeldClasses out{.unknown = (a.unknown && b.unknown) || left_out(a) || left_out(b), .stored_kind = a.stored_kind || b.stored_kind, .names = a.names};
+  out.names.insert(b.names.begin(), b.names.end());
+  if (out.names.size() > max_classes) {
+    out.unknown = true;
+    out.names.erase(std::next(out.names.begin(), static_cast<std::ptrdiff_t>(max_classes)), out.names.end());
+  }
+  return out;
+}
+
+Bytes HeldLedger::join_values(const Bytes& a, const Bytes& b) { return a == b ? a : encode_classes(join(decode_classes(a), decode_classes(b))); }
+
 void HeldLedger::learn(const ObjectId& id, const HeldClasses& classes) {
   for (const auto& name : classes.names) check_name(name);
   Lock lock(_queue_mutex);
-  _queued.push_back({id, Queued::Kind::learned, classes, false});
+  _queued.push_back({id, Queued::Kind::learned, classes == HeldClasses{} ? not_known : classes, false});
   _queued_class |= names_class(classes);
 }
 
@@ -246,12 +265,10 @@ void HeldLedger::install_queued(bool seeding) {
           add_classes(*now, it->classes);
           break;
         case Queued::Kind::copied:
-          if (!now) now = HeldClasses{.unknown = it->classes.unknown, .stored_kind = false, .names = {}};
-          [[fallthrough]];
+          now = join(now ? *now : it->classes, it->classes);
+          break;
         case Queued::Kind::learned:
-          if (!now) break;
-          if (!it->classes.unknown) now->unknown = false;
-          add_classes(*now, it->classes);
+          if (now) now = join(*now, it->classes);
           break;
       }
     }

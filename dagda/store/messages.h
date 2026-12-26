@@ -16,6 +16,7 @@
 
 #include "dagda/contract/claim_store.h"
 #include "dagda/export.h"
+#include "dagda/ledger/held_ledger.h"
 #include "dagda/store/durability_ticket.h"
 #include "dagda/store/object_id.h"
 #include "dagda/store/remove.h"
@@ -136,9 +137,18 @@ DAGDA_EXPORT void encode_principal(dannan::net::Writer& writer, const WritePrinc
 /// Throws dannan::net::DecodeError for a kind out of range.
 DAGDA_EXPORT WritePrincipal decode_principal(dannan::net::Reader& reader);
 
+/// What an object's payload says of its classes, after the principal when there is one: the byte
+/// 0xff (no principal's kind), then a byte of flags (1 of unknown class, 2 of its stored kind's, 4 said
+/// by a holder rather than a writer), a count and the names as strings, in order. An object of its stored
+/// kind's class alone says nothing and its payload is what it always was. True when `classes` is said.
+DAGDA_EXPORT bool says_classes(const ledger::PutClasses& classes);
+/// Appends that to a payload built in place (object_room), or nothing when nothing is said. Throws
+/// std::invalid_argument, appending nothing, for more or longer names than a record keeps.
+DAGDA_EXPORT void append_classes(Bytes& payload, const ledger::PutClasses& classes);
+
 /// put_object, put_object_deferred, put_control_object, object_reply,
 /// control_object_reply: the id, then the bytes as a blob; for the two puts,
-/// the principal when given.
+/// the principal when given; for the two puts and object_reply, the classes when said.
 struct DAGDA_EXPORT ObjectPayload {
   /// The object.
   ObjectId id{};
@@ -146,15 +156,19 @@ struct DAGDA_EXPORT ObjectPayload {
   Bytes data;
   /// Who it is written for, when the sender named one.
   std::optional<WritePrincipal> principal;
+  /// The classes said; nothing when it is of its stored kind's alone.
+  std::optional<ledger::PutClasses> classes = std::nullopt;
 };
-/// The most encode_object adds to an object's bytes: the id, the length, and a principal
-/// of the longest id and prefix decode_principal takes. A buffer this much larger than the
-/// object is never grown.
-inline constexpr size_t object_overhead = 32 + 4 + 1 + (4 + 4096) + (4 + 4096);
+/// The most append_classes adds: the mark, the flags, the count and as many of the longest names as a record keeps.
+inline constexpr size_t classes_overhead = 1 + 1 + 4 + ledger::HeldLedger::max_classes * (4 + ledger::HeldLedger::max_class_name);
+/// The most encode_object adds to an object's bytes: the id, the length, a principal
+/// of the longest id and prefix decode_principal takes, and the classes. A buffer this much
+/// larger than the object is never grown.
+inline constexpr size_t object_overhead = 32 + 4 + 1 + (4 + 4096) + (4 + 4096) + classes_overhead;
 /// Written into `into` (its bytes replaced, its capacity kept): a buffer taken from the node's
 /// transfer pool (Context::buffers), which Dannan gives back once the message is written.
 DAGDA_EXPORT Bytes encode_object(const ObjectId& id, std::span<const uint8_t> data, const std::optional<WritePrincipal>& principal = std::nullopt,
-                                 Bytes into = {});
+                                 Bytes into = {}, const ledger::PutClasses& classes = {});
 /// Throws dannan::net::DecodeError past max_object_bytes.
 DAGDA_EXPORT ObjectPayload decode_object(std::span<const uint8_t> payload);
 /// The same, the bytes borrowed from `payload` rather than copied: an extent received is
@@ -166,6 +180,8 @@ struct DAGDA_EXPORT ObjectView {
   std::span<const uint8_t> data;
   /// Who it is written for, when the sender named one.
   std::optional<WritePrincipal> principal;
+  /// The classes said; nothing when it is of its stored kind's alone.
+  std::optional<ledger::PutClasses> classes = std::nullopt;
 };
 DAGDA_EXPORT ObjectView decode_object_view(std::span<const uint8_t> payload);
 /// object_reply laid out for its bytes to be read straight into it: `payload` is
@@ -295,6 +311,8 @@ enum class Fetched : uint8_t {
   unavailable = 2,
   /// Past the reply's extent: ask again.
   left = 3,
+  /// Sent, and its classes after its bytes (append_classes): one not of its stored kind's alone.
+  sent_classed = 4,
 };
 /// One id's part of the reply.
 struct DAGDA_EXPORT FetchedObject {
@@ -302,6 +320,8 @@ struct DAGDA_EXPORT FetchedObject {
   Fetched as = Fetched::left;
   /// Its bytes when sent; otherwise empty.
   Bytes data;
+  /// The classes said; nothing when it is of its stored kind's alone, or not sent.
+  std::optional<ledger::PutClasses> classes = std::nullopt;
 };
 DAGDA_EXPORT Bytes encode_fetched(const std::vector<FetchedObject>& objects);
 /// The same reply built in place, each object read straight into it: the count
@@ -314,8 +334,12 @@ DAGDA_EXPORT Bytes encode_fetched(const std::vector<FetchedObject>& objects);
 DAGDA_EXPORT void fetched_count(Bytes& payload, uint32_t count);
 DAGDA_EXPORT void fetched_answer(Bytes& payload, Fetched as);
 DAGDA_EXPORT std::span<uint8_t> fetched_room(Bytes& payload, size_t mark, uint64_t size);
+/// The classes of the object whose room, filled, began at `mark` and ends the payload: makes it
+/// sent_classed and appends them, or does nothing when nothing is said. Throws as append_classes does.
+DAGDA_EXPORT void fetched_classes(Bytes& payload, size_t mark, const ledger::PutClasses& classes);
 /// Throws dannan::net::DecodeError unless it answers `expected` ids, each with one of
-/// the four answers, none past max_object_bytes, and only a sent one with bytes.
+/// the answers, none past max_object_bytes, and only a sent one with bytes. One sent with its
+/// classes is `sent`, the classes beside it.
 DAGDA_EXPORT std::vector<FetchedObject> decode_fetched(std::span<const uint8_t> payload, size_t expected);
 /// The same, each object's bytes borrowed from `payload` rather than copied: a
 /// fetch of an extent is stored from the reply that carried it.
@@ -324,6 +348,8 @@ struct DAGDA_EXPORT FetchedView {
   Fetched as = Fetched::left;
   /// Its bytes when sent, in the payload decoded; otherwise empty.
   std::span<const uint8_t> data;
+  /// The classes said; nothing when it is of its stored kind's alone, or not sent.
+  std::optional<ledger::PutClasses> classes = std::nullopt;
 };
 DAGDA_EXPORT std::vector<FetchedView> decode_fetched_view(std::span<const uint8_t> payload, size_t expected);
 

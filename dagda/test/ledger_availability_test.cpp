@@ -27,6 +27,7 @@
 
 #include "dagda/contract/horizon.h"
 #include "dagda/ledger/availability.h"
+#include "dagda/ledger/held_ledger.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dagda/test/fixtures/root.h"
 #include "dannan/test/fixtures/temp_dir.h"
@@ -310,6 +311,96 @@ TEST_F(LedgerAvailability, APeerClaimingAnIdOutsideThePrefixAskedHasNotAnswered)
   EXPECT_EQ(survey.peers_failed, 1u);
   EXPECT_TRUE(survey.is_unknown(claimed));
   EXPECT_EQ(survey.unknown, missing_here);
+}
+
+// What a peer's record of an object both hold adds to this node's is learnt, referenced or not, and
+// nothing else is: neither what it lacks nor what it holds changes by it. Once learnt there, and by
+// the peer in its turn, the two tries are one and there is no more to say.
+TEST_F(LedgerAvailability, TheSurveyLearnsWhatAPeerSaysOfClasses) {
+  const auto of = [](bool unknown, std::set<std::string> names) { return HeldClasses{.unknown = unknown, .stored_kind = false, .names = std::move(names)}; };
+  std::set<std::string> full;
+  for (size_t i = 0; i < HeldLedger::max_classes; ++i) full.insert("class-" + std::to_string(100 + i));
+  struct Case {
+    std::string what;
+    HeldClasses mine;
+    HeldClasses theirs;
+    bool learns;
+    bool teaches;
+  };
+  const std::vector<Case> cases{
+      {"each names another", of(false, {"one"}), of(false, {"two"}), true, true},
+      {"unknown here", of(true, {}), of(false, {"one"}), true, false},
+      {"unknown there", of(false, {"one"}), of(true, {}), false, true},
+      {"unknown at both, one named here", of(true, {"one"}), of(true, {}), false, true},
+      {"alike", of(false, {"one"}), of(false, {"one"}), false, false},
+      {"unknown at both", of(true, {}), of(true, {}), false, false},
+      {"more than a record names", of(false, full), of(false, {"zone"}), true, true},
+      {"one was left out there", of(false, full), of(true, full), true, false},
+  };
+  std::map<ObjectId, Bytes> mine;
+  std::map<ObjectId, Bytes> theirs;
+  std::vector<ObjectId> ids;
+  for (size_t i = 0; i < cases.size(); ++i) {
+    ids.push_back(numbered_id(static_cast<uint32_t>(i * 7919)));
+    mine.emplace(ids[i], HeldLedger::value_of(cases[i].mine));
+    theirs.emplace(ids[i], HeldLedger::value_of(cases[i].theirs));
+  }
+  // One each that the other has not, beside them.
+  const auto only_mine = numbered_id(0x7000001);
+  const auto only_theirs = numbered_id(0x7000002);
+  mine.emplace(only_mine, HeldLedger::value_of(of(false, {"one"})));
+  theirs.emplace(only_theirs, HeldLedger::value_of(of(false, {"two"})));
+  // A value of theirs this version cannot read says nothing.
+  const auto unreadable = numbered_id(0x7000003);
+  mine.emplace(unreadable, HeldLedger::value_of(of(false, {"one"})));
+  theirs.emplace(unreadable, Bytes{9, 9, 9});
+
+  dannan::test::TempDir dir;
+  std::mt19937_64 random(28);
+  // The first is referred to by nothing.
+  std::vector<ObjectId> referenced(ids.begin() + 1, ids.end());
+  referenced.insert(referenced.end(), {only_mine, only_theirs, unreadable});
+  std::sort(referenced.begin(), referenced.end());
+  int round = 0;
+  // What a survey from `from` of `to` says is learnt, its lists checked, and recorded in `from`.
+  const auto survey = [&](std::map<ObjectId, Bytes>& from, const std::map<ObjectId, Bytes>& to, const ObjectId& only_from, const ObjectId& only_to) {
+    const auto at = dir.path() / std::to_string(round++);
+    const auto here_trie = test::trie_of(files(), at / "here", from, random);
+    const auto peer_trie = test::trie_of(files(), at / "peer", to, random);
+    const auto here = std::make_shared<const TrieUnion>(std::vector{here_trie->snapshot()});
+    SnapshotSource source(peer_trie->snapshot());
+    std::vector<TrieSource*> peers{&source};
+    std::vector<PeerDiff> diffs;
+    std::map<ObjectId, HeldClasses> learnt;
+    (void)survey_by_diff(here, {only_to}, contract::IdLookup(referenced), peers, diffs, {}, {},
+                         [&](const ObjectId& id, const HeldClasses& classes) { EXPECT_TRUE(learnt.emplace(id, classes).second); });
+    EXPECT_TRUE(diffs.at(0).answered);
+    EXPECT_EQ(diffs.at(0).lacks, std::vector<ObjectId>{only_from});
+    EXPECT_EQ(diffs.at(0).holds, std::vector<ObjectId>{only_to});
+    for (const auto& [id, classes] : learnt)
+      if (from.contains(id)) from[id] = HeldLedger::join_values(from[id], HeldLedger::value_of(classes));
+    return learnt;
+  };
+  auto peers_next = theirs;
+  const auto here_learnt = survey(mine, theirs, only_mine, only_theirs);
+  // The peer surveys this node as it was before it learnt anything.
+  std::map<ObjectId, Bytes> before;
+  for (size_t i = 0; i < cases.size(); ++i) before.emplace(ids[i], HeldLedger::value_of(cases[i].mine));
+  before.emplace(only_mine, mine.at(only_mine));
+  before.emplace(unreadable, HeldLedger::value_of(of(false, {"one"})));
+  const auto there_learnt = survey(peers_next, before, only_theirs, only_mine);
+  for (size_t i = 0; i < cases.size(); ++i) {
+    SCOPED_TRACE(cases[i].what);
+    EXPECT_EQ(here_learnt.contains(ids[i]), cases[i].learns);
+    if (here_learnt.contains(ids[i])) EXPECT_EQ(here_learnt.at(ids[i]), cases[i].theirs);
+    EXPECT_EQ(there_learnt.contains(ids[i]), cases[i].teaches);
+    EXPECT_EQ(mine.at(ids[i]), peers_next.at(ids[i]));
+    EXPECT_EQ(mine.at(ids[i]), HeldLedger::value_of(HeldLedger::join(cases[i].mine, cases[i].theirs)));
+  }
+  EXPECT_FALSE(here_learnt.contains(unreadable));
+  EXPECT_EQ(here_learnt.size(), 4u);
+  EXPECT_TRUE(survey(mine, peers_next, only_mine, only_theirs).empty());
+  EXPECT_TRUE(survey(peers_next, mine, only_theirs, only_mine).empty());
 }
 
 // Macha: test_what_this_node_lacks_is_the_referenced_set_less_every_disk.

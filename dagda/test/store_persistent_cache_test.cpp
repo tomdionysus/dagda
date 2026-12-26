@@ -85,6 +85,42 @@ TEST(StorePersistentCache, TheCacheIsExplicitlyEphemeral) {
   EXPECT_FALSE(std::filesystem::exists(bed.dir.path() / "cache" / ".macha.accounting"));
 }
 
+// The cache keeps bytes and no classes, so that it ever took an object under a class is kept with
+// it: said before the object is there, past a reopen, and not undone by a move to another path while
+// bytes read from the old one may still be on their way to the store.
+TEST(StorePersistentCache, ThatItTookAClassedObjectLastsAsLongAsTheCache) {
+  StoreBed bed;
+  const CacheOptions options{bed.dir.path() / "cache", 2, true};
+  const auto plain = pattern(1024, 44);
+  const auto classed = pattern(1024, 45);
+  {
+    PersistentBlockCache cache(options, bed.key, bed.services());
+    ASSERT_TRUE(cache.put(object_id(plain), plain));
+    EXPECT_FALSE(cache.names_classes());
+    ASSERT_TRUE(cache.put(object_id(classed), classed, true));
+    EXPECT_TRUE(cache.names_classes());
+  }
+  PersistentBlockCache again(options, bed.key, bed.services());
+  EXPECT_TRUE(again.names_classes());
+  EXPECT_EQ(again.blocks(), 2u);
+  again.reconfigure({bed.dir.path() / "other", 2, true});
+  EXPECT_TRUE(again.names_classes());
+
+  PersistentBlockCache other({bed.dir.path() / "other", 2, true}, bed.key, bed.services());
+  EXPECT_FALSE(other.names_classes());
+}
+
+// An object already cached with nothing said, then cached under a class: the mark is made.
+TEST(StorePersistentCache, AnObjectAlreadyCachedStillMakesTheMark) {
+  StoreBed bed;
+  PersistentBlockCache cache({bed.dir.path() / "cache", 2, true}, bed.key, bed.services());
+  const auto bytes = pattern(1024, 46);
+  ASSERT_TRUE(cache.put(object_id(bytes), bytes));
+  ASSERT_FALSE(cache.names_classes());
+  ASSERT_TRUE(cache.put(object_id(bytes), bytes, true));
+  EXPECT_TRUE(cache.names_classes());
+}
+
 // Macha: test_persistent_cache_is_explicitly_ephemeral, its fsync_calls and
 // syncfs_calls, by the interposed count (the Macha session's answers,
 // 2026-11-05): opening, three puts, an eviction, a hit, a miss and closing ask

@@ -121,6 +121,9 @@ class AbsenceRounds {
   bool _claimed = false;
 };
 
+// What a holder that says nothing of a copy's classes says: it is of its stored kind's alone.
+ledger::PutClasses of_stored_kind() { return ledger::PutClasses::copied({.unknown = false, .stored_kind = true, .names = {}}); }
+
 // The object in a get_object reply: checked against the id and its own
 // hash, then slid over its prefix to keep the allocation and the frame's
 // retained memory. The reply's buffer is the caller's to give back to the
@@ -135,8 +138,10 @@ ObjectData take_object_reply(dannan::net::Message message, const ObjectId& expec
   dannan::net::Reader reader(object->bytes);
   const ObjectId returned{reader.fixed<32>()};
   const auto size = reader.u32();
-  if (size > message::max_object_bytes || reader.remaining() != size) throw dannan::net::DecodeError("invalid remote object reply size");
+  if (size > message::max_object_bytes || reader.remaining() < size) throw dannan::net::DecodeError("invalid remote object reply size");
   constexpr size_t prefix = 32 + 4;
+  // Copied out before the bytes are slid over it.
+  object->classes = message::decode_object_view(object->bytes).classes.value_or(of_stored_kind());
   const auto data = std::span<const uint8_t>(object->bytes).subspan(prefix, size);
   if (returned != expected || object_id(data) != expected) throw std::runtime_error("remote integrity failure");
   if (size) std::memmove(object->bytes.data(), object->bytes.data() + prefix, size);
@@ -1076,7 +1081,8 @@ bool DistributedStore::cache_local(const ObjectId& id, std::span<const uint8_t> 
   if (!_cache.enabled()) return false;
   try {
     const auto admitted = admit_data(FrameType::speculative, data.size(), no_caller_deadline);
-    return admitted && _cache.put(id, data);
+    const bool classed = _wrote_classed.load(std::memory_order_relaxed) || message::says_classes(_data.copy_classes(id));
+    return admitted && _cache.put(id, data, classed);
   } catch (const std::exception& error) {
     _logger.debug("cache write-through skipped object=" + to_string(id) + " error=" + error.what());
     return false;
@@ -1093,7 +1099,7 @@ bool DistributedStore::hydrate(const ObjectId& id, ReadOptions options) {
   const auto read = get_remote(id, options, false, until);
   if (!read.object) return false;
   const auto admitted = admit_data(options.frame, read.object->bytes.size(), left_of(until), options.cancelled.get());
-  return admitted && _cache.put(id, read.object->bytes);
+  return admitted && _cache.put(id, read.object->bytes, message::says_classes(read.object->classes));
 }
 
 std::vector<ObjectId> DistributedStore::retain_data_here(const std::vector<ObjectId>& input, const contract::RetentionDot& dot) {
@@ -1257,6 +1263,8 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
   // An ephemeral write runs in the background as the store's ordinary write.
   const auto level = options.ack_level == Durability::ephemeral ? Durability::replicated : options.ack_level;
   const bool deferred = options.deferred;
+  const auto classes = ledger::PutClasses::written(options.object_class);
+  if (message::says_classes(classes)) _wrote_classed.store(true, std::memory_order_relaxed);
 
   auto placement = write_placement(id);
   const auto set = std::move(placement.set);
@@ -1349,10 +1357,10 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
         } else {
           const bool held = _data.has(id);
           if (deferred) {
-            durability = _data.put_deferred(id, data);
+            durability = _data.put_deferred(id, data, classes);
             ok = durability.has_value();
           } else {
-            ok = _data.put(id, data);
+            ok = _data.put(id, data, classes);
           }
           if (ok && !held) _context.events().notify(_storage_event);
           if (!ok) why = "507 storage_full: storage limit reached";
@@ -1374,7 +1382,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
     }
     // A call runs on past the write while it moves, so a slow peer's answer still
     // reaches the ticket.
-    if (!payload) payload = message::encode_object(id, data, writer, _context.buffers()->take(data.size() + message::object_overhead));
+    if (!payload) payload = message::encode_object(id, data, writer, _context.buffers()->take(data.size() + message::object_overhead), classes);
     auto handle = _context.routes().call(
         node, type, *payload, options.frame, _options.object_transfer_call, _executor,
         [run, index, weak = std::weak_ptr<Shared>(_shared), peer = node.id, id, claims = owe_placed(node.id, id)](CallOutcome outcome) {
@@ -1750,14 +1758,21 @@ bool DistributedStore::put_here_by(const ObjectId& id, std::span<const uint8_t> 
     const auto admitted = admit_data(frame, data.size(), left_of(until));
     if (!admitted) return put_elsewhere();
     held = _data.has(id);
-    if (!_data.put(id, data)) return put_elsewhere();
+    if (!_data.put(id, data, ledger::PutClasses::written(""))) return put_elsewhere();
   }
   if (!held) _context.events().notify(_storage_event);
   queue_prompt_replication(id);
   return true;
 }
 
-bool DistributedStore::put_on(const NodeRecord& target, const ObjectId& id, std::span<const uint8_t> data, FrameType frame,
+ledger::PutClasses DistributedStore::said_or_known(const ObjectId& id, const ledger::PutClasses& said) const {
+  if (said.said != ledger::PutClasses::Said::nothing) return said;
+  if (auto known = _data.classes(id)) return ledger::PutClasses::copied(std::move(*known));
+  if (_cache.names_classes()) return ledger::PutClasses::copied({.unknown = true, .stored_kind = false, .names = {}});
+  return _data.copy_classes(id);
+}
+
+bool DistributedStore::put_on(const NodeRecord& target, const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes, FrameType frame,
                               std::optional<std::chrono::milliseconds> within) {
   if (target.id == _self) {
     // A copy this node takes for repair or replication is its own write.
@@ -1768,13 +1783,13 @@ bool DistributedStore::put_on(const NodeRecord& target, const ObjectId& id, std:
     const auto admitted = admit_data(frame, data.size(), within ? within : no_caller_deadline);
     if (!admitted) return false;
     const bool held = _data.has(id);
-    const bool ok = _data.put(id, data);
+    const bool ok = _data.put(id, data, said_or_known(id, classes));
     if (ok && !held) _context.events().notify(_storage_event);
     return ok;
   }
   // No lease here across the peer's admission: two nodes replicating to each
   // other would each wait on the other's slot.
-  auto payload = message::encode_object(id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead));
+  auto payload = message::encode_object(id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead), said_or_known(id, classes));
   const auto claims = owe_placed(target.id, id);
   const auto started = _time.now();
   const auto outcome = call_and_wait(target, message::put_object, std::move(payload), frame,
@@ -2306,7 +2321,7 @@ void DistributedStore::catch_up(const ObjectId& id, const NodeRecord& node) {
     _logger.debug("catch-up found no copy id=" + to_string(id));
     return;
   }
-  if (put_on(node, id, bytes->bytes, FrameType::speculative)) note_acknowledged(id, node.id);
+  if (put_on(node, id, bytes->bytes, bytes->classes, FrameType::speculative)) note_acknowledged(id, node.id);
 }
 
 // ---- Owed copies -----------------------------------------------------------
@@ -2390,7 +2405,7 @@ bool DistributedStore::settle_owed(const ObjectId& id) {
       settled = false;
       continue;
     }
-    if (!put_on(member, id, data->bytes, FrameType::speculative)) {
+    if (!put_on(member, id, data->bytes, data->classes, FrameType::speculative)) {
       settled = false;
       continue;
     }
@@ -3210,7 +3225,7 @@ void DistributedStore::prompt_replication_loop(std::stop_token stop) {
         data = read_local(_data, _context.buffers(), *id);
       }
       if (!data) continue;
-      if (put_on(*destination, *id, data->bytes, FrameType::speculative)) {
+      if (put_on(*destination, *id, data->bytes, data->classes, FrameType::speculative)) {
         _prompt_copies.fetch_add(1, std::memory_order_relaxed);
         _context.events().notify(_storage_event);
         note_acknowledged(*id, destination->id);
@@ -3350,7 +3365,7 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
   if (_options.read_trace) _options.read_trace("cache");
   if (cached) {
     if (interactive) _activity.note(options.frame, cached->size());
-    if (should_own(id)) enqueue_local_copy(id, *cached, true, std::nullopt);
+    if (should_own(id)) enqueue_local_copy(id, *cached, {}, true, std::nullopt);
     said("cache", cached->size(), true);
     right_size(*cache_memory, cached->capacity());
     return {buffer_of(std::move(*cached), std::move(*cache_memory)), ReadSource::cache, _self, FetchAnswer::ok};
@@ -3729,7 +3744,7 @@ void DistributedStore::finish_fetch(const std::shared_ptr<SharedFetch>& fetch, O
   }
   // The local copy is queued before any reader is told, so a reader that
   // then waits for the copies settled waits for this one too.
-  if (persist) enqueue_local_copy(fetch->id, result->bytes, should_own(fetch->id), served_by);
+  if (persist) enqueue_local_copy(fetch->id, result->bytes, result->classes, should_own(fetch->id), served_by);
   std::vector<FetchDone> told;
   std::vector<std::shared_ptr<dannan::net::CallHandle>> unneeded;
   {
@@ -3754,7 +3769,8 @@ void DistributedStore::finish_fetch(const std::shared_ptr<SharedFetch>& fetch, O
   for (const auto& tell : told) tell(result, answer, served_by);
 }
 
-void DistributedStore::enqueue_local_copy(const ObjectId& id, std::span<const uint8_t> data, bool promote, std::optional<NodeId> source) {
+void DistributedStore::enqueue_local_copy(const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes, bool promote,
+                                          std::optional<NodeId> source) {
   const bool cache = _cache.enabled();
   if (!cache && !promote) return;
   // Held in speculative memory while queued, and dropped when there is none
@@ -3775,7 +3791,7 @@ void DistributedStore::enqueue_local_copy(const ObjectId& id, std::span<const ui
       return;
     }
     _local_copy_bytes += data.size();
-    LocalCopy copy{id, Bytes(data.begin(), data.end()), promote, source, std::move(*memory)};
+    LocalCopy copy{id, Bytes(data.begin(), data.end()), promote, source, classes, std::move(*memory)};
     _local_copies.push_back(std::move(copy));
   }
   _local_copy_wake.notify_one();
@@ -3806,22 +3822,24 @@ void DistributedStore::local_writer_loop(std::stop_token stop) {
         throw Skipped{};
       };
       const bool cache = _cache.enabled();
+      const bool classed = message::says_classes(job.classes);
       bool cached = false;
       if (cache) {
         const auto admitted = admit();
-        cached = _cache.put(job.id, job.data);
+        cached = _cache.put(job.id, job.data, classed);
         if (!cached) _logger.debug("opportunistic persistence skipped object=" + to_string(job.id) + " reason=cache_put_failed");
       }
       // With a persistent cache, fetches land on the cache device and
       // promotion is left to idle maintenance. If the cache write fails (or
-      // there is no cache), promote here rather than fetch again.
-      if (job.promote && !cached) {
+      // there is no cache), promote here rather than fetch again. One that says a class
+      // is promoted now: the cache would forget it.
+      if (job.promote && (!cached || classed)) {
         if (!adopt_claims(job.id, job.source, claim_bound())) {
           _logger.debug("opportunistic persistence skipped object=" + to_string(job.id) + " reason=claims");
           throw Skipped{};
         }
         const auto admitted = admit();
-        (void)_data.put(job.id, job.data);
+        (void)_data.put(job.id, job.data, said_or_known(job.id, job.classes));
       }
     } catch (const Skipped&) {
     } catch (const std::exception& error) {
@@ -4060,7 +4078,7 @@ DataClaim DistributedStore::retain_data(const std::vector<ObjectId>& input, cons
       read_options.frame = FrameType::speculative;
       read_options.deadline = bound.remaining() / 2;
       if (read_options.deadline.count() <= 0) break;
-      auto data = get(id, read_options);
+      const auto data = read_impl(id, read_options).object;
       if (!data) continue;
       // Placed on the ranked nodes that lack it until `floor` hold it, as Macha's put
       // waited for write_copies copies: a write answered at a majority would leave
@@ -4074,7 +4092,7 @@ DataClaim DistributedStore::retain_data(const std::vector<ObjectId>& input, cons
         if (bound.silent.contains(candidate.id)) continue;
         const auto within = bound.remaining() / 2;
         if (within.count() <= 0) break;
-        if (put_on(candidate, id, *data, FrameType::loader, within)) {
+        if (put_on(candidate, id, data->bytes, data->classes, FrameType::loader, within)) {
           ++holders;
           placed = true;
         }
@@ -4814,7 +4832,7 @@ size_t DistributedStore::replicate_all(const ObjectId& id, std::span<const uint8
   const auto frame = foreground ? FrameType::foreground : FrameType::speculative;
   for (const auto& target : hosting(_context.nodes().active())) {
     try {
-      if (put_on(target, id, data, frame)) ++success;
+      if (put_on(target, id, data, ledger::PutClasses::written(""), frame)) ++success;
     } catch (const std::exception& error) {
       _logger.debug("universal object write " + target.host + ": " + error.what());
     }
@@ -4843,7 +4861,7 @@ SpreadEvidence DistributedStore::replicate_all(const ObjectId& id, std::span<con
   const auto take_here = [&] {
     if (!here) return;
     try {
-      if (put_on(*here, id, data, frame, left_of(until)))
+      if (put_on(*here, id, data, ledger::PutClasses::written(""), frame, left_of(until)))
         evidence.done.push_back(_self);
       else
         evidence.refused.emplace(_self, "this node did not take it: no admission in time, no room, or out of scope");
@@ -4972,11 +4990,11 @@ DataLocal DistributedStore::make_local(const ObjectId& id, const ReadOptions& op
     out.why = options.cancelled && options.cancelled->load(std::memory_order_relaxed) ? "cancelled" : late() ? "the deadline passed" : std::string(why);
     return out;
   };
-  const auto keep = [&](std::span<const uint8_t> bytes, const std::optional<NodeId>& source) {
+  const auto keep = [&](std::span<const uint8_t> bytes, const ledger::PutClasses& classes, const std::optional<NodeId>& source) {
     const auto left = left_of(until);
     if (!adopt_claims(id, source, left ? std::min(*left, claim_bound()) : claim_bound())) return false;
     const auto admitted = admit_data(options.frame, bytes.size(), left_of(until), options.cancelled.get());
-    if (!admitted || !_data.put(id, bytes)) return false;
+    if (!admitted || !_data.put(id, bytes, said_or_known(id, classes))) return false;
     _context.events().notify(_storage_event);
     note_acknowledged(id, _self);
     return true;
@@ -4992,12 +5010,12 @@ DataLocal DistributedStore::make_local(const ObjectId& id, const ReadOptions& op
       if (_data.valid(id)) return held();
       missed = every_backend && _data.every_backend_online();
     }
-    if (const auto cached = _cache.get(id); cached && keep(*cached, std::nullopt)) return held();
+    if (const auto cached = _cache.get(id); cached && keep(*cached, {}, std::nullopt)) return held();
     if (late()) return failed({});
     auto read = get_remote(id, options, false, until);
     out.given_up = read.given_up;
     if (read.object) {
-      if (keep(read.object->bytes, read.served_by)) return held();
+      if (keep(read.object->bytes, read.object->classes, read.served_by)) return held();
       out.absent.clear();
       out.claimed = false;
       return failed("this node could not store it, or could not learn its claims");
@@ -5281,7 +5299,8 @@ void DistributedStore::fetch_many_from(NodeRecord peer, std::vector<ObjectId> id
             } else if (storable[i] && nth++ < claimed) {
               if (const auto admitted = store->admit_data(FrameType::speculative, objects[i].data.size(), store->_options.data_wait)) {
                 const auto at = static_cast<size_t>(objects[i].data.data() - reply->payload.data());
-                if (store->_data.put_in_place(ids[i], std::span<uint8_t>(reply->payload).subspan(at, objects[i].data.size()))) {
+                if (store->_data.put_in_place(ids[i], std::span<uint8_t>(reply->payload).subspan(at, objects[i].data.size()),
+                                              objects[i].classes.value_or(of_stored_kind()))) {
                   item.ok = true;
                   item.answer = FetchAnswer::ok;
                   item.bytes = objects[i].data.size();
@@ -5639,7 +5658,8 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     // A wanted copy goes out the moment its object is read, and none is waited for: each
     // lands on the store's executor and is kept whatever repair's turn does meanwhile, and
     // the next step applies it. The link is sampled from the window, not from each send.
-    const auto send_now = [&](const std::shared_ptr<Plan>& sending, const NodeRecord& to, const Bytes& data) {
+    const auto send_now = [&](const std::shared_ptr<Plan>& sending, const NodeRecord& to, const ObjectBuffer& copy) {
+      const auto& data = copy.bytes;
       const auto seq = state.started++;
       const uint64_t bytes = data.size();
       state.enter(bytes);
@@ -5647,7 +5667,9 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       ++result.remote_operations;
       time_repair("push " + to_string(sending->id).substr(0, 8) + " asked " + std::to_string(bytes));
       _context.routes().call(
-          to, message::put_object, message::encode_object(sending->id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead)),
+          to, message::put_object,
+          message::encode_object(sending->id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead),
+                                 said_or_known(sending->id, copy.classes)),
           FrameType::speculative, _options.object_transfer_call, _executor,
           [weak = std::weak_ptr<Shared>(_shared), plan = sending, id = sending->id, peer = to.id, host = to.host, bytes, seq, extent,
            claims = owe_placed(to.id, sending->id)](CallOutcome outcome) {
@@ -5714,7 +5736,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
         planned = p;
         break;
       }
-      for (const auto* peer : wanted) send_now(plans[p], *peer, read->bytes);
+      for (const auto* peer : wanted) send_now(plans[p], *peer, *read);
       spent += object_bytes;
       result.credit_spent += object_bytes;
       result.overdrawn = spent > byte_budget ? spent - byte_budget : 0;
@@ -5799,7 +5821,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
               landed.answer = FetchAnswer::try_later;
               const bool claimed = store->adopt_claims(id, served_by, store->claim_bound());
               if (const auto admitted = claimed ? store->admit_data(FrameType::speculative, data->bytes.size(), no_caller_deadline) : std::nullopt) {
-                if (store->_data.put(id, data->bytes)) {
+                if (store->_data.put(id, data->bytes, store->said_or_known(id, data->classes))) {
                   landed.ok = true;
                   landed.answer = FetchAnswer::ok;
                   landed.bytes = data->bytes.size();
@@ -5842,7 +5864,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       if (adopt_claims(id, std::nullopt, claim_bound())) {
         if (const auto admitted = admit_data(FrameType::speculative, extent, no_caller_deadline)) {
           const auto cached = _cache.get(id);
-          landed.ok = cached && _data.put(id, *cached);
+          landed.ok = cached && _data.put(id, *cached, said_or_known(id, {}));
         }
       }
       if (landed.ok) {
