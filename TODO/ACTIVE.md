@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 23:46Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 23:58Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -25,7 +25,7 @@ The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 **The whole suite over the merged base: ended (`run45b.sh`, build node C): 1971 ran, 6 failed; the record is in `COMPLETED.md`.** The tree it ran on holds 5a and 5b but
 NOT 5c and (d), which feature/cluster-merges (`faed18cb9`) does: 29 files differ. So the class work of 5c and (d) has not been through the suite; `run5cd.sh` names its cases.
 Of the six: two stay red, `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...` (waits on Dannan's `feature/lone-genesis-recover`, `e51bb1e8`, not in its develop) and
-`NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` (the open question under E (i)). Four are mended on feature/cluster-merges, tip `5b7d3de7d` (local):
+`NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` (E (i), now ruled "Two lists agree"; built with test 12, below). Four are mended on feature/cluster-merges, tip `5b7d3de7d` (local):
 the founding act (a fault of ours in the product, `67d6ff139`, red `179a8fa36`), the replaced disk's precondition (`cccc2572a`, LDC accepted), the starvation case's order
 (`179a8fa36`, `5b7d3de7d`), and `Node.OpensAndStops...`, whose list gains "stop space-founding" (`5cc88cade`, a changed expectation: the founding branch added the service, and it
 stops before the storage server it was opened after; report it so to LDC). **`runfound.sh` RUNS on build node C since 23:25Z** (claim `main`, 2 cores): expected red 5 of 5 failed,
@@ -65,7 +65,7 @@ Owed there: the runs, which confirm the asynchronous write and read too.
 **The header's fourth revision, written** (feature/cluster-contract `c53bff393`; local, NOT compiled; the changed calls and the eight host answers sent to LDC at about 23:35Z).
 Still owed: one syntax-only compile on a claimed Pi (g++ -std=c++20 -Wall); `ClassedObjects` and its tests are moved to the one deadline on feature/bounded-calls (red `4c5791da3`, the header's two commits brought over as
 `bf01a29e6` and `b452c4785`, code `777fe8e94`; `runbound.sh`'s step `redclassed`, 1 ran and 1 failed expected), not compiled;
-three questions to LDC, none blocking: Ath's wait for the spread of written objects by id, Ath's "is this writer finished" read, and an event for "a member came into reach".
+the three questions are answered by LDC: a wait for the spread by object ids is not added yet (it asks every host; added only if one besides Ath needs it); "is this writer finished" is not added; an event for "a member came into reach" it asks Dannan. The changed calls go to the hosts from LDC's own text, Ilmarinen now, the others when they resume.
 Known and to be made true by steps 9 to 11: a call through a space opened before a former member's rebind fails `other_founding`; versions kept out of a space are in no head
 (`VersionedRead::set_aside`), so what the heads hold is the same on every node at one head; a write out of the clock's bound is never kept as written.
 
@@ -76,6 +76,17 @@ build node C, to start when `run45b.exit` is there (red 3 of 3, then green with 
 headers: `control` last in `TreeReferences` and `TreeRecordShape`, `TreeNodeChild::named`, the census counting both. A codec whose two
 answers differ on CONTROL is refused by `Tree::encode_record`, naming the key; a difference in DATA is not, as hosts may have one.
 Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
+**NEXT local work: test 12 and the sweep ruling, red first, on feature/space-references. Read, nothing written.** What the code does today (that branch's lines):
+- `Node::maintenance_loop` (`node.cpp:1725`): after a pass `next_gc` is `interval` on if it has not settled, else `gc_interval` (5 min). "Settled" (`gc_pass_locked`,
+  `:1199`) looks at the DATA sweep alone, so CONTROL work left over waits the whole rest (case a). Only a rebuilt inventory pulls `next_gc` in (`:1773`); a hold dropped, a window
+  that has run, a member's answer or a claim released do not. A sweep that put something off is run again every interval until its grace has run (case e: it polls).
+- `Collector::control_gc_step` (`ledger/collector.cpp:336-426`) says only how many it removed: not whether it ended its walk, nor when the next object comes due. Packs are compacted
+  only when the walk ends in a call that also removed something (`:424`), one pack for that round. A walk that breaks on a newer generation has already moved its cursor past the object.
+- `UnreferencedSince` keeps when each object was first seen, on disk, so it can say the earliest due time; both sweeps' cursors are in memory only (case f: a restart walks from the beginning).
+- `MaintenanceGates` holds a sweep back for a quiet window after any event or generation move, ten windows at most.
+Shape: each sweep's step reports `more` (its walk or its compaction has work now) and `due_at` (the earliest sighting to mature); the loop runs the next piece at once while there is `more`
+(giving way between pieces, by the turns and the share it has), at `due_at` otherwise, and not at all with neither, until an event. The compaction is a piece of its own, one pack a piece.
+The walks' places are kept beside the sightings. The ruling goes into the same step: the pass that built an inventory may remove what the one before it also lacked.
 **Step 7, holds: a commit's tree and the node's own sweeps written, not compiled or run** (feature/space-references, local; decision
 below, "How a hold is made"). Red `329e5fc84`, code `4d4af0b24`: `ledger/holds.{h,cpp}`, `CollectorOptions::held_here`, `for_commit`'s hold;
 five cases: `LedgerHolds.*` (2), `LedgerCollector.AHeldDataObject...` and `AHeldControlObject...`, `HeadsControlNodeStore.ACommitHoldsEachNode...`.
@@ -1871,9 +1882,12 @@ indexes were all replaced before any declaration.
   handshake, the reason logged on both sides, never half-joined; (b) found-over on a copy of the live data, every node together. Rolling upgrades
   after 0.9.0 are a later requirement. Also accepted: the founding act asking voting members in turn within one deadline; the stop order's new
   "stop space-founding"; reads and writes alone have a cancel flag.
-- **The sweep under constant commits (E (i)) is with the maintainer through LDC, A recommended; work to the current rule until answered.** If A:
-  forced races, red first, each keeping the object: a reference to an old object appears between the two inventories; a head moves during the
-  pass; a claim arrives after the build.
+- **The sweep under constant commits (E (i)), ruled by the maintainer through LDC, 2026-12-26, about 23:47Z: "Two lists agree".** The pass that built an inventory
+  may remove an object only if the inventory before it also found it unreferenced, its grace has run, nothing claims it, and no head has moved since the build;
+  otherwise as before. Forced races, red first, each keeping the object: a reference to an old object appears between the two inventories; a head moves during the
+  pass; a claim arrives after the build. Why: with a commit before every pass, every pass rebuilds, and nothing was ever swept.
+- **The queue on the Pis (the maintainer through LDC, 2026-12-26, "Give ForestQuest priority please"):** Forest Quest, Ilmarinen, Dannan, Dagda, then the rest. A claim asked to
+  yield to one before it yields at the end of the step in hand.
 - **2026-12-26: holders of one object learn each other's classes from the survey's diff, and no node is asked whether it can** (this
   session). Reason: found-over is every node or none, so no cluster holds a node that records no classes. If that ever
   changes, a node that cannot must be left out, or its records would read as "of the stored kind's class".
