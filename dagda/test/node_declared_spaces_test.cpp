@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <functional>
 #include <future>
 #include <memory>
@@ -595,6 +596,48 @@ TEST(NodeDeclaredSpaces, WhatAWriterHoldsIsThereForItsCommit) {
   collect(a, bed.wall);
   EXPECT_TRUE(held.gone(a)) << "held after the operation ended";
   a.stop();
+}
+
+// Whether the node keeps `id` in a file of its own, and not in a pack.
+bool in_a_file(const std::filesystem::path& backend, const store::ObjectId& id) {
+  const auto tail = store::to_string(id).substr(8);
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(backend))
+    if (entry.is_regular_file() && entry.path().filename().string().find(tail) != std::string::npos) return true;
+  return false;
+}
+
+// Forced test 8, with no hold: bytes put again after their last value was replaced wait the whole grace
+// from that put, in a file of their own or in a pack, and then go.
+TEST(NodeDeclaredSpaces, WhatIsPutAgainWaitsTheWholeGraceFromThen) {
+  for (const bool packed : {false, true}) {
+    SCOPED_TRACE(packed ? "packed" : "loose");
+    Bed bed;
+    auto options = bed.options();
+    options.garbage_grace = 10min;
+    options.packed = packed;
+    if (packed) options.pack_target_size = 64 * 1024;
+    auto& a = bed.cluster.add("a", options);
+    a.start();
+    const auto space = open_space(a);
+    ASSERT_TRUE(declare(a, space));
+    const auto renewed = put_again(a, space, "renewed", 76);
+    const auto left = put_again(a, space, "left", 78);
+    ASSERT_EQ(in_a_file(a.backend(), renewed.data), !packed);
+    sweep(a);
+    bed.wall.advance(9min);
+    EXPECT_EQ(data_object(a, 76), renewed.data);
+    EXPECT_EQ(control_object(a, 77), renewed.control);
+    sweep(a);
+
+    bed.wall.advance(9min);
+    sweep(a);
+    EXPECT_TRUE(left.gone(a)) << "the grace never passed, so nothing is tested";
+    EXPECT_TRUE(renewed.here(a)) << "collected inside the grace of its last put";
+    bed.wall.advance(2min);
+    sweep(a);
+    EXPECT_TRUE(renewed.gone(a));
+    a.stop();
+  }
 }
 
 // Forced test 8, the late commit: its caller is answered at the deadline and drops its hold, every wait
