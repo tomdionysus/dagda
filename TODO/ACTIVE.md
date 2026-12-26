@@ -87,6 +87,14 @@ Collection in bounded pieces, continuously, is a property of step 7 with its own
 Shape: each sweep's step reports `more` (its walk or its compaction has work now) and `due_at` (the earliest sighting to mature); the loop runs the next piece at once while there is `more`
 (giving way between pieces, by the turns and the share it has), at `due_at` otherwise, and not at all with neither, until an event. The compaction is a piece of its own, one pack a piece.
 The walks' places are kept beside the sightings. The ruling goes into the same step: the pass that built an inventory may remove what the one before it also lacked.
+**"Two lists agree", as designed (nothing written):** `InventoryStep` gains `previous`, the complete inventory published before the one this pass built (none after a start, or where it
+was incomplete). `control_gate` and `data_gate` refuse a rebuilding pass only when there is no `previous`; the tombstone gate stays as it is. In a rebuilding pass the sweeps' `live` is
+the union of the two, so an object either names is kept and its sighting starts later. "No head has moved": the gate's generation check, and `known_generation` before each delete, which
+DATA already asks with the object marked and CONTROL asks just before the epoch (never inside it: the owner may hold its own lock there). The claims are asked again under the mark, as now.
+Tests, in `ledger_collector_test.cpp`: red on today's code, an object both lists lack, past its grace, goes in the pass that built the second, one for DATA and one for CONTROL, with
+`NodeMaintenance.WithACommitBeforeEveryPass...` beside them. The three races keep the object, so they pass on today's code by nature: they are proven red on a broken tree with the gate opened
+and nothing else (`previous` ignored, no generation check, claims taken once), as `broken7c` was. Seams: the public steps (a claim added between `inventory_step` and `control_step`), and
+`held_here`, asked before the generation check, for the head that moves. To raise with LDC: an owner's tombstones still wait for a pass that built nothing, so constant commits keep them.
 **Step 7, holds: a commit's tree and the node's own sweeps written, not compiled or run** (feature/space-references, local; decision
 below, "How a hold is made"). Red `329e5fc84`, code `4d4af0b24`: `ledger/holds.{h,cpp}`, `CollectorOptions::held_here`, `for_commit`'s hold;
 five cases: `LedgerHolds.*` (2), `LedgerCollector.AHeldDataObject...` and `AHeldControlObject...`, `HeadsControlNodeStore.ACommitHoldsEachNode...`.
