@@ -91,13 +91,17 @@ class DAGDA_EXPORT ClaimDeletion {
 // deadlock. Holders wait on the state device. Thread-safe.
 class DAGDA_EXPORT ClaimLocks {
  public:
-  static constexpr size_t stripes = 64;
+  // A batch may hold every stripe at once, so the count stays well under the 64 locks a thread
+  // may hold before TSan's deadlock detector gives up.
+  static constexpr size_t stripes = 32;
 
   class Guard {
    public:
     Guard(Guard&&) noexcept = default;
     Guard(const Guard&) = delete;
     Guard& operator=(const Guard&) = delete;
+    // The stripes it holds.
+    size_t held() const noexcept { return _held.size(); }
 
    private:
     friend class ClaimLocks;

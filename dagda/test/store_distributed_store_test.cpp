@@ -2079,6 +2079,23 @@ TEST(StoreClaimLocks, ABatchHoldsOnlyPartOfTheGuardAtATime) {
   EXPECT_EQ(calls, 1u);
 }
 
+// A batch in every stripe asks for a delete's mark while it holds them, one lock more: 33 at
+// most, well inside the 64 a thread may hold before TSan's deadlock detector gives up.
+TEST(StoreClaimLocks, ABatchInEveryStripeHoldsAtMostThirtyThreeLocks) {
+  ClaimLocks locks;
+  std::vector<ObjectId> ids;
+  for (size_t first = 0; first < 256; ++first) {
+    ObjectId id{};
+    id.bytes[0] = static_cast<uint8_t>(first);
+    ids.push_back(id);
+  }
+  const auto guard = locks.lock(ids);
+  EXPECT_EQ(guard.held(), ClaimLocks::stripes);
+  constexpr size_t the_marks = 1;
+  EXPECT_LE(guard.held() + the_marks, 33u);
+  EXPECT_FALSE(locks.deleting(ids.front()));
+}
+
 // Macha's test_retain_data_batches_a_large_publication_within_bounded_time: one
 // publication referencing thousands of extents is checked in batches, never a
 // round trip an extent, and every copy ends up claimed.
