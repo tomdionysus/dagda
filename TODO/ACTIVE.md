@@ -1864,6 +1864,8 @@ deadline; bound a value at 64 KiB (`RegisterMap::value_max_bytes`); say that the
 ### Where a node stands in a space is told space by space (Dagda, 2026-12-26)
 `arrived`, `not_behind`, `holders_reached`, `caught_up` and `may_decide`, as the design's section 5 has them, are the header's `SpaceStanding`. Why: a
 member back in reach is not thereby caught up, and a host that finds nothing must tell "ask again" from "not found".
+LDC accepted it with two conditions of its own: a test in Dagda, red first, that a read on a space not yet arrived never returns a plain empty that looks like "not found";
+and the list of the other read answers that carry the standing goes to LDC before any of it is built.
 
 ### The administrators' adapter is in the one release; collection is continuous (through LDC, 2026-12-26)
 "Include them" (the maintainer): Dannan's admin kit, page base and `UserStore` are in the one release, so the adapter (entry 135)
