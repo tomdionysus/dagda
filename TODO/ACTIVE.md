@@ -6,12 +6,26 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 20:37Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 20:47Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
-**The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
-Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
-maintainer directly. The release of it is Dagda 0.9.0, contract version 10, the one release; every tag, bump or
-announcement waits for fresh yeses.
+**The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
+dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
+Questions go to LDC in batches; every tag, bump or announcement waits for fresh yeses.
+
+**What the forge needs from Dagda, in order (sent to LDC 20:46Z, its word waited on):** (1) build node C's run (below); (2) prove in the
+code that the claims of 0.7.0's commits stand and name their commit; (3) step 7, each part red first: the declaration, CONTROL
+references, holds, the sooner grace, objects replaced before the declaration; (4) the CONTROL compaction mend; (5) a release on a
+released Dannan 0.16.0, tried on a copy of the forge. **Paused, proposed:** the rest of step 5 ((e)'s store part, (f), `run5cd.sh`), step 6,
+the administrators' adapter, 8 to 12. **Asked of the maintainer through LDC:** a release of the merged base plus step 7 before the whole
+cluster design (against "4f line replaces them"; recommended yes); lifting "0.9.0 waits for Dannan's shares (g5)" for it
+(recommended yes). The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
+
+**Answered to Dannan (20:46Z):** step 7 needs neither the served list nor the founding that keeps older nodes out, and no code here
+uses (g5) (see Decisions).
+
+**The pushes: open since 20:41Z, not made.** Held off public GitHub, since their TODO text names machines or a private address:
+feature/register-gc, audit-bugs, caught-up, lease-release, no-advert-loop, no-polls (all on the forge). feature/first-commit-bound
+diverged on both remotes: never forced. Then `ls-remote` on both, and CLEAR.
 
 **Answered (Ilmarinen and LDC, 2026-12-26), read from 0.7.0, nothing run.** With no reachability provider registered nothing
 removes or compacts CONTROL, so the forge's 4 GiB stays until step 7 or a sooner route. With LDC for the maintainer: wait for
@@ -21,14 +35,8 @@ maintainer chooses. **Our own fault, for step 7, test red first:** CONTROL is co
 removed something (`ledger/collector.cpp`, end of `control_gc_step`), and the maintenance compaction covers DATA only, so
 space stalls after a big removal: compact CONTROL as a maintenance stage until no dead bytes are left.
 
-**Next, in order.** The queue on the Pis is Ilmarinen, Dannan, Dagda (the maintainer): yield at the end of the step in hand. (1) (d)'s
-compile on build node D is done (20:33Z): all 13 changed objects, no error, `node.cpp` after the real merge; claim released.
-(2) When build node C's `run45` ends: check counts (red45 ran 32, 13 failed as expected; then 31, 52) and the suite, release `step4`, record, tell LDC and
-(through LDC) Ath. (3) Then `/root/dagda-base/run5cd.sh`, shipped and not started: 5c's two red trees (4 and 8 cases), (d)'s red
-tree (6), the green one (20 cases) and the suites they touch; result in `run5cd.exit`; claim first, giving way to Ilmarinen. (4) Step 5 (e),
-(f), then tell every host. (5) Header revision four with the seven host questions. (6) Step 6, then step 7's declaration. On "FORGE
-MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE MENDED"; Dannan for the several-keys model
-(step 12 only) and the asynchronous UserStore. Ilmarinen has the declaration's shape and is asked for nothing.
+**(e) so far (`feature/class-placement`, `0e0d8ab5a`, local; paused as above):** the pure class rule and its six cases, red 6 of 6
+failed, green 6 of 6 passed on build node D (20:42Z); `ledger_availability_test.cpp` compiles. Its store part is not written.
 
 **In progress.**
 - **Step 3, write level and evidence: DONE at `523e1b6bd`** (`feature/write-level`, `build/wt-writelevel`), 77 of 77
@@ -40,11 +48,6 @@ MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE
   `green5b.tar` (`f2d30698d`: all); then the whole suite once. Logs `<tree>-build.log`, `<tree>-run.log`,
   `green5b-suite.log`. Check the count of cases, and which new ones pass by nature in red. Release `step4` at the end,
   also on failure.
-- **Push nothing to the forge until LDC sends "FORGE MENDED"** (the maintainer's order, relayed 2026-12-26; its own
-  control stores are full, and Ilmarinen's patch is being tested). Origin has every branch. Then: push every held branch and tag to both
-  remotes, never forced; check each with `ls-remote` on both; answer in this console with CLEAR as the first word and
-  one line naming the refs. A branch holding unreleased security fixes whose GitHub repository is public goes to the
-  forge only, and LDC is told.
 - **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `9be0d0af2`
   (`da2dbe748` and one line of docs), origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
 - **The merge list: `feature/cluster-merges` `f2d30698d`** (origin; build/wt-merges): own-reads, claim-stripes,
@@ -58,7 +61,7 @@ MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE
   of the found-over work.
 
 **Next, in order.**
-1. On "FORGE MENDED": the pushes and the CLEAR, as above.
+1. The pushes and the CLEAR, as above.
 2. The merge list's run (above): counts against 1827 plus the merged branches' cases, the base carried forward to it; tell
    LDC, and Ath through LDC how a host learns of each own-reads exception.
 3. Code for the header's late data and entry versions comes with step 9 and step 6.
@@ -1592,6 +1595,16 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### Who is asked before a sooner removal (Dagda, 2026-12-26; told to Dannan and LDC)
+Everyone in `Nodes::members()` and every active peer. Each answers with the members it counts; one that names a member not asked
+stops the removal, as the space founding does. Silence, an error or a build that does not know the question is no answer. Why: each
+node keeps its own roster file, and a short one would let an unasked member be taken for retired. So step 7 stands on today's
+roster and does not wait for Dannan's served list. Left open, to be documented: a member no answering member knows.
+
+### Replaced before the space was declared: the window, by the landed commit's claim (LDC, 2026-12-26: "accepted (MINE), test it red first")
+Only where the space's own claim proves that a landed commit introduced the object; else the 30 days. Why: the forge's dead
+indexes were all replaced before any declaration, and a claim of a commit that never landed proves nothing.
 
 - **2026-12-26: holders of one object learn each other's classes from the survey's diff, and no node is asked whether it can** (this
   session). Reason: found-over is every node or none, so no cluster holds a node that records no classes. If that ever

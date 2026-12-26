@@ -55,7 +55,7 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
   - An object put again after its last value was replaced counts as never named: the whole grace.
   - A commit made under a hold keeps it, whatever the caller does with its own handle, until the commit has landed or can no
     longer land: a commit past its caller's deadline may still land (Ilmarinen, 2026-12-26).
-  - **Replaced before the space was declared** (Ilmarinen's need, 2026-12-26; proposed, not yet proved in the code): the
+  - **Replaced before the space was declared** (Ilmarinen's need, 2026-12-26; accepted by LDC, not yet proved in the code): the
     space's own claim for the commit that introduced the object is the record that it was named, when the head's clock covers
     that commit's dot. The declaration ends that claim; if no standing value names the object, its value was replaced, and it
     waits only the window, counted from the declaring commit, with every member's answer as for any other. A claim whose commit
@@ -89,7 +89,7 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
 
 | Dependant | Objects named outside register refs | Today | What it does |
 |---|---|---|---|
-| Ilmarinen (develop 2a4dd37) | Shard space (`repo/shard.cpp:61-99`, `references()` returns `{}` at :81-85): pack index, midx, reach index (CONTROL); LFS pieces (DATA); pack extents listed only inside the pack index's bytes (`git/pack_index.cpp:69-97`) | Held by each commit's `introduced()` claim (`shard.cpp:426-444`) and `ControlClaims` (every_node, never released, `repo/control_claims.h`) | Fills `references()` with the index, midx, reach index, LFS pieces and every pack extent directly; rewrites each present pack's old entry with its extents as child records (an old entry names only the index; `says_all` is false for it); then declares; then AddPack's explicit claims go (the old ones are released once every node runs it). Its 0.2.0. |
+| Ilmarinen (develop 2a4dd37) | Shard space (`repo/shard.cpp:61-99`, `references()` returns `{}` at :81-85): pack index, midx, reach index (CONTROL); LFS pieces (DATA); pack extents listed only inside the pack index's bytes (`git/pack_index.cpp:69-97`) | Held by each commit's `introduced()` claim (`shard.cpp:426-444`) alone; it makes no `ControlClaims` of its own (Ilmarinen, 2026-12-26; the sweep of 2026-12-13 said it did) | Fills `references()` with the index, midx, reach index, LFS pieces and every pack extent directly; rewrites each present pack's old entry with its extents as child records (an old entry names only the index; `says_all` is false for it); then declares; Its 0.2.0. |
 | Macha (feature/stack-config 585622f3) | Its own metadata replica, not a Dagda head space: extents, namespace nodes, tombstone batches, catalogue shards | Its own `ReachabilityProvider` (`src/ledger/macha_reachability.hpp:46-73`), registered per domain | Nothing: the union keeps what either provider names. |
 | Tir ML | Chunk ids in `ChunkedRecord` bytes, every one also in refs; every v1 `LatestRecord` put also named its id in refs (0f5d833 to 4b5f4bc, the coordinator) | Register refs | Nothing. |
 | Aonbharr | Content and gzip ids, every one in refs | Register refs | Nothing. |
