@@ -83,7 +83,8 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
     kept by its age (a put renews it, and removal asks for the whole grace) until holds arrive, which keep it by name. That
     rests on a put of an object already in a pack renewing its age, and it does: `LocalStore::put_impl` appends a touch record with
     the time (`local_store.cpp` 996-1003), and `AReaffirmedObjectKeepsItsAgeAcrossCompactionAndRestart` and
-    `AgesFollowTheWallClockAndATouch` test it. Still to read, with the holds: whether a tree build puts a node it finds already held.
+    `AgesFollowTheWallClockAndATouch` test it. A tree build does not put a node it finds already held (read
+    2026-12-26): see the gap under the hold.
     Where an owner has an epoch, the owner's stands, as now. As built: the epoch exists while any register or declared space is
     open and the node gave a time source (the pass's); the window is `CollectorOptions::retry_window`; with no space open there is none.
   - **What the stamp counts, and what an unsaid value does (from the code, 2026-12-26).** The stamp, `registers_behind`, the count of
@@ -114,6 +115,11 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
   - An object put again after its last value was replaced counts as never named: the whole grace.
   - A commit made under a hold keeps it, whatever the caller does with its own handle, until the commit has landed or can no
     longer land: a commit past its caller's deadline may still land (Ilmarinen, 2026-12-26).
+  - **The gap in a tree build (read 2026-12-26, nothing run).** Outside replay the commit's node store returns at once for a node this node
+    holds (`control_node_store.cpp` 25), so its age is not renewed. The commit's claim does cover such nodes, as it claims
+    every node of the changed part (`Space::claim`), but only once the tree is built. Between the two, a node whose last claim was
+    released and whose grace has run can be swept. So the commit's node store holds each id before it asks whether it is here.
+    Still to confirm: that a claim on an id gone by then refuses the commit, and never lets it land.
   - **Replaced before the space was declared** (Ilmarinen's need, 2026-12-26; accepted by LDC; read in 0.7.0's code 2026-12-26, see below): the
     space's own claim for the commit that introduced the object is the record that it was named, when the head's clock covers
     that commit's dot. The declaration ends that claim; if no standing value names the object, its value was replaced, and it
@@ -168,6 +174,9 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
     e. a merge still being made counts as in flight: its claim's number is taken without the mutation lock (`exchange.cpp`
        `reconcile`, a read's merge), so a commit at the next number can land and cover it before the merge is published. What the
        merge introduces is held until it is published or given up, whatever the clock covers.
+
+    f. (8 again, in a build) a commit's tree build finds a node already held, its last claim released and its grace run; the sweep runs
+       before the commit claims: the node stays and the commit lands.
 
 12. **Collection runs continuously, in bounded pieces** (LDC, 2026-12-26: "an explicit tested property of step 7 ... not only
     in occasional rounds"). What makes something collectable (a head landing, a clock coming to cover, a member's answer or

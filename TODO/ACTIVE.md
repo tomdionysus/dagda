@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:35Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:38Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -29,6 +29,8 @@ build node C, to start when `run45b.exit` is there (red 3 of 3, then green with 
 headers: `control` last in `TreeReferences` and `TreeRecordShape`, `TreeNodeChild::named`, the census counting both. A codec whose two
 answers differ on CONTROL is refused by `Tree::encode_record`, naming the key; a difference in DATA is not, as hosts may have one.
 Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
+**Step 7, holds: being read for, nothing written.** Found: a commit's tree build does not renew the age of a node already held, so it is
+open to the sweep until the commit claims it; the hold closes it (design, "The gap in a tree build", forced test 11f).
 **Step 7, the declaration: written, not compiled or run** (same branch, local). `57b800a3b` is the red commit (the fields, the fixtures,
 nine cases `HeadsDeclaration.*`), `86e4ec6da` the code: `HeadFields::values_say_references`, the option in `SpaceSpec`,
 `TreeRecordShape::says_all`, `TreeShape::first_unsaid`, `Space::check_declaration` at every place a head is made or admitted.
