@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:43Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:45Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -115,7 +115,7 @@ announcement waits for fresh yeses.
      - A put that says nothing is `written("")` at the receiver, never "nothing said": an unclassed write of an object
        held under a class makes it of both. A fetch reply that says nothing is `copied` of the stored kind's.
      - The holder is asked its classes just before it reads the bytes, by one new call, `StoragePool::copy_classes(id)`
-       (not written; it answers a `PutClasses`): `copied(classes(id))` when that says; when it does not (no ledger, not
+       (written, not compiled: red `174f1d15e`, green `902e5961f`; it answers a `PutClasses`): `copied(classes(id))` when that says; when it does not (no ledger, not
        seeded, no record yet), `copied` of unknown class if any online backend's ledger ever named a class
        (`HeldLedger::_classed`, which needs an accessor there and on `LocalStore`), else `copied` of the stored
        kind's, or a first walk would spread "unknown" over a cluster that never used classes. The server and the
@@ -134,9 +134,9 @@ announcement waits for fresh yeses.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
      a pull asks before it moves bytes.
-6. Steps 6 to 12, in this order: step 6, its administrators' adapter, **step 7 (the maintainer, 2026-12-26: the forge's
-   root fix goes "ahead of 0.2.0", so ahead of all that is not the critical path)**, then 8 to 12. Within step 7 the
-   declaration and the CONTROL references come first: Ilmarinen waits on them. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
+6. Steps 6 to 12, in this order: step 6; **step 7's declaration and CONTROL references** (LDC, 2026-12-26: before the
+   administrators' adapter, whose takers are stood down while the forge is live; the maintainer: the forge's root fix
+   goes "ahead of 0.2.0"); the adapter; the rest of step 7; then 8 to 12. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
    4g's entries 89 to 119 are read (2026-12-26). When the base is on a Dannan carrying `dannan/cluster/reason.h`, replace the
    look-alike `Refusal` and `Absence` by `using`.
    - **Step 7 carries the head spaces' declaration** (`2026-12-13-space-reachability.md`): nothing of it is written on any
