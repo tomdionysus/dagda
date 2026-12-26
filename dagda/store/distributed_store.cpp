@@ -2269,7 +2269,13 @@ bool DistributedStore::settle_owed(const ObjectId& id) {
       settled = false;
       continue;
     }
-    if (has_on(member, id)) continue;
+    // No answer is not "lacks it": the copy stays owed, and is asked about again.
+    const auto held = has_on(member, id, _options.control_call);
+    if (!held) {
+      settled = false;
+      continue;
+    }
+    if (*held) continue;
     if (!looked) {
       looked = true;
       data = read_local(_data, _context.buffers(), id);
