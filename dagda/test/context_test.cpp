@@ -390,6 +390,40 @@ TEST(Context, VersionTwoServesMachasBareControlForms) {
   EXPECT_FALSE(a.api().claims().retained(contract::RetentionClass::control, more_id));
 }
 
+// A host's put of a CONTROL object its node's claims know is on record there with the time: a commit may name it again,
+// so it waits the whole grace from that put. A peer's copy offered or fetched, and a put of an object never claimed, record nothing.
+TEST(Context, OnlyTheHostsOwnPutOfAKnownControlObjectIsRecorded) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  constexpr auto control = contract::RetentionClass::control;
+  const auto put_again = [&](auto& node, const ObjectId& id) { return node.dagda_node().claims().claims(control, id).put_again_ms; };
+  const auto data = test::numbered(64);
+  const auto id = store::object_id(data);
+  ASSERT_TRUE(a.api().control().put(id, std::span<const uint8_t>(data)));
+  EXPECT_EQ(put_again(a, id), 0u);
+
+  for (auto* node : {&a, &b}) {
+    node->dagda_node().claims().retain(control, id, {a.id(), 1});
+    ASSERT_EQ(node->dagda_node().claims().release_observed(control, {id}, {{a.id(), 1}}), 1u);
+  }
+  EXPECT_EQ(a.api().control().offer({id}).held_by, 2u);
+  EXPECT_TRUE(b.api().control().ensure_local(id));
+  EXPECT_EQ(put_again(a, id), 0u);
+  EXPECT_EQ(put_again(b, id), 0u);
+
+  const auto before = a.dagda_node().options().wall->unix_ms();
+  ASSERT_TRUE(a.api().control().put(id, std::span<const uint8_t>(data)));
+  const auto after = a.dagda_node().options().wall->unix_ms();
+  EXPECT_GE(put_again(a, id), before);
+  EXPECT_LE(put_again(a, id), after);
+  EXPECT_GT(put_again(a, id), 0u);
+  EXPECT_EQ(put_again(b, id), 0u);
+}
+
 // Contract version 2's logical capacity, Macha's statfs (FileSystem::logical_capacity,
 // filesystem.cpp:2412 at f0597a4; the Macha session's port, R2): over the active nodes
 // that host extents, the water level at min(replication, nodes) replicas across failure
