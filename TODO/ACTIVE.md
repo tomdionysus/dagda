@@ -28,13 +28,13 @@ Of the six: two stay red, `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...` (wa
 `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` (E (i), now ruled "Two lists agree"; built with test 12, below). Four are mended on feature/cluster-merges, tip `5b7d3de7d` (local):
 the founding act (a fault of ours in the product, `67d6ff139`, red `179a8fa36`), the replaced disk's precondition (`cccc2572a`, LDC accepted), the starvation case's order
 (`179a8fa36`, `5b7d3de7d`), and `Node.OpensAndStops...`, whose list gains "stop space-founding" (`5cc88cade`, a changed expectation: the founding branch added the service, and it
-stops before the storage server it was opened after; report it so to LDC). **`runfound.sh` RUNS on build node C since 23:25Z** (claim `main`, 2 cores): expected red 5 of 5 failed,
-green 5 of 5, then the founding and node suites with only the lone-genesis case failing. The mends go to the other branches with the base.
+stops before the storage server it was opened after; report it so to LDC). **`runfound.sh` ended 23:50Z, as expected** (red 5 of 5 failed, green 5 of 5,
+suites 101 of 102, only the lone-genesis case failing; in COMPLETED.md). The mends go to the other branches with the base.
 
 **No CLEAR** (the maintainer through LDC, 22:50Z: "No need for CLEAR. Dannan, Dagda and Ilmarinen are to continue until there is no work to do."). The
 branches are still to be pushed to both remotes.
 **Bounded calls: written on feature/bounded-calls (build/wt-boundcalls, tip `777fe8e94`, local), nothing compiled or run.** `runbound.sh` was rebuilt on whole trees, one per commit
-with the held-ledger mend carried in, because its partial tars were cut from `faed18cb9` and would not fit build node C's older tree. It needs `runfound.exit`. In turn: `StoreCallBound*` red
+with the held-ledger mend carried in, because its partial tars were cut from `faed18cb9` and would not fit build node C's older tree. It is next on build node C (`runfound.exit` is there). In turn: `StoreCallBound*` red
 12 of 12; the margin red 2 (the 12 pass beside it); the options red 1 (the margin's 2 pass); the dropped forms red 1; a write cancelled in the queue red 1 (all others pass); the device admission red 2; the classed
 reads red 1; then all green, `ContextClassedObjects*` with them, and the store, context and simulation suites. The details and what is owed are in its block below.
 **"Gone, read again" (step 7 (c), LDC's condition): written on feature/space-references, not compiled or run.** Red `4dc4dde31` (1 `HeadsTree.*`
@@ -45,7 +45,7 @@ no longer usable here and no newer than the committed one; six answers carry it 
 **Next:** `run7g.sh` (made, with its whole-tree tars, on build node C; needs `run7f.exit`; its header holds the counts expected of six red sets and the green) for all of (c); then (d) and test 12.
 **(c)'s docs are done:** `58e8d0aad` on feature/space-references folds the changelog's 0.10.0 section into 0.9.0 and mends upgrade.md, restore.md, objects.md and CONTRIBUTING.md.
 **For step 6 (layout v20):** `dagda/node.cpp`'s startup WARN and two expectations in `node_seams_test.cpp` still say "0.10.0"; change them there, with the changelog's and upgrade.md's v19 lines.
-**build node C's order, one claim of 2 cores each:** runfound (running; red 5 of 5 failed as they must, green building at 23:33Z), runbound, run7a, run7b, run7c, run7d, run7e, run7f, run7g, run5cd (which must bring its own CMake lists).
+**build node C's order, one claim of 2 cores each:** runbound (queued behind Dannan's lone-genesis run), run7a, run7b, run7c, run7d, run7e, run7f, run7g, run5cd (which must bring its own CMake lists).
 **Every public call bounded by its caller: a breach, in current work** (the maintainer through LDC, 2026-12-26: "That shouldn't be possible at all. All calls are bounded as per
 the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts the mend. On feature/bounded-calls, red then code:
 - A queued call is answered at its deadline, or by the stop, by whoever takes it out of the queue: `53182f532`, `a566e00af`, then `75f3cb8bf` (`bbbac7f8b` mends my own fault in it, an
@@ -62,7 +62,7 @@ the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts
   `Control::put` and `Tickets::wait`'s blocking form wait on no peer past the caller's time. `runbound.sh` now has the step `redadmit` (2 ran, 2 failed expected) before the green. Told to LDC.
 
 Owed there: the runs, which confirm the asynchronous write and read too.
-**The header's fourth revision, written** (feature/cluster-contract `f1b33f706`, on build node C for `hdr.sh`; feature/bounded-calls holds the header without its last commit, to be brought over; local, NOT compiled; the changed calls and the eight host answers sent to LDC at about 23:35Z).
+**The header's fourth revision, written** (feature/cluster-contract `f1b33f706`, carried to feature/bounded-calls; its syntax check passes on build node C, warnings as errors; local; the changed calls and the eight host answers sent to LDC at about 23:35Z).
 Still owed: one syntax-only compile on a claimed Pi (g++ -std=c++20 -Wall); `ClassedObjects` and its tests are moved to the one deadline on feature/bounded-calls (red `4c5791da3`, the header's two commits brought over as
 `bf01a29e6` and `b452c4785`, code `777fe8e94`; `runbound.sh`'s step `redclassed`, 1 ran and 1 failed expected), not compiled;
 the three questions are answered by LDC: a wait for the spread by object ids is not added yet (it asks every host; added only if one besides Ath needs it); "is this writer finished" is not added; "a member came into reach" is Dannan's `Nodes::watch` (`joined`, `left`, `changed`; a break shorter than `dead_after` is not told, and `joined` says nothing of any space). "Back and caught up" is ours: `Heads::watch_caught_up`, served since contract 5, told only when it changes. Checking it showed that the agreed `arrived`, `not_behind`, `holders_reached` and `may_decide` were missing from the header: added (`SpaceStanding`, `SpaceStandings`, `VersionedRead::standing`), feature/cluster-contract, not compiled; none of the four is built, and the other read answers are still to carry them. The changed calls go to the hosts from LDC's own text, Ilmarinen now, the others when they resume.

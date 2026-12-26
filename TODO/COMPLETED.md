@@ -4,6 +4,14 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## The founding act's mends, and the fourth header's syntax check (2026-12-26)
+
+Release build on build node C, `runfound.sh`, feature/cluster-merges at `5b7d3de7d`.
+
+- Red: 5 ran, 5 failed. Green: 5 of 5. The suites `SpaceFounding*:AgreeFounding*:AgreeDurableStore*:Node.*:DagdaNode.*`: 102 ran, 101 passed, 1 failed, the lone-genesis
+  case that waits on Dannan's `feature/lone-genesis-recover`.
+- `dagda/context_v10.h` at `f1b33f706` compiles by itself, `-Wall -Wextra -Werror`. Nothing behind it is built.
+
 ## The cluster design, steps 4, 5a and 5b: named cases, and the suite over the merged base (2026-12-26)
 
 Release build on build node C, `run45b.sh`. The tree holds the merge list with the read's four answers and classes 5a and 5b; 5c and (d) are not in it.
