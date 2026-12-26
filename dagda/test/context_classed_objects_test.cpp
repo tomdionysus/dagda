@@ -114,13 +114,14 @@ ClassedWrite at(WriteLevel level, std::chrono::milliseconds deadline, std::strin
   return how;
 }
 
-SpreadEvidence write(Strand& strand, ClassedObjects& objects, const domain::DomainId& domain, const store::Bytes& data, ClassedWrite how) {
+// Not named write and read: Asio's own are found by the strand's namespace.
+SpreadEvidence classed_write(Strand& strand, ClassedObjects& objects, const domain::DomainId& domain, const store::Bytes& data, ClassedWrite how) {
   return on_strand<SpreadEvidence>(strand, [&](boost::asio::any_io_executor executor, std::function<void(SpreadEvidence)> done) {
     objects.write(domain, data, how, executor, std::move(done));
   });
 }
 
-ObjectRead read(Strand& strand, ClassedObjects& objects, const domain::DomainId& domain, const ObjectId& id, std::chrono::milliseconds deadline) {
+ObjectRead classed_read(Strand& strand, ClassedObjects& objects, const domain::DomainId& domain, const ObjectId& id, std::chrono::milliseconds deadline) {
   return on_strand<ObjectRead>(strand, [&](boost::asio::any_io_executor executor, std::function<void(ObjectRead)> done) {
     objects.read(domain, id, {}, deadline, executor, std::move(done));
   });
@@ -147,7 +148,7 @@ TEST(ContextClassedObjects, ANodeAloneSeeksOneCopyAndIsNotShort) {
   ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 3, 2)}, members(1));
 
   const auto data = pattern(8 * 1024, 1);
-  const auto evidence = write(strand, objects, domain::domain_v1, data, at(WriteLevel::spread, 10s));
+  const auto evidence = classed_write(strand, objects, domain::domain_v1, data, at(WriteLevel::spread, 10s));
   EXPECT_FALSE(evidence.refused.refused()) << evidence.refused.reason;
   EXPECT_EQ(evidence.write.id, store::object_id(data));
   EXPECT_EQ(evidence.object_class, "media");
@@ -177,7 +178,7 @@ TEST(ContextClassedObjects, AMemberThatIsDownCountsAndItsCopyIsShort) {
 
   const auto data = pattern(8 * 1024, 2);
   const auto started = std::chrono::steady_clock::now();
-  const auto evidence = write(strand, objects, domain::domain_v1, data, at(WriteLevel::spread, 20s));
+  const auto evidence = classed_write(strand, objects, domain::domain_v1, data, at(WriteLevel::spread, 20s));
   EXPECT_LT(std::chrono::steady_clock::now() - started, 10s);
   EXPECT_FALSE(evidence.refused.refused()) << evidence.refused.reason;
   EXPECT_EQ(evidence.members, 2u);
@@ -208,7 +209,7 @@ TEST(ContextClassedObjects, ASpreadWriteAnswersWhenTheCopiesSoughtHold) {
 
   const auto data = pattern(8 * 1024, 3);
   const auto started = std::chrono::steady_clock::now();
-  const auto evidence = write(strand, objects, domain::domain_v1, data, at(WriteLevel::spread, 20s));
+  const auto evidence = classed_write(strand, objects, domain::domain_v1, data, at(WriteLevel::spread, 20s));
   EXPECT_LT(std::chrono::steady_clock::now() - started, 10s);
   EXPECT_FALSE(evidence.refused.refused()) << evidence.refused.reason;
   EXPECT_EQ(evidence.members, 5u);
@@ -237,7 +238,7 @@ TEST(ContextClassedObjects, AOneNodeWriteAnswersWhenThisNodeHoldsItAndOwesTheRes
   const auto data = pattern(8 * 1024, 4);
   const auto id = store::object_id(data);
   const auto started = std::chrono::steady_clock::now();
-  const auto evidence = write(strand, objects, domain::domain_v1, data, at(WriteLevel::one_node, 20s));
+  const auto evidence = classed_write(strand, objects, domain::domain_v1, data, at(WriteLevel::one_node, 20s));
   EXPECT_LT(std::chrono::steady_clock::now() - started, 10s);
   EXPECT_FALSE(evidence.refused.refused()) << evidence.refused.reason;
   EXPECT_EQ(evidence.members, 2u);
@@ -270,7 +271,7 @@ TEST(ContextClassedObjects, ASpreadWriteShortAtItsDeadlineIsAReportAndNotARefusa
 
   const auto data = pattern(8 * 1024, 5);
   const auto started = std::chrono::steady_clock::now();
-  const auto evidence = write(strand, objects, domain::domain_v1, data, at(WriteLevel::spread, 400ms));
+  const auto evidence = classed_write(strand, objects, domain::domain_v1, data, at(WriteLevel::spread, 400ms));
   const auto elapsed = std::chrono::steady_clock::now() - started;
   EXPECT_GE(elapsed, 400ms);
   EXPECT_LT(elapsed, 5s);
@@ -294,7 +295,7 @@ TEST(ContextClassedObjects, AWriteToADomainNotHeldIsRefusedNoEntry) {
 
   const auto other = domain::node_local_domain(a.id());
   const auto data = pattern(8 * 1024, 6);
-  const auto evidence = write(strand, objects, other, data, at(WriteLevel::spread, 10s));
+  const auto evidence = classed_write(strand, objects, other, data, at(WriteLevel::spread, 10s));
   EXPECT_TRUE(evidence.refused.refused());
   EXPECT_EQ(evidence.refused.reason, "no_entry");
   EXPECT_EQ(evidence.refused.names, domain::to_string(other));
@@ -315,14 +316,14 @@ TEST(ContextClassedObjects, AWriteOfAClassTheDomainHasNotIsRefusedNoSuchClass) {
   ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 1, 1)}, members(1));
 
   const auto data = pattern(8 * 1024, 7);
-  const auto evidence = write(strand, objects, domain::domain_v1, data, at(WriteLevel::spread, 10s, "archive"));
+  const auto evidence = classed_write(strand, objects, domain::domain_v1, data, at(WriteLevel::spread, 10s, "archive"));
   EXPECT_EQ(evidence.refused.reason, "no_such_class");
   EXPECT_EQ(evidence.refused.names, "archive");
   EXPECT_EQ(evidence.spread_reached, 0u);
   EXPECT_FALSE(a.data().has(store::object_id(data)));
 
   ContextClassedObjects none(a.api().objects(), a.id(), domain::domain_v1, {}, members(1));
-  const auto unclassed = write(strand, none, domain::domain_v1, data, at(WriteLevel::spread, 10s));
+  const auto unclassed = classed_write(strand, none, domain::domain_v1, data, at(WriteLevel::spread, 10s));
   EXPECT_EQ(unclassed.refused.reason, "no_such_class");
   EXPECT_FALSE(a.data().has(store::object_id(data)));
 }
@@ -339,14 +340,14 @@ TEST(ContextClassedObjects, TheClassNamedDecidesTheCopiesSought) {
   auto strand = boost::asio::make_strand(cluster.io().context);
   ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 3, 1), a_class("index", 3, 3)}, members(3));
 
-  const auto first = write(strand, objects, domain::domain_v1, pattern(8 * 1024, 8), at(WriteLevel::spread, 20s));
+  const auto first = classed_write(strand, objects, domain::domain_v1, pattern(8 * 1024, 8), at(WriteLevel::spread, 20s));
   EXPECT_FALSE(first.refused.refused()) << first.refused.reason;
   EXPECT_EQ(first.object_class, "media");
   EXPECT_EQ(first.spread_sought, 1u);
   EXPECT_GE(first.spread_reached, 1u);
   EXPECT_FALSE(first.short_of_spread);
 
-  const auto named = write(strand, objects, domain::domain_v1, pattern(8 * 1024, 9), at(WriteLevel::spread, 20s, "index"));
+  const auto named = classed_write(strand, objects, domain::domain_v1, pattern(8 * 1024, 9), at(WriteLevel::spread, 20s, "index"));
   EXPECT_FALSE(named.refused.refused()) << named.refused.reason;
   EXPECT_EQ(named.object_class, "index");
   EXPECT_EQ(named.spread_sought, 3u);
@@ -356,14 +357,14 @@ TEST(ContextClassedObjects, TheClassNamedDecidesTheCopiesSought) {
 
   auto two = at(WriteLevel::spread, 20s, "media");
   two.spread = 2;
-  const auto asked = write(strand, objects, domain::domain_v1, pattern(8 * 1024, 10), two);
+  const auto asked = classed_write(strand, objects, domain::domain_v1, pattern(8 * 1024, 10), two);
   EXPECT_EQ(asked.spread_sought, 2u);
   EXPECT_GE(asked.spread_reached, 2u);
   EXPECT_FALSE(asked.short_of_spread);
 
   auto many = at(WriteLevel::spread, 20s, "media");
   many.spread = 9;
-  const auto capped = write(strand, objects, domain::domain_v1, pattern(8 * 1024, 11), many);
+  const auto capped = classed_write(strand, objects, domain::domain_v1, pattern(8 * 1024, 11), many);
   EXPECT_EQ(capped.spread_sought, 3u);
   EXPECT_EQ(capped.spread_reached, 3u);
   EXPECT_FALSE(capped.short_of_spread);
@@ -419,10 +420,10 @@ TEST(ContextClassedObjects, AReadFindsWhatAWriteWroteAndRefusesADomainNotHeld) {
 
   const auto data = pattern(8 * 1024, 13);
   const auto id = store::object_id(data);
-  const auto evidence = write(strand, on_a, domain::domain_v1, data, at(WriteLevel::spread, 20s));
+  const auto evidence = classed_write(strand, on_a, domain::domain_v1, data, at(WriteLevel::spread, 20s));
   ASSERT_EQ(evidence.spread_reached, 2u);
 
-  const auto found = read(strand, on_b, domain::domain_v1, id, 10s);
+  const auto found = classed_read(strand, on_b, domain::domain_v1, id, 10s);
   EXPECT_FALSE(found.refused.refused()) << found.refused.reason;
   ASSERT_TRUE(found.found);
   EXPECT_EQ(found.absence, Absence::none);
@@ -430,7 +431,7 @@ TEST(ContextClassedObjects, AReadFindsWhatAWriteWroteAndRefusesADomainNotHeld) {
   EXPECT_EQ(found.result.object->bytes, data);
 
   const auto other = domain::node_local_domain(b.id());
-  const auto refused = read(strand, on_b, other, id, 10s);
+  const auto refused = classed_read(strand, on_b, other, id, 10s);
   EXPECT_EQ(refused.refused.reason, "no_entry");
   EXPECT_EQ(refused.refused.names, domain::to_string(other));
   EXPECT_FALSE(refused.found);
@@ -450,7 +451,7 @@ TEST(ContextClassedObjects, AReadWithAMemberOutOfReachIsNeverNotFound) {
   auto strand = boost::asio::make_strand(cluster.io().context);
   ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1, {a_class("media", 2, 2)}, members(2));
 
-  const auto answer = read(strand, objects, domain::domain_v1, store::object_id(pattern(8 * 1024, 14)), 2s);
+  const auto answer = classed_read(strand, objects, domain::domain_v1, store::object_id(pattern(8 * 1024, 14)), 2s);
   EXPECT_FALSE(answer.refused.refused()) << answer.refused.reason;
   EXPECT_FALSE(answer.found);
   EXPECT_EQ(answer.absence, Absence::copies_unreachable);
@@ -471,7 +472,7 @@ TEST(ContextClassedObjects, EnsureLocalBringsACopyHereAndRefusesADomainNotHeld) 
 
   const auto data = pattern(8 * 1024, 15);
   const auto id = store::object_id(data);
-  const auto evidence = write(strand, on_a, domain::domain_v1, data, at(WriteLevel::spread, 20s));
+  const auto evidence = classed_write(strand, on_a, domain::domain_v1, data, at(WriteLevel::spread, 20s));
   ASSERT_EQ(evidence.spread_reached, 1u);
   ASSERT_NE(a.data().has(id), b.data().has(id)) << "one copy is kept, on one node";
   auto& lacking = a.data().has(id) ? b : a;
