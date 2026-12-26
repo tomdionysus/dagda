@@ -47,7 +47,8 @@ reconcile's `std::logic_error` text reaches the caller of `converged()`.
 **Step 7, in hand: the provider** (design settled 2026-12-26, "One provider, not two" and "The CONTROL epoch" in
 `2026-12-13-space-reachability.md`). `e04b17ab1` (feature/space-references, local) is the red commit: six cases
 `NodeDeclaredSpaces.*` in the new `node_declared_spaces_test.cpp` (forced tests 1, 2, 4, 5 and the two-node one for a peer's author),
-and `NeutralRef::control` in the tree fixture. Not compiled or run; no provider code is written. The two-heads case passes by
+and `NeutralRef::control` in the tree fixture. Not compiled or run. The commit after it, "Answer for a declared space beside the register spaces, by
+its tree", is the DATA half of the code, not compiled either: the points below but the CONTROL guard and epoch and the peer's author. The two-heads case passes by
 nature in red. `what_a_tree_space_claimed_stays` (`node_maintenance_test.cpp` 1102) must stay green: it is the undeclared case.
 How `register_reachability.{h,cpp}` is widened, from reading it and its callers:
 - `Open` holds no map for a declared space. `open`, `stamp`, `registers_behind`, the count of open spaces and `by_claims`
