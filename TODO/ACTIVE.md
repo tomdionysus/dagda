@@ -104,10 +104,16 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
     that covers it; take an own commit only while its parent is still a head. Inside the mend: confirm how a host
     learns of each exception (a set-aside head: the heads report; a restored copy: the restored mark; a recovery
     during a run: to be read) and tell Ath the calls. On the base after step 2's build, before step 3.
-  - **Header revision owed (`context_v10.h`, one commit, checked on a Pi, then commit and sha to LDC):** (1) opening
-    a heads space by DomainId: in a domain to be a merged space is made by its maker alone and taken from a peer by
-    every other node, a decided space is refused `domain_not_decided`, a node without the entry answers `no_entry`;
-    (2) `HandoverRead` says which of three a brought write is: seen by the cluster and removed, never seen, or below
+  - **Header revision WRITTEN, not checked, not committed** (`build/wt-contract/dagda/context_v10.h`, uncommitted;
+    the check unit `build/scratch/contract/tu.cpp` names the new types). Next: when the build node C cores come, rsync
+    the worktree to `/root/dagda-contract`, clang-format, the syntax-only compile as before (against
+    `/root/dagda-w015/pin/usr/include`), commit on `feature/cluster-contract`, push both remotes, merge into
+    `feature/cluster-base`, send LDC the commit and sha256. What it adds: (1) `DomainSpaces::open` by DomainId,
+    answering `DomainSpaceOpened`. **A2 corrected to LDC:** a merged space has no maker and no birth (round twelve:
+    identity is cluster, domain and name); any node holding the entry opens it and may write first, two first writes
+    apart are one space merged as concurrent; a decided space is born by a directory entry, refused
+    `domain_not_decided` in a domain to be and `no_majority` cut off; a node without the entry answers `no_entry`;
+    (2) `HandoverRead::standing` (`BroughtStanding`) says which of three a brought write is: seen by the cluster and removed, never seen, or below
     the dropped frontier (cannot be told); (3) `directory_slots`' comment: it counts the sets the domain's directory
     of decided spaces is spread over, caps nothing, 1 for a domain with few spaces.
   - **Mimir:** step 6 gives the dropped frontier as the way to learn a merged removal can no longer be lost (bounded
