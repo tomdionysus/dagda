@@ -63,7 +63,7 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
     - *What 0.7.0's code shows (read, nothing run).* The claims stand: CONTROL claims are released only past `control_gate`, which
       needs a reachability provider, and none is registered on the forge. A claim keeps, per object and author, the highest
       sequence only, and names no space.
-    - *Which space:* from the first release with a fresh random author per space directory, the author is one space's own. A
+    - *Which space:* from 0.5.1 a space directory with no author record takes a fresh random author, and that author is one space's own. A
       claim under a node id may be any of that node's spaces: whole grace. Only an author proven the space's own counts.
     - *Which commit, and whether it landed:* not provable from the claim. It is written before the commit lands
       (`space.cpp` 455-461 at 0.7.0), and a commit that failed at N is covered as soon as N+1 lands, a clock being one number per
