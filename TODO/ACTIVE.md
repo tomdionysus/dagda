@@ -6,21 +6,22 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 18:30Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 18:45Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
 maintainer directly. The release of it is Dagda 0.9.0, contract version 10, the one release; every tag, bump or
-announcement waits for fresh yeses. Dagda holds no claim on the Pis; it is in line for two build node C cores (step 3).
+announcement waits for fresh yeses. Dagda holds two build node C cores until 20:05Z (step 3).
 
 **In progress.**
 - **Step 3, write level and evidence.** `build/wt-writelevel` (`feature/write-level`, LOCAL), one commit `8d5d54eb9` on
   the base `da2dbe748`: the skeleton `dagda/classed_objects.h/.cpp`, fourteen cases in
-  `context_classed_objects_test.cpp`, two store tests, `WriteOptions::spread`. NEVER COMPILED. The mend is drafted in
+  `context_classed_objects_test.cpp`, two store tests, `WriteOptions::spread`. Its first build and
+  red run started on build node C about 18:40Z. The mend is drafted in
   `build/scratch/classed_objects_mend.cpp`; the store's one line is the level's floor in `distributed_store.cpp`, near
   1201 (with `kept = max(1, set.size())`: floor 1 for persisted, `min(options.spread, kept)` when a spread is named,
-  else `kept / 2 + 1`). Waiting in line for build node C, where the build tree is (`/root/dagda-base`, `step2.sh '<filter>'`:
-  build -j2, then the filter; `step2.exit`, `step2-build.log`, `step2-run.log`; its source is the base `da2dbe748`).
+  else `kept / 2 + 1`). The build tree is on build node C (`/root/dagda-base`, `step2.sh '<filter>'`:
+  build -j2, then the filter; `step2.exit`, `step2-build.log`, `step2-run.log`; its source is the base `da2dbe748` with step 3's seven files over it).
 - **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `9be0d0af2`
   (`da2dbe748` and one line of docs), origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
 - **The merge list: all four MERGED, never compiled.** `build/wt-merges` (`feature/cluster-merges`, LOCAL,
@@ -1507,6 +1508,14 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   only delays the drop. So the telling must reach a member that holds nothing: removal records are compared beside
   the summaries by their own digest, not found through a difference of summaries. Sent to Dannan as an objection;
   Dannan's words decide the draft. Binds step 10.
+
+### A register space founded by a released Dagda is later-write-wins (answered to LDC for every host, 2026-12-26)
+
+`RegisterForm` at 0.8.2 and 0.8.6 has no concurrent rule, so nothing is recorded, and a head without the rule is read as
+`later_write_wins`; keep-both first ships in 0.9.0. A host declares `later_write_wins` by name on such a space, the rest
+of the form as it was: 0.9.0's defaults serve the old space the same way but FOUND a new one keep-both, so without the
+name an upgraded cluster and a new one differ. A space founded on defaults by an unreleased build of the 0.9.0 line is
+keep-both, is refused as `later_write_wins`, and must be founded again. From reading; the old-head cases were not run for it.
 
 ### The 4f line is 0.9.0, the one release (the maintainer through LDC, 2026-12-26)
 
