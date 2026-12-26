@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:31Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:35Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -64,14 +64,12 @@ reference as DATA, and its delta lost the reference's kind.
 Expected: red7c 10 ran, 9 failed; part7c (no guard) 1 of 1 failed on `own` and the undeclared space's nodes, not on `dropped`;
 broken7c 2 of 2 failed; green7c 9 of the 10 named pass, `WhatAPeerReplacedGoesHereToo` waiting on the members' answer, the
 suites beside it green. `build/scratch/t7c` holds the trees unpacked (green3, red3, part3, broken3).
-**The members' answer, in hand.** `4c1355d19` is the red commit: the pair `get_authors`/`authors_reply` in `heads::message::Types`
-with its wire form, fuzz target and known answers, and five cases in `node_declared_spaces_test.cpp`. Red expected: `HeadsWire`
-and `HeadsMessages` pass; `WhatAPeerReplacedGoesHereToo`, `WhatAPeerReplacedStaysUntilItAnswersForItsAuthor` (its second half),
-`WhatAPeerAnsweredOfItsAuthorIsKept` and `ANodeAnswersForTheAuthorsItMade` fail; `AnAuthorAnsweredForAsANodesIdFreesNothing` passes by nature.
-Code to write: the handler in `Spaces::handle` and `bind_routes` (`Replica::own_authors()`); `Exchange::peer_authors(frame, pause)`,
-every active peer asked at once within `survey_call`; `RegisterReachability::prove` for a space with no map asks only while a head
-lists an author not known, keeps the answers, and leaves the space in `_unread` while one is still unknown. Then registers.md
-(lines 39 to 55), CHANGELOG (with `named_data`/`named_control`, which have no line yet), and a `run7d.sh` after run7c.
+**The members' answer: written, not compiled or run.** Red `4c1355d19`, code `95f8fc821`, both local (feature/space-references). The pair
+`get_authors`/`authors_reply`; `Exchange::peer_authors`; `RegisterReachability::ask_authors`, which `prove` calls for a space with no map.
+A space with an author still unknown asks once in each inventory and once in each release head. `run7d.sh` with `red7d.tar` and
+`green7d.tar` is on build node C, checksums match; it refuses before `run7c.exit`. Expected: red7d 5 ran, 4 failed
+(`AnAuthorAnsweredForAsANodesIdFreesNothing` passes by nature); green7d all pass, the 13 of `NodeDeclaredSpaces` among them.
+registers.md, upgrade.md and the CHANGELOG say it.
 After it: holds, the sooner window, test 12 (the compaction mend inside it).
 
 **Answered to Dannan (20:46Z):** step 7 needs neither the served list nor the founding that keeps older nodes out, and no code here
@@ -102,7 +100,7 @@ failed, green 6 of 6 passed on build node D (20:42Z); `ledger_availability_test.
   classed objects for ones of their stored kind. The store seeds a ledger once, so no node could meet it. Mended as
   `cc0c9fbf8` (feature/object-classes), `4ddbd21bb` (class-placement), `fe616cc99` (space-references), local, not compiled; every
   prepared tree on build node C carries it. Next: `run45b.sh` (the 52, then the whole suite once; `run45b.exit`; logs `green5b2-*`), queued
-  for 2 cores with one background wait, then `run7a.sh` (now after `run45b.exit`), `run7b.sh`, `run7c.sh`, `run5cd.sh`,
+  for 2 cores with one background wait, then `run7a.sh` (now after `run45b.exit`), `run7b.sh`, `run7c.sh`, `run7d.sh`, `run5cd.sh`,
   each under its own claim. When green: carry the base forward, tell LDC and Ath, record here, remove build/wt-red45.
 - **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `9be0d0af2`
   (`da2dbe748` and one line of docs), origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
