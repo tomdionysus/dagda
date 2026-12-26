@@ -108,6 +108,35 @@ TEST(SpaceFounding, StoresThatHaveKeptNothingAreFoundedByTheAct) {
   EXPECT_EQ(AgreeNodes::value_of(nodes.read(1, "name", nodes.genesis(), 0)), "first");
 }
 
+// The act is run on any node, and only a node that serves the space may propose in it.
+TEST(SpaceFounding, ANodeThatDoesNotServeTheSpaceFoundsItThroughOneThatDoes) {
+  AgreeNodes nodes(4, 3);
+  nodes.set_bystander(3);
+  for (size_t i = 0; i < 4; ++i) nodes.start(i, false);
+  const auto report = nodes.act(3);
+  EXPECT_EQ(report.result, Result::founded) << report.why;
+  EXPECT_EQ(state_of(report, nodes.id(3)), State::not_serving);
+  for (size_t i = 0; i < 3; ++i) EXPECT_EQ(state_of(report, nodes.id(i)), State::opened) << "node " << i;
+  expect_votes(nodes, true);
+  expect_works(nodes, 0, "first");
+
+  const auto again = nodes.act(3);
+  EXPECT_EQ(again.result, Result::already) << again.why;
+  EXPECT_EQ(AgreeNodes::value_of(nodes.read(1, "name", nodes.genesis(), 0)), "first");
+}
+
+TEST(SpaceFounding, AMemberThatStopsBeforeTheTableIsAgreedIsNotWaitedForToTheEnd) {
+  AgreeNodes nodes(4, 3);
+  nodes.set_bystander(3);
+  for (size_t i = 0; i < 4; ++i) nodes.start(i, false);
+  // Three steps to each of three members, and then the first request to agree the table.
+  nodes.lose_founding(9);
+  const auto report = nodes.act(3);
+  EXPECT_EQ(report.result, Result::founded) << report.why;
+  EXPECT_EQ(nodes.founding_requests(), 10u) << "one asked in the place of the one that did not answer";
+  expect_works(nodes, 0, "first");
+}
+
 TEST(SpaceFounding, AMemberThatHasKeptAnythingHoldsTheActAndNobodyIsOpened) {
   AgreeNodes nodes(3, 3);
   // Node 2 voted once, with node 1, and then the other two lost their disks.

@@ -2528,6 +2528,8 @@ TEST(NodeMaintenance, ACommitBeforeEveryPassStarvesNoGroupBesideAUser) {
   options.repair.foreground_quiet = 24h;
   auto& a = cluster.add("a", options);
   a.start();
+  // The loop's first pass finds no owner, and ends with nothing moving the time.
+  ASSERT_TRUE(test::wait_until([&] { return local_turns >= 1; }));
   a.dagda_node().activity().note(dannan::sched::FrameType::foreground, 64 * 1024);
   const auto begun = time.now();
   const uint64_t repair_before = a.repair().gates().ran;
