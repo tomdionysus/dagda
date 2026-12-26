@@ -105,7 +105,13 @@ WritePrincipal decode_principal(Reader& reader) {
   return out;
 }
 
-Bytes encode_object(const ObjectId& id, std::span<const uint8_t> data, const std::optional<WritePrincipal>& principal, Bytes into) {
+bool says_classes(const ledger::PutClasses&) { return false; }
+
+void append_classes(Bytes&, const ledger::PutClasses&) {}
+
+void fetched_classes(Bytes&, size_t, const ledger::PutClasses&) {}
+
+Bytes encode_object(const ObjectId& id, std::span<const uint8_t> data, const std::optional<WritePrincipal>& principal, Bytes into, const ledger::PutClasses&) {
   // The writer's bytes, laid out in one allocation of the exact size: an extent
   // written through a growing buffer is copied and its pages zeroed again.
   if (data.size() > 0xffffffffull) throw std::length_error("encoded blob too large");
