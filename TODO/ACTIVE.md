@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:27Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:30Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -93,7 +93,30 @@ announcement waits for fresh yeses.
      a held ledger of its own (`open_control_store` gives it `ledger/control`); a trie journal cut at damage (`before_cut`)
      loses records, found again as unknown only once the marker is there; what a host's `replication` means once
      classes are given; that Dagda 0.5.0 opens a state with the marker and other values (the revert rule).
-   - *Next:* `LocalStore`'s put takes the class, then the wire (puts and fetch replies), then placement and repair.
+   - *5b, the local store and the pool: designed 19:30Z, tests and code next, in build/wt-classes.* From reading
+     `local_store.cpp` (line numbers there):
+     - Only two of its ledger records are writes, both under the index lock: a loose install (860) and a packed one (919). The
+       others are finds or removals and stay `record`.
+     - `ledger::PutClasses`, what a put says: nothing (the default: today's `record`), `written(name)`, or
+       `copied(HeldClasses)` for a copy a holder sent. A last parameter of the five puts of `LocalStore` and of
+       `StoragePool`; `classes(id)` on both, the pool's the union over its backends, known replacing unknown.
+     - `HeldLedger::record_copy(id, HeldClasses)` is needed: `record` then `learn` would add the stored kind's class to
+       a named copy until the marker is there. With no record: exactly the classes given. With one: as `learn`.
+     - A put of an object already held returns early (1017, 1061; `put_sealed` 947, 954) and records nothing: it must add
+       its class there, and only when `classes(id)` lacks it, so a repeated put costs no sync.
+     - A corrupt loose file is replaced by a removal and a new install (1068): the classes it had are read before
+       and recorded with the new ones. A corrupt packed one records no removal and needs nothing.
+     - The pool moves nothing between backends, so it only passes the classes down.
+     - **A fault in 5a, found so:** `HeldLedger::seed` drops all that was queued before its snapshot (`drop_queued`),
+       so a write under a named class during a store's first walk is recorded as its stored kind's class. Red first
+       (named write queued, then the seed whose snapshot has it). Mend: the drop keeps every change of an id for
+       which a class was said; a change says whether it installed the object anew, and over the seed's record such a
+       one starts from no class, not from the stored kind's.
+     - Tests in `store_local_store_ledger_test.cpp` (`StoreBed`, `ledgered()`), loose and packed: the class lasts a restart; a
+       held object written under another class is of both; a received copy is of the classes given, unknown
+       included; a corrupt copy replaced keeps its classes; one found with no record is unknown once any was named;
+       and through the pool.
+   - *Then:* the wire (puts and fetch replies), then placement and repair.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
      a pull asks before it moves bytes.
