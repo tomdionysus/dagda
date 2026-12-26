@@ -57,9 +57,11 @@ the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts
 
 Owed there: the changed calls listed for LDC with the header's fourth revision; the asynchronous write and read confirmed by the run; `Devices::admit_data` with no wait given judged
 (`cache_local`, `retain_data_here` and `Control::put` work on this node only); `Tickets::wait`'s blocking form; the changelog's older "stays" lines; `Control::copies`' "as offer(ids) says".
-**For the header's fourth revision** (`context_v10.h` read whole, on feature/cluster-contract): `Catalogue::unwatch` and `LateDataPort::unwatch` wait for a notice in flight with no
-deadline; `ClassedObjects::read` and `ensure_local` take two deadlines, the parameter and `ReadOptions::deadline`; a hold has no place in it yet; and `check_version` says each version only
-adds to the one before, which dropped forms make untrue: contract 10 must say which versions it serves.
+**The header's fourth revision, begun** (feature/cluster-contract, `git log -1` there; local, not compiled): `unwatch` takes a deadline and says whether a notice still runs;
+`ClassedObjects::read` and `ensure_local` take only `options.deadline`; a deadline counts from the call and must be positive; the hold is `Context::Heads::hold`, on any space opened here;
+version 10 does not serve a host built against an earlier one, as forms are gone (Dagda's proposal: every host is rebuilt for this line; tell LDC with the list).
+Still to do in it: the brought value's founding, formation, version, ballot and `known decided`; "opened with no store" per space and domain; the late and out-of-bounds marks on each
+version of a key; the seven host questions; then `ClassedObjects`' implementation (`dagda/classed_objects.*`) and its tests moved to the one deadline, on the line; one syntax-only compile.
 
 **Step 7, in hand: the tree layer** (branch feature/space-references, build/wt-spacerefs, off feature/cluster-merges `faed18cb9`; the
 tree, census and register reachability files are the same on every branch). `202d84d46`: the contract's fields and three red tests
