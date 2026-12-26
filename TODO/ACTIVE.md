@@ -32,13 +32,16 @@ Collection in bounded pieces, continuously, is a property of step 7 with its own
 **Step 7, holds: a commit's tree and the node's own sweeps written, not compiled or run** (feature/space-references, local; decision
 below, "How a hold is made"). Red `329e5fc84`, code `4d4af0b24`: `ledger/holds.{h,cpp}`, `CollectorOptions::held_here`, `for_commit`'s hold;
 five cases: `LedgerHolds.*` (2), `LedgerCollector.AHeldDataObject...` and `AHeldControlObject...`, `HeadsControlNodeStore.ACommitHoldsEachNode...`.
-Red `0d16fd2ee`, code `bb4d44d78`: `Node::holds()`, the spaces' `HeldNodes` (a merge's nodes too, as it uses the same store); two cases:
-`NodeDeclaredSpaces.WhatARunningOperationHolds...` and `ACommitHoldsItsTree...`. All seven must fail in their red tree.
-**Next, in this order:** (a) red then code for a commit whose own node is gone under its claim (11f's second case; only nodes the
-commit itself put count, by its hold, so a head put back to an old root that another node holds is not refused); (b) the head a hold was
-opened on, kept by the provider as one more standing head (7); (c) what a merge brings that it did not put (11e); (d) a commit's hold
-until it can no longer land, and an object loose, packed or not reached (8, 11d); (e) a member's answer counting its holds, with the
-sooner window; (f) the host's noun in the header's fourth revision; then `run7e.sh` with its trees.
+Red `914e3f2dc`, code `0584b4918`: `Node::holds()`, the spaces' `HeldNodes` (a merge's nodes too, as it uses the same store); two cases:
+`NodeDeclaredSpaces.WhatARunningOperationHolds...` and `ACommitHoldsItsTree...`.
+Red `68b02bc30`, code `b3436d4c5`: a commit or merge whose own node is gone once claimed is made again (`TreeNodeStore::lost`, `NodeGone`);
+two cases: `HeadsReconcile.ACommitWhoseOwnNodeIsGone...` and `AMergeWhoseOwnNodeIsGone...`. All nine must fail in their red trees.
+Decided: only the nodes the commit put are asked after, never all it claims, as a head put back to an old root may name nodes another
+member holds; a merge is made up to three times before the other head is set aside, so a lost node holds up no read.
+**Next, in this order:** (a) the head a hold was
+opened on, kept by the provider as one more standing head (7); (b) what a merge brings that it did not put (11e); (c) a commit's hold
+until it can no longer land, and an object loose, packed or not reached (8, 11d); (d) a member's answer counting its holds, with the
+sooner window; (e) the host's noun in the header's fourth revision; then `run7e.sh` with its trees.
 **Step 7, the declaration: written, not compiled or run** (same branch, local). `57b800a3b` is the red commit (the fields, the fixtures,
 nine cases `HeadsDeclaration.*`), `86e4ec6da` the code: `HeadFields::values_say_references`, the option in `SpaceSpec`,
 `TreeRecordShape::says_all`, `TreeShape::first_unsaid`, `Space::check_declaration` at every place a head is made or admitted.
