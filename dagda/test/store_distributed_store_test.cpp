@@ -2676,5 +2676,61 @@ TEST(StoreDistributedStore, PromptReplicationKeepsAtMost4096Retries) {
   EXPECT_EQ(stats.copies, 0u);
 }
 
+// A replicated write that names its spread waits for that many copies, this node's among
+// them, and not for a majority of the copies kept (cluster design 3.4): with five kept and
+// every peer but one silent, a spread of two is met at two, well inside the deadline.
+TEST(DistributedStore, AReplicatedWriteThatNamesItsSpreadWaitsForThatManyCopies) {
+  dannan::test::Gate held;
+  Cluster cluster;
+  auto& writer = cluster.add("writer", options(5));
+  std::vector<ClusterNode*> peers;
+  for (const char* name : {"one", "two", "three", "four"}) peers.push_back(&cluster.add(name, options(5)));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  dannan::test::GateOpener opener(held);
+  // The first put any peer sees is answered; every later one waits at the gate.
+  auto seen = std::make_shared<std::atomic_size_t>(0);
+  for (auto* peer : peers)
+    peer->interpose([seen, &held](MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+      if (type == message::put_object && seen->fetch_add(1) > 0) held.enter_and_wait();
+      return std::nullopt;
+    });
+
+  const auto data = pattern(32 * 1024, 91);
+  WriteOptions write;
+  write.ack_level = Durability::replicated;
+  write.spread = 2;
+  write.deadline = 5s;
+  const auto started = std::chrono::steady_clock::now();
+  const auto evidence = writer.store().write(object_id(data), data, write);
+  EXPECT_LT(std::chrono::steady_clock::now() - started, 3s);
+  EXPECT_EQ(evidence.sought, 2u);
+  EXPECT_TRUE(evidence.met);
+  EXPECT_EQ(evidence.acknowledged(), 2u);
+  ASSERT_NE(evidence.on(writer.id()), nullptr);
+  EXPECT_EQ(evidence.on(writer.id())->state, ReplicaState::acknowledged);
+}
+
+// A spread is never above the copies kept: a write naming more waits for every copy kept
+// and is met by them.
+TEST(DistributedStore, ASpreadAboveTheCopiesKeptIsTheCopiesKept) {
+  Cluster cluster;
+  auto& writer = cluster.add("writer", options(3));
+  cluster.add("one", options(3));
+  cluster.add("two", options(3));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  const auto data = pattern(32 * 1024, 92);
+  WriteOptions write;
+  write.ack_level = Durability::replicated;
+  write.spread = 9;
+  write.deadline = 20s;
+  const auto evidence = writer.store().write(object_id(data), data, write);
+  EXPECT_EQ(evidence.sought, 3u);
+  EXPECT_TRUE(evidence.met);
+  EXPECT_EQ(evidence.acknowledged(), 3u);
+}
+
 }  // namespace
 }  // namespace dagda::store

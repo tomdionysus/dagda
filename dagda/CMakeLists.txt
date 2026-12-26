@@ -10,6 +10,7 @@
 add_library(dagda SHARED
   version.cpp
   context.cpp
+  classed_objects.cpp
   node.cpp
   agree/durable_store.cpp
   contract/gates.cpp

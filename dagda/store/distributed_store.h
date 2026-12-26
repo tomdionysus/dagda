@@ -187,6 +187,11 @@ struct DAGDA_EXPORT WriteOptions {
   /// When the write answers: the stack's acknowledgement standard (the maintainer, 2026-11-15),
   /// the setting named ack_level in every project.
   Durability ack_level = Durability::replicated;
+  /// At `replicated`, the copies the write waits for, this node's among them: nought, a
+  /// majority of the copies kept; a count, that many, never above the copies kept, so a write
+  /// may answer at fewer than a majority (cluster design 3.4: a class's spread). Read at no
+  /// other level.
+  size_t spread = 0;
   /// Written now, made durable by a later wait() (Macha's put_deferred).
   bool deferred = false;
   /// The call returns by then, whatever is still pending. Zero: none of its own, as
