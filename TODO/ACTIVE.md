@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:16Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:20Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -61,7 +61,17 @@ How `register_reachability.{h,cpp}` is widened, from reading it and its callers:
 - `refer` for one: `collect_nodes`, then `node_children` of each node: DATA to `data`; child nodes and named CONTROL to `control`.
 - `prove` skips the part that needs a map; a peer's author waits for that member's own answer, a new message.
 - The unsaid check walks every leaf: the provider's alone, its answer kept by head; a hit clocks that space's authors at zero.
-Then, in order: forced test 6 (a merge brings a value that cannot say all; not written), `run7c.sh` with its two trees,
+`3aa6ac5c4` turns round one expectation of `LedgerUnionReachability.TheSpacesAloneGoStraightThrough`: it held that the spaces' epoch is
+hidden where there is no owner, which the design now says goes through.
+**`run7c.sh` with `red7c.tar`, `part7c.tar` and `green7c.tar` is on build node C**, not started; it refuses before `run7b.exit`. Expected:
+red7c 8 ran, 7 failed; part7c (no guard) 1 ran, 1 failed on `own` and `replaced`, not on `dropped`; green7c with the suites beside
+it, where `WhatAPeerReplacedGoesHereToo` alone still fails, until the members' answer exists. `build/scratch/t7c` holds the trees unpacked.
+Then, in order: forced test 6, not written: a new case in `node_declared_spaces_test.cpp`, the merge made as in
+`HeadsDeclaration.AMergeKeepsWhatEitherSideDeclared` (`reconciling_spec`, `stamped_mutation`, `neutral_branch` off an already declared
+base, `unsaid_bit`): nothing the space claims is released until the value is rewritten, then what is unnamed goes. With it a
+**gap found in the code**: the design has the space's status name the key, and nothing says it. `says_all` keeps only yes or no;
+keep the key `first_unsaid` answers, and publish it as `merges_past_bound` is (`node.cpp` 968-971, 1624, 1855 and `node.h` 709 on the
+main checkout; `docs/guide/registers.md` 51). Then
 `named_data`/`named_control`, the members' answer, holds, the sooner window, test 12 (the compaction mend inside it).
 
 **Answered to Dannan (20:46Z):** step 7 needs neither the served list nor the founding that keeps older nodes out, and no code here

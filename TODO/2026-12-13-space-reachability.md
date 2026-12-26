@@ -81,7 +81,9 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
     unreferenced in, and an epoch that moved only with the heads would keep a quiet space's garbage for ever. So the spaces' epoch moves
     when the stamp moves and also when a retry window has passed, on the node's time source. What a running commit staged is
     kept by its age (a put renews it, and removal asks for the whole grace) until holds arrive, which keep it by name. That
-    rests on a put of an object already in a pack renewing its age, which is unchecked: test it first, red if it does not.
+    rests on a put of an object already in a pack renewing its age, and it does: `LocalStore::put_impl` appends a touch record with
+    the time (`local_store.cpp` 996-1003), and `AReaffirmedObjectKeepsItsAgeAcrossCompactionAndRestart` and
+    `AgesFollowTheWallClockAndATouch` test it. Still to read, with the holds: whether a tree build puts a node it finds already held.
     Where an owner has an epoch, the owner's stands, as now. As built: the epoch exists while any register or declared space is
     open and the node gave a time source (the pass's); the window is `CollectorOptions::retry_window`; with no space open there is none.
   - **What the stamp counts, and what an unsaid value does (from the code, 2026-12-26).** The stamp, `registers_behind`, the count of
