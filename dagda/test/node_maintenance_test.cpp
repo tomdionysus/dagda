@@ -2536,6 +2536,12 @@ TEST(NodeMaintenance, ACommitBeforeEveryPassStarvesNoGroupBesideAUser) {
   const uint64_t local_before = local_turns;
   a.dagda_node().register_reachability(domain::domain_v1, owner);
   const auto repair_turns = [&] { return a.repair().gates().ran - repair_before; };
+  // The owner moves the time once it is looked at. Until then this does.
+  ASSERT_TRUE(test::wait_until([&] {
+    if (owner.known_generation() > 0) return true;
+    time.advance(RestlessOwner::look);
+    return false;
+  }));
   // Real time only bounds a hang.
   const bool all = test::wait_until(
       [&] { return owner.walks >= 2 * wanted && owner.collector_turns >= wanted && repair_turns() >= wanted && local_turns - local_before >= wanted; }, 60s);
