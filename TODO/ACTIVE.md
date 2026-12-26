@@ -156,6 +156,11 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
     (one field of `WriteOptions`, or the class's figure passed down), met at that many acknowledged, reported
     short at the deadline. With copies 3 and spread 2 it is the same number as today's majority, so the red case
     must use a class where they differ (copies 5, spread 2, three peers held: met today only at 3).
+    Where the change goes (`store/distributed_store.cpp` on the base): the write's level is fixed at 1162, the
+    acknowledgements sought are set at 1417 (and 4263, 4362, 4424, 4529, 4536 for the deferred and status paths),
+    and `met` is judged in the ticket's `evidence_locked` (340-360 on). Not yet read through; no code written.
+    Its branch, when written: `feature/write-level` off `feature/cluster-base`, in its own worktree, after the
+    base's first build says the base is sound.
   - **Macha's MA1 point 3 read and written** into Dagda's half ("Found-over: the revert, and what a released
     Dagda does with files it does not know"): 0.5.0 ignores unknown names at the top of the state directory and
     of a marked storage directory; it refuses a layout that is not v19. So the binding and mark files go at those
