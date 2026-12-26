@@ -304,10 +304,13 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
       // from the node's pool, to which Dannan gives it back once it is written.
       const auto pool = _context.buffers();
       Bytes payload;
+      // Asked before the bytes are read: a class named since is said by its own writer.
+      const auto classes = _data.copy_classes(id);
+      const uint64_t beside = 36 + (message::says_classes(classes) ? message::classes_overhead : 0);
       const auto size = _data.get_into(id, [&](uint64_t wanted) {
-        if (payload.capacity() < 36 + wanted) {
+        if (payload.capacity() < beside + wanted) {
           pool->give(std::move(payload));
-          payload = pool->take(36 + wanted);
+          payload = pool->take(beside + wanted);
         }
         return message::object_room(payload, id, wanted);
       });
@@ -319,6 +322,7 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
         // The status is the answer; the code says as well whether this node owes the object.
         return Handled::failed(404, _claims.retained(contract::RetentionClass::data, id) ? message::not_found_claimed : "not_found", "object not found");
       }
+      message::append_classes(payload, classes);
       _activity.note(frame, *size);
       return reply(message::object_reply, std::move(payload));
     }
@@ -338,9 +342,12 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
       timing("admitted", 0);
       // Each object read and opened in the reply itself, which holds an extent at most
       // (a put refuses more): no buffer of an object's size besides.
-      Bytes payload = _context.buffers()->take(4 + 5 * ids.size() + extent);
+      Bytes payload = _context.buffers()->take(4 + 5 * ids.size() + extent + message::classes_overhead);
       message::fetched_count(payload, static_cast<uint32_t>(ids.size()));
       uint64_t sent = 0;
+      // What was said of classes, which counts towards the extent as the bytes do.
+      uint64_t said = 0;
+      Bytes says;
       bool full = false;
       for (size_t i = 0; i < ids.size(); ++i) {
         if (full) {
@@ -353,7 +360,11 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
           message::fetched_answer(payload, every_backend && _data.every_backend_online() ? message::Fetched::absent : message::Fetched::unavailable);
           continue;
         }
-        if (sent && sent + _data.payload_size(ids[i]) > extent) {
+        // Asked before the bytes are read, as get_object does.
+        const auto classes = _data.copy_classes(ids[i]);
+        says.clear();
+        message::append_classes(says, classes);
+        if (sent && sent + said + says.size() + _data.payload_size(ids[i]) > extent) {
           full = true;
           message::fetched_answer(payload, message::Fetched::left);
           continue;
@@ -365,7 +376,9 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
           message::fetched_answer(payload, message::Fetched::unavailable);
           continue;
         }
+        message::fetched_classes(payload, mark, classes);
         sent += *size;
+        said += says.size();
       }
       admitted.reset();
       _activity.note(frame, sent);
@@ -528,16 +541,18 @@ Handled StorageServer::handle_put(const dannan::membership::NodeRecord& peer, Fr
     if (!admitted) return refused_after_wait(asked);
     _activity.note(frame, object.data.size());
     if (!_data.has(object.id)) _context.events().notify(_storage_event);
+    // A sender that says nothing wrote it under its stored kind's class.
+    const auto classes = object.classes.value_or(ledger::PutClasses::written(""));
     if (type == message::put_object_deferred) {
       // Bound to this process and the backend incarnation that took it: a
       // later barrier for a covered generation waits on nothing.
-      const auto ticket = bytes.empty() ? _data.put_deferred(object.id, object.data) : _data.put_deferred_in_place(object.id, bytes);
+      const auto ticket = bytes.empty() ? _data.put_deferred(object.id, object.data, classes) : _data.put_deferred_in_place(object.id, bytes, classes);
       if (!ticket) return Handled::failed(507, "storage_full", "storage limit reached");
       if (_offers) _offers->arrived(object.id);
       advertise();
       return reply(dannan::net::message::ok, message::encode_ticket(*ticket));
     }
-    if (!(bytes.empty() ? _data.put(object.id, object.data) : _data.put_in_place(object.id, bytes)))
+    if (!(bytes.empty() ? _data.put(object.id, object.data, classes) : _data.put_in_place(object.id, bytes, classes)))
       return Handled::failed(507, "storage_full", "storage limit reached");
     if (_offers) _offers->arrived(object.id);
     advertise();
