@@ -51,11 +51,13 @@ and `NeutralRef::control` in the tree fixture. Not compiled or run; no provider 
 nature in red. `what_a_tree_space_claimed_stays` (`node_maintenance_test.cpp` 1102) must stay green: it is the undeclared case.
 How `register_reachability.{h,cpp}` is widened, from reading it and its callers:
 - `Open` holds no map for a declared space. `open`, `stamp`, `registers_behind`, the count of open spaces and `by_claims`
-  (`node.cpp` 914-922) count each space whose every usable head has `values_say_references` and holds no unsaid value. Any other
+  (`node.cpp` 914-922) count each space whose every usable head has `values_say_references`: the flag alone, no walk. Any other
   tree space stays in `listed_elsewhere`. Check whether node-local spaces are among `Spaces::exchanges()`.
+- **Before any CONTROL epoch:** with no owner, CONTROL removed only where a claim was released here, as DATA is; otherwise the sweep
+  takes a host's own puts and undeclared spaces' CONTROL. Its forced test first (in the design).
 - `refer` for one: `collect_nodes`, then `node_children` of each node: DATA to `data`; child nodes and named CONTROL to `control`.
 - `prove` skips the part that needs a map; a peer's author waits for that member's own answer, a new message.
-- The unsaid check walks every leaf: keep its answer by root, or put it with `named_data`/`named_control`.
+- The unsaid check walks every leaf: the provider's alone, its answer kept by head; a hit clocks that space's authors at zero.
 Then, in order: forced test 6 (a merge brings a value that cannot say all; not written), `run7c.sh` with its two trees,
 `named_data`/`named_control`, the members' answer, holds, the sooner window, test 12 (the compaction mend inside it).
 
