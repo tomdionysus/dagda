@@ -21,7 +21,7 @@ struct TrieUnion::Node {
   std::vector<std::shared_ptr<const Node>> below;
 };
 
-TrieUnion::TrieUnion(std::vector<ObjectTrie::Snapshot> parts, const TrieUnion* hint) : _parts(std::move(parts)) {
+TrieUnion::TrieUnion(std::vector<ObjectTrie::Snapshot> parts, const TrieUnion* hint, Join join) : _parts(std::move(parts)), _join(std::move(join)) {
   std::vector<ObjectTrie::Summary> inputs;
   inputs.reserve(_parts.size());
   for (const auto& part : _parts) inputs.push_back({part.size(), part.root_hash()});

@@ -4460,6 +4460,33 @@ TEST(StoreRepair, ACopyPromotedFromTheCacheDoesNotLoseThatItHadAClass) {
   }
 }
 
+// Two holders that were each told a different class of one object: each learns the other's from its
+// own survey, of an object nothing refers to as well, and one whose record lost its classes learns
+// them again. Their held tries are then one, so later surveys have nothing to say of it.
+TEST(StoreRepair, TheSurveyTeachesEachHolderTheOthersClasses) {
+  using ledger::PutClasses;
+  ClassedElsewhere c(3, 159);
+  const auto put = [&](const ObjectId& id, const PutClasses& classes) { return c.joiner.data().put(id, *c.holder.data().get(id), classes); };
+  ASSERT_TRUE(put(c.live[0], PutClasses::written("two")));
+  ASSERT_TRUE(put(c.live[1], PutClasses::written("two")));
+  ASSERT_TRUE(put(c.live[2], PutClasses::copied({.unknown = true, .stored_kind = false, .names = {}})));
+  auto provider = referring_to({c.live[0], c.live[2]});
+  for (auto* node : {&c.holder, &c.joiner}) node->publish_inventory(provider);
+  const auto agree = [&] { return c.holder.data().held_view().identity.hash == c.joiner.data().held_view().identity.hash; };
+  ASSERT_FALSE(agree());
+  EXPECT_TRUE(wait_until([&] {
+    for (auto* node : {&c.holder, &c.joiner}) (void)node->availability().refresh();
+    return agree();
+  }));
+  const ledger::HeldClasses both{.unknown = false, .stored_kind = false, .names = {"one", "two"}};
+  for (auto* node : {&c.holder, &c.joiner}) {
+    SCOPED_TRACE(node->name());
+    EXPECT_EQ(node->data().copy_classes(c.live[0]).classes, both);
+    EXPECT_EQ(node->data().copy_classes(c.live[1]).classes, both);
+    EXPECT_EQ(node->data().copy_classes(c.live[2]).classes, c.one);
+  }
+}
+
 // A node down while writes land, then back: the survey finds what it lacks
 // by diffing held tries, and repair brings it every object, with no probe
 // and no walk of any store.

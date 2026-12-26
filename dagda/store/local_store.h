@@ -328,6 +328,10 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   /// The classes the object was written under, from the held ledger: nothing for one
   /// not held, without a ledger, or before its seed. Waits as the ledger does.
   std::optional<ledger::HeldClasses> classes(const ObjectId&) const;
+  /// Records what other holders say of objects' classes (HeldLedger::learn) and returns once that is
+  /// durable; what says nothing new writes nothing. Of an object not held, and without a ledger or
+  /// before its seed, nothing. Throws as the ledger's flush does. Waits on the state device.
+  void learn_classes(std::span<const ledger::ObjectClasses> learnt) DANNAN_EXCLUDES(_mutex);
   /// Whether its ledger ever named a class (HeldLedger::names_classes); false without one.
   bool names_classes() const noexcept { return _ledger && _ledger->names_classes(); }
   /// A member's copy reads back and opens to its id. A blind store's is a

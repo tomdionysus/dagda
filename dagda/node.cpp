@@ -571,7 +571,8 @@ void Node::open() {
   step("open availability");
   auto availability = _options.availability;
   if (!availability.time) availability.time = _options.maintenance.time;
-  _availability = std::make_unique<store::AvailabilityService>(_context, *_ledger, availability);
+  _availability = std::make_unique<store::AvailabilityService>(
+      _context, *_ledger, [this](std::span<const ledger::ObjectClasses> learnt) { _data->learn_classes(learnt); }, availability);
 
   step("open repair");
   auto repair = _options.repair;

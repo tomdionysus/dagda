@@ -41,6 +41,14 @@ struct DAGDA_EXPORT HeldClasses {
   bool operator==(const HeldClasses&) const = default;
 };
 
+/// An object and what a holder of it says of its classes.
+struct DAGDA_EXPORT ObjectClasses {
+  /// The object.
+  ObjectId id;
+  /// What is said.
+  HeldClasses classes;
+};
+
 /// What a put says of its object's classes.
 struct DAGDA_EXPORT PutClasses {
   /// Who says it.
@@ -119,8 +127,21 @@ class DAGDA_EXPORT HeldLedger {
   void record_put(const ObjectId& id, const PutClasses& classes, bool anew);
   /// Throws std::invalid_argument when a name in `classes` is longer than max_class_name.
   static void check(const PutClasses& classes);
-  /// Queues what another holder says of the object's classes: added to those recorded here, and
-  /// no longer unknown when the holder knows them. Nothing for an object not held when it is
+  /// The classes a held record's value says. One this version cannot read, or one that names none
+  /// at all, is of an object of unknown class.
+  static HeldClasses classes_of(const Bytes& value);
+  /// The value that records them: the same bytes at every holder of the same classes. They are
+  /// within max_classes and max_class_name.
+  static Bytes value_of(const HeldClasses& classes);
+  /// What two holders' records of one object say together, the same whichever is given first: every
+  /// class either names, the first max_classes of them in order, and unknown when neither knows, or
+  /// when one was left out, now or before (an unknown record with max_classes names). Joined again
+  /// with either it is unchanged, so holders that learn from each other come to agree.
+  static HeldClasses join(const HeldClasses& a, const HeldClasses& b);
+  /// join() of two records' values, as a value: a TrieUnion's Join for held tries.
+  static Bytes join_values(const Bytes& a, const Bytes& b);
+  /// Queues what another holder says of the object's classes: joined (join()) to those recorded
+  /// here. Nothing for an object not held when it is
   /// installed. As record() otherwise. Throws std::invalid_argument, queueing nothing, for a name
   /// longer than max_class_name.
   void learn(const ObjectId& id, const HeldClasses& classes);

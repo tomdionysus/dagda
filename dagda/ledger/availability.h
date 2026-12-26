@@ -19,6 +19,7 @@
 #include "dagda/contract/id_lookup.h"
 #include "dagda/contract/stopping.h"
 #include "dagda/export.h"
+#include "dagda/ledger/held_ledger.h"
 #include "dagda/ledger/trie_diff.h"
 #include "dagda/ledger/trie_union.h"
 #include "dannan/identity/node_id.h"
@@ -96,9 +97,14 @@ struct DAGDA_EXPORT PeerHolds {
 // order; a source that fails is not asked again in this survey. `pause`, if
 // given, is called between rounds. `diff` bounds each peer's diff: a peer past
 // its budget, or answering outside what was asked, fails as one that could not answer.
+//
+// `learn`, if given, is called for each object held here and by the peer, referenced or not, whose
+// classes (HeldLedger::join) the peer's record adds to: with what the peer says. It is called as the
+// diff finds them, so also for a peer that fails after; what it said stands.
 DAGDA_EXPORT AvailabilitySurvey survey_by_diff(const std::shared_ptr<const TrieUnion>& mine, const std::vector<ObjectId>& missing_here,
                                                const contract::IdLookup& referenced, std::span<TrieSource* const> sources, std::vector<PeerDiff>& peers,
-                                               const std::function<void()>& pause = {}, const TrieDiffOptions& diff = {});
+                                               const std::function<void()>& pause = {}, const TrieDiffOptions& diff = {},
+                                               const std::function<void(const ObjectId&, const HeldClasses&)>& learn = {});
 
 // For a survey some peer could not finish: what `last` found held by no
 // reachable node stays so in `next`, less what this node now holds, and is no

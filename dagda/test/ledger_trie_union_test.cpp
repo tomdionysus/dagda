@@ -17,6 +17,7 @@
 #include <random>
 #include <vector>
 
+#include "dagda/ledger/held_ledger.h"
 #include "dagda/ledger/object_trie.h"
 #include "dagda/ledger/trie_diff.h"
 #include "dagda/ledger/trie_union.h"
@@ -113,6 +114,90 @@ TEST_F(LedgerTrieUnion, ReadsAsOneTrieOfTheirRecords) {
       check(std::make_shared<const TrieUnion>(snapshots(), first.get()));
       check(std::make_shared<const TrieUnion>(snapshots()));
     }
+}
+
+// Disks that hold one object under different classes: with the held records' Join the union reads as
+// one trie whose records name them all, in whatever order the disks come, and one made from the last
+// reads as one made afresh.
+TEST_F(LedgerTrieUnion, JoinsWhatItsPartsSayOfOneObject) {
+  std::mt19937_64 random(27);
+  const auto one = HeldLedger::value_of({.unknown = false, .stored_kind = false, .names = {"one"}});
+  const auto two = HeldLedger::value_of({.unknown = false, .stored_kind = false, .names = {"two"}});
+  const auto both = HeldLedger::value_of({.unknown = false, .stored_kind = false, .names = {"one", "two"}});
+  const auto unknown = HeldLedger::value_of({.unknown = true, .stored_kind = false, .names = {}});
+  for (const size_t size : {size_t{40}, size_t{3000}}) {
+    SCOPED_TRACE(size);
+    std::map<ObjectId, Bytes> first;
+    std::map<ObjectId, Bytes> second;
+    std::map<ObjectId, Bytes> all;
+    std::vector<ObjectId> shared;
+    for (size_t i = 0; i < size; ++i) {
+      const auto id = clustered_id(random);
+      if (all.contains(id)) continue;
+      switch (i % 5) {
+        case 0:
+          first.emplace(id, one);
+          second.emplace(id, two);
+          all.emplace(id, both);
+          shared.push_back(id);
+          break;
+        case 1:
+          first.emplace(id, unknown);
+          second.emplace(id, two);
+          all.emplace(id, two);
+          break;
+        case 2:
+          first.emplace(id, one);
+          second.emplace(id, one);
+          all.emplace(id, one);
+          break;
+        case 3:
+          first.emplace(id, one);
+          all.emplace(id, one);
+          break;
+        default:
+          second.emplace(id, two);
+          all.emplace(id, two);
+      }
+    }
+    dannan::test::TempDir dir;
+    const auto a = trie_of(files(), dir.path() / "a", first, random);
+    const auto b = trie_of(files(), dir.path() / "b", second, random);
+    const auto union_of = [&](const std::unique_ptr<ObjectTrie>& left, const std::unique_ptr<ObjectTrie>& right, const TrieUnion* hint) {
+      return std::make_shared<const TrieUnion>(std::vector{left->snapshot(), right->snapshot()}, hint, &HeldLedger::join_values);
+    };
+    const auto check = [&](const std::shared_ptr<const TrieUnion>& merged) {
+      dannan::test::TempDir whole_dir;
+      const auto whole = trie_of(files(), whole_dir.path(), all, random);
+      const auto expected = whole->snapshot();
+      EXPECT_TRUE(merged->root() == (ObjectTrie::Summary{expected.size(), expected.root_hash()}));
+      std::vector<ObjectTrie::Prefix> prefixes{ObjectTrie::Prefix{}};
+      for (uint8_t length = 1; length <= 4; ++length) prefixes.push_back(prefix_of(shared.front(), length));
+      EXPECT_TRUE(merged->children(prefixes) == expected.children(prefixes));
+      EXPECT_TRUE(merged->records(prefixes) == expected.records(prefixes));
+      size_t wrong = 0;
+      for (const auto& [id, value] : all) wrong += merged->get(id) == std::optional(value) ? 0 : 1;
+      EXPECT_EQ(wrong, 0u);
+      SnapshotSource left(expected);
+      UnionSource right(merged);
+      size_t differences = 0;
+      diff_tries(left, right, [&](const TrieDifference&) { ++differences; });
+      EXPECT_EQ(differences, 0u);
+    };
+    const auto made = union_of(a, b, nullptr);
+    check(made);
+    check(union_of(b, a, nullptr));
+
+    // One disk learns what the other says of one object: the union is as it was.
+    a->apply(std::vector<ObjectTrie::Change>{{shared.front(), both}});
+    const auto again = union_of(a, b, made.get());
+    check(again);
+    // And a class the union did not have.
+    const auto three = HeldLedger::value_of({.unknown = false, .stored_kind = true, .names = {"three"}});
+    a->apply(std::vector<ObjectTrie::Change>{{shared.back(), three}});
+    all[shared.back()] = HeldLedger::value_of({.unknown = false, .stored_kind = true, .names = {"three", "two"}});
+    check(union_of(a, b, again.get()));
+  }
 }
 
 }  // namespace

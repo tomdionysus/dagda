@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -21,7 +22,8 @@ namespace dagda::ledger {
 
 // Several tries' records read as one trie (requirement L5: a node's held
 // trie is the union of its disks'): each id once, with the value of the
-// first part that holds it. Its summaries are those one trie over the same
+// first part that holds it, or, given a Join, what the Join makes of every
+// value its parts have for it. Its summaries are those one trie over the same
 // records would have, so it diffs against any trie.
 //
 // A subtree only one part holds, or that every part holding it holds alike,
@@ -34,7 +36,12 @@ namespace dagda::ledger {
 // while it is made and when asked about a subtree several parts share.
 class DAGDA_EXPORT TrieUnion {
  public:
-  explicit TrieUnion(std::vector<ObjectTrie::Snapshot> parts, const TrieUnion* hint = nullptr);
+  /// One value from two parts' for the same id. The same for either order, and for a value with
+  /// itself that value: a subtree the parts hold alike is taken as it is. Called while the union is
+  /// made and when it is asked, by any thread.
+  using Join = std::function<Bytes(const Bytes&, const Bytes&)>;
+  /// The union of `parts`; `hint`, one made before with the same Join. No Join: the first part's.
+  explicit TrieUnion(std::vector<ObjectTrie::Snapshot> parts, const TrieUnion* hint = nullptr, Join join = {});
 
   ObjectTrie::Summary root() const noexcept;
   uint64_t size() const noexcept { return root().count; }
@@ -52,6 +59,7 @@ class DAGDA_EXPORT TrieUnion {
   std::vector<ObjectTrie::Record> merged_records(const ObjectTrie::Prefix&, uint64_t most) const;
 
   std::vector<ObjectTrie::Snapshot> _parts;
+  Join _join;
   std::shared_ptr<const Node> _root;
 };
 

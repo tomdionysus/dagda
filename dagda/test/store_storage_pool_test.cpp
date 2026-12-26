@@ -1094,4 +1094,54 @@ TEST(StoreStoragePool, ACopySentSaysItsClasses) {
 }
 
 }  // namespace
+// Two disks hold one object, each under its own class: the node holds it under both, and says so to
+// a peer that asks its held trie. What another holder says is recorded on each of the disks that
+// hold the object, once, and says nothing of an object no disk holds.
+TEST(StoreStoragePool, EveryDiskThatHoldsAnObjectLearnsItsClasses) {
+  using ledger::HeldClasses;
+  using ledger::HeldLedger;
+  using ledger::ObjectClasses;
+  using ledger::PutClasses;
+  StoreBed bed;
+  const auto state = bed.dir.path() / "state";
+  const auto first = bed.dir.path() / "first";
+  const auto second = bed.dir.path() / "second";
+  std::filesystem::create_directories(first);
+  std::filesystem::create_directories(second);
+  const auto node = NodeId::random();
+  const auto data = pattern(4096, 1);
+  const auto id = object_id(data);
+  const auto elsewhere = object_id(pattern(4097, 2));
+  const auto of = [](std::set<std::string> names) { return HeldClasses{.unknown = false, .stored_kind = false, .names = std::move(names)}; };
+  const auto seeded = [](const StoragePool& pool) { return test::wait_until([&] { return pool.held_view().identity.complete; }); };
+  for (const auto& [disk, name] : {std::pair{first, "one"}, std::pair{second, "two"}}) {
+    auto pool = bed.pool(state, {{disk, 64 * mib}}, 500ms, node);
+    ASSERT_TRUE(seeded(*pool));
+    ASSERT_TRUE(pool->put(id, data, PutClasses::written(name)));
+  }
+  {
+    auto pool = bed.pool(state, {{first, 64 * mib}, {second, 64 * mib}}, 500ms, node);
+    ASSERT_EQ(pool->online_backends(), 2u);
+    ASSERT_TRUE(seeded(*pool));
+    EXPECT_EQ(pool->classes(id), std::optional(of({"one", "two"})));
+    EXPECT_EQ(pool->held_view().trie->get(id), std::optional(HeldLedger::value_of(of({"one", "two"}))));
+
+    const std::vector<ObjectClasses> learnt{{id, of({"three"})}, {elsewhere, of({"three"})}};
+    pool->learn_classes(learnt);
+    const auto after = pool->held_view();
+    EXPECT_EQ(after.trie->get(id), std::optional(HeldLedger::value_of(of({"one", "three", "two"}))));
+    EXPECT_FALSE(pool->has(elsewhere));
+    EXPECT_FALSE(after.held(elsewhere));
+    pool->learn_classes(learnt);
+    EXPECT_EQ(pool->held_view().identity.hash, after.identity.hash);
+    EXPECT_EQ(pool->held_view().identity.removals, after.identity.removals);
+  }
+  for (const auto& [disk, name] : {std::pair{first, "one"}, std::pair{second, "two"}}) {
+    SCOPED_TRACE(name);
+    auto pool = bed.pool(state, {{disk, 64 * mib}}, 500ms, node);
+    ASSERT_TRUE(seeded(*pool));
+    EXPECT_EQ(pool->classes(id), std::optional(of({name, "three"})));
+  }
+}
+
 }  // namespace dagda::store

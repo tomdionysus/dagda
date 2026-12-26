@@ -822,6 +822,8 @@ ledger::PutClasses StoragePool::copy_classes(const ObjectId& id) const {
   return ledger::PutClasses::copied({.unknown = any_class, .stored_kind = !any_class, .names = {}});
 }
 
+void StoragePool::learn_classes(std::span<const ledger::ObjectClasses>) {}
+
 uint64_t StoragePool::payload_size(const ObjectId& id) const {
   for (const auto& backend : ranked(id)) {
     std::shared_ptr<LocalStore> store;

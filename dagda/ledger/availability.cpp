@@ -56,7 +56,7 @@ void keep_unavailable(AvailabilitySurvey& next, const AvailabilitySurvey& last, 
 
 AvailabilitySurvey survey_by_diff(const std::shared_ptr<const TrieUnion>& mine, const std::vector<ObjectId>& missing_here, const contract::IdLookup& referenced,
                                   std::span<TrieSource* const> sources, std::vector<PeerDiff>& peers, const std::function<void()>& pause,
-                                  const TrieDiffOptions& diff) {
+                                  const TrieDiffOptions& diff, const std::function<void(const ObjectId&, const HeldClasses&)>&) {
   AvailabilitySurvey survey;
   std::vector<ObjectId> held_elsewhere;
   peers.assign(sources.size(), {});

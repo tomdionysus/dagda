@@ -155,6 +155,19 @@ void HeldLedger::check(const PutClasses& classes) {
   for (const auto& name : classes.classes.names) check_name(name);
 }
 
+HeldClasses HeldLedger::classes_of(const Bytes& value) { return decode_classes(value); }
+
+Bytes HeldLedger::value_of(const HeldClasses& classes) { return encode_classes(classes); }
+
+HeldClasses HeldLedger::join(const HeldClasses& a, const HeldClasses& b) {
+  auto out = a;
+  if (!b.unknown) out.unknown = false;
+  add_classes(out, b);
+  return out;
+}
+
+Bytes HeldLedger::join_values(const Bytes& a, const Bytes&) { return a; }
+
 void HeldLedger::learn(const ObjectId& id, const HeldClasses& classes) {
   for (const auto& name : classes.names) check_name(name);
   Lock lock(_queue_mutex);

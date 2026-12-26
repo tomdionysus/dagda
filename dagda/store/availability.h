@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -85,6 +86,10 @@ struct DAGDA_EXPORT AvailabilitySnapshot {
 /// answer. What the inventory or this node's holdings changed, or a peer's
 /// storage growing while something is missing, waits for the duty share. A
 /// gain alone asks nobody: what this node gained was already available.
+/// The same diffs say where a peer's record of an object both hold names classes this node's does
+/// not, or knows them where this node's does not: those it hands to `learn`, so holders come to
+/// agree, each by its own surveys. It is no change that asks the peers again.
+///
 /// Nothing is surveyed while a disk is being seeded or before the first
 /// inventory.
 ///
@@ -99,9 +104,14 @@ class DAGDA_EXPORT AvailabilityService {
   /// By peer, what it held.
   using Holds = std::shared_ptr<const ledger::PeerHolds>;
 
+  /// Records what other holders say of the classes of objects held here (StoragePool::learn_classes).
+  using LearnClasses = std::function<void(std::span<const ledger::ObjectClasses>)>;
+  /// The most objects one call of it is given.
+  static constexpr size_t learn_batch = 256;
+
   /// `ledger` supplies the inventory and this node's held view; both outlive
-  /// the service.
-  AvailabilityService(dannan::Context& context, const contract::ObjectLedger& ledger, AvailabilityOptions options = {});
+  /// the service. `learn` is called within refresh(), and may wait on the state device.
+  AvailabilityService(dannan::Context& context, const contract::ObjectLedger& ledger, LearnClasses learn, AvailabilityOptions options = {});
   /// Not copied: it is one node's.
   AvailabilityService(const AvailabilityService&) = delete;
   /// Not assigned.
@@ -138,6 +148,7 @@ class DAGDA_EXPORT AvailabilityService {
  private:
   dannan::Context& _context;
   const contract::ObjectLedger& _ledger;
+  const LearnClasses _learn;
   const AvailabilityOptions _options;
   const dannan::contract::TimeSource& _time;
   const dannan::status::ScopedLogger _logger;

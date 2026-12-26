@@ -421,6 +421,74 @@ TEST_F(LedgerHeldLedger, AClassNamedBeforeASeedThatNeverEndedIsUnknown) {
   EXPECT_EQ(ledger.classes(named), (HeldClasses{.unknown = true, .stored_kind = false, .names = {}}));
 }
 
+// The first `count` of the names class-100, class-101 and on, from `from`.
+HeldClasses numbered(size_t from, size_t count, bool unknown) {
+  HeldClasses out{.unknown = unknown, .stored_kind = false, .names = {}};
+  for (size_t i = 0; i < count; ++i) out.names.insert("class-" + std::to_string(100 + from + i));
+  return out;
+}
+
+// Two holders that learn from each other end with one record, whichever asked first, and then have
+// nothing more to say.
+TEST_F(LedgerHeldLedger, HoldersThatJoinTheirClassesAgree) {
+  constexpr auto most = HeldLedger::max_classes;
+  const HeldClasses not_known{.unknown = true, .stored_kind = false, .names = {}};
+  const std::vector<HeldClasses> all{
+      of_stored_kind(),
+      named({"archive"}),
+      named({"cache"}),
+      HeldClasses{.unknown = false, .stored_kind = true, .names = {"cache"}},
+      not_known,
+      HeldClasses{.unknown = true, .stored_kind = false, .names = {"archive"}},
+      numbered(0, most, false),
+      numbered(0, most, true),
+      numbered(1, most, false),
+      numbered(20, most, false),
+      numbered(3, most - 1, true),
+  };
+  for (size_t i = 0; i < all.size(); ++i)
+    for (size_t j = 0; j < all.size(); ++j) {
+      SCOPED_TRACE(std::to_string(i) + " and " + std::to_string(j));
+      const auto joined = HeldLedger::join(all[i], all[j]);
+      EXPECT_EQ(joined, HeldLedger::join(all[j], all[i]));
+      EXPECT_EQ(HeldLedger::join(joined, all[i]), joined);
+      EXPECT_EQ(HeldLedger::join(all[j], joined), joined);
+      EXPECT_LE(joined.names.size(), most);
+      const auto value = HeldLedger::join_values(HeldLedger::value_of(all[i]), HeldLedger::value_of(all[j]));
+      EXPECT_EQ(value, HeldLedger::value_of(joined));
+      EXPECT_EQ(HeldLedger::classes_of(value), joined);
+    }
+  EXPECT_EQ(HeldLedger::join(named({"archive"}), of_stored_kind()), (HeldClasses{.unknown = false, .stored_kind = true, .names = {"archive"}}));
+  EXPECT_EQ(HeldLedger::join(not_known, named({"archive"})), named({"archive"}));
+  EXPECT_EQ(HeldLedger::join(not_known, not_known), not_known);
+  // One more than a record names: the first in order, and that there may be others.
+  EXPECT_EQ(HeldLedger::join(numbered(1, most, false), numbered(0, 1, false)), numbered(0, most, true));
+  // A value nobody here can read, and a record that names no class at all, say nothing.
+  for (const auto& says_nothing : {Bytes{1, 2, 3}, Bytes{}, HeldLedger::value_of(HeldClasses{})}) {
+    EXPECT_EQ(HeldLedger::classes_of(says_nothing), not_known);
+    EXPECT_EQ(HeldLedger::join_values(says_nothing, HeldLedger::value_of(named({"archive"}))), HeldLedger::value_of(named({"archive"})));
+  }
+}
+
+// A record that left a class out for want of room stays unknown when a holder that knows its own
+// classes is heard: that one does not say which was left out.
+TEST_F(LedgerHeldLedger, AClassLeftOutIsNotForgottenWhenAnotherHolderIsHeard) {
+  dannan::test::TempDir dir;
+  HeldLedger ledger(dir.path(), key_of(16), small_options(), quiet_logger(), files());
+  ledger.seed([] { return std::vector<ObjectId>{}; });
+  std::mt19937_64 random(26);
+  const auto id = id_of(random);
+  for (const auto& name : numbered(0, HeldLedger::max_classes + 1, false).names) ledger.record_written(id, name);
+  ledger.flush();
+  ASSERT_EQ(ledger.classes(id), std::optional(numbered(0, HeldLedger::max_classes, true)));
+  ledger.learn(id, numbered(0, 1, false));
+  ledger.flush();
+  EXPECT_EQ(ledger.classes(id), std::optional(numbered(0, HeldLedger::max_classes, true)));
+  ledger.record_put(id, PutClasses::copied(numbered(1, 1, false)), false);
+  ledger.flush();
+  EXPECT_EQ(ledger.classes(id), std::optional(numbered(0, HeldLedger::max_classes, true)));
+}
+
 // A put of an object held already, under a class it has, writes nothing.
 TEST_F(LedgerHeldLedger, ARepeatedPutWritesNothing) {
   dannan::test::TempDir dir;

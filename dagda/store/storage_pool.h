@@ -235,14 +235,18 @@ class DAGDA_EXPORT StoragePool final : public contract::ObjectStore {
   /// takes it (LocalStore::put_sealed); either role. Throws
   /// std::invalid_argument for a record whose sizes disagree.
   bool put_sealed(const ObjectId& id, const LocalStore::SealedObject& sealed, const ledger::PutClasses& classes = {});
-  /// The classes the object was written under, from every online backend that holds it: all they
-  /// name, and unknown only when none of them knows. Nothing when none can say
+  /// The classes the object was written under, from every online backend that holds it, joined
+  /// (HeldLedger::join). Nothing when none can say
   /// (LocalStore::classes).
   std::optional<ledger::HeldClasses> classes(const ObjectId& id) const;
   /// What a copy sent of an object held here says of its classes. Where classes() cannot say (a ledger
   /// not yet seeded, a file not yet recorded): of unknown class if an online backend's ledger ever
   /// named one, else of its stored kind's, as every object then is. Waits as classes() does.
   ledger::PutClasses copy_classes(const ObjectId& id) const;
+  /// Records what other holders say of objects' classes on every online backend that holds them
+  /// (LocalStore::learn_classes). A backend that cannot is logged and passed over: the next survey
+  /// says it again. Waits on the state device.
+  void learn_classes(std::span<const ledger::ObjectClasses> learnt);
   /// The record as held, unopened, from the first online backend holding it.
   /// Either role.
   std::optional<LocalStore::SealedObject> get_sealed(const ObjectId& id) const;
@@ -281,7 +285,8 @@ class DAGDA_EXPORT StoragePool final : public contract::ObjectStore {
   std::optional<uint64_t> get_into(const ObjectId& id, const LocalStore::Destination& into) const;
   /// Whether an online backend holds the object (LocalStore::has).
   bool has(const ObjectId& id) const override;
-  /// The union of every online backend's held trie, its identity the union's
+  /// The union of every online backend's held trie, an object several hold of the
+  /// classes they name between them (HeldLedger::join_values), its identity the union's
   /// root; incomplete while an online backend is being seeded. The removals
   /// never fall, even as disks go and return.
   contract::HeldView held_view() const override;

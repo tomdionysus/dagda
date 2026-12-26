@@ -103,9 +103,10 @@ class RemoteTrie final : public ledger::TrieSource {
 
 }  // namespace
 
-AvailabilityService::AvailabilityService(dannan::Context& context, const contract::ObjectLedger& ledger, AvailabilityOptions options)
+AvailabilityService::AvailabilityService(dannan::Context& context, const contract::ObjectLedger& ledger, LearnClasses learn, AvailabilityOptions options)
     : _context(context),
       _ledger(ledger),
+      _learn(std::move(learn)),
       _options(options),
       _time(options.time ? *options.time : context.time().source()),
       _logger(context.logger("dagda.availability")) {}

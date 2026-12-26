@@ -683,8 +683,12 @@ TEST(ContextClassedObjects, ACopyThatMovesBetweenMembersDuringTheReadIsFound) {
     return [&, asked](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
       if (seen != store::message::get_object) return std::nullopt;
       const auto turn = asked->fetch_add(1);
-      if (turn <= 1) EXPECT_TRUE(other.data().put(id, data));
-      if (turn == 1) EXPECT_TRUE(self.data().remove(id));
+      if (turn <= 1) {
+        EXPECT_TRUE(other.data().put(id, data));
+      }
+      if (turn == 1) {
+        EXPECT_TRUE(self.data().remove(id));
+      }
       return std::nullopt;
     };
   };
