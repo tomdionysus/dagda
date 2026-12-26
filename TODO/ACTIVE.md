@@ -15,10 +15,10 @@ Questions go to LDC in batches; every tag, bump or announcement waits for fresh 
 **The maintainer's answers (through LDC, 2026-12-26):** "Keep one release": no forge-only release, the forge waits for the whole
 line, so nothing is paused. "Keep the wait": 0.9.0 still waits for Dannan's shares (g5), or the design that replaced them.
 **Order now:** (1) build node C's run (below); (2) the claims proof: DONE by reading, `2026-12-13-space-reachability.md`, "Replaced before the
-space was declared"; the claims stand, but prove a commit settled, not landed, so new wording is with LDC; (3) step 7, each part red
+space was declared"; the claims stand, but prove a commit settled, not landed, and LDC accepted that wording; (3) step 7, each part red
 first; (4) the CONTROL compaction mend; (5) the rest of the line in the plan's order: 5 (e) and (f) with `run5cd.sh`, 6, the
 administrators' adapter, 8 to 12. Tell LDC where step 7 waits on Dannan's 4.7 model: nowhere known; only step 12 does.
-**Waited on:** LDC's word on "settled" in place of "landed" (sent 20:50Z; that part of step 7 is left until then); Ilmarinen,
+**Waited on:** Ilmarinen,
 which Dagda version first created the forge's shard spaces (before 0.5.1, claims may be under a node id).
 The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 
@@ -1609,8 +1609,10 @@ node keeps its own roster file, and a short one would let an unasked member be t
 roster and does not wait for Dannan's served list. Left open, to be documented: a member no answering member knows.
 
 ### Replaced before the space was declared: the window, by the landed commit's claim (LDC, 2026-12-26: "accepted (MINE), test it red first")
-Only where the space's own claim proves that a landed commit introduced the object; else the 30 days. Why: the forge's dead
-indexes were all replaced before any declaration, and a claim of a commit that never landed proves nothing.
+Reworded the same evening, LDC accepting: "only where every standing head's clock covers the claim, under an author proven to be
+that space's own; else 30 days". A claim is written before its commit lands and a clock is one number per author, so it can prove a
+commit settled, never landed; a commit that can never land is named by nothing, so freeing its object gives no wrong read. Why: the forge's dead
+indexes were all replaced before any declaration.
 
 - **2026-12-26: holders of one object learn each other's classes from the survey's diff, and no node is asked whether it can** (this
   session). Reason: found-over is every node or none, so no cluster holds a node that records no classes. If that ever
