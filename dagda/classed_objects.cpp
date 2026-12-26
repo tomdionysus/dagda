@@ -7,32 +7,130 @@
 
 #include "dagda/classed_objects.h"
 
+#include <algorithm>
 #include <boost/asio/post.hpp>
+#include <set>
+#include <stdexcept>
 #include <utility>
+
+#include "dagda/domain/domain_id.h"
 
 namespace dagda::v10 {
 
-// The skeleton: every call answers an empty value on the caller's executor. The tests of
-// context_classed_objects_test.cpp say what each must answer.
+namespace {
+
+// The design's names for the two refusals of this half (section 5).
+constexpr const char* no_entry = "no_entry";
+constexpr const char* no_such_class = "no_such_class";
+
+Refusal refusal(const char* reason, std::string names) {
+  Refusal out;
+  out.reason = reason;
+  out.names = std::move(names);
+  return out;
+}
+
+void need_deadline(std::chrono::milliseconds deadline, const char* what) {
+  if (deadline.count() <= 0) throw std::invalid_argument(std::string(what) + " needs a deadline that is positive");
+}
+
+}  // namespace
 
 ContextClassedObjects::ContextClassedObjects(Context::Objects& objects, NodeId self, domain::DomainId domain, std::vector<ObjectClass> classes, Members members)
-    : _objects(objects), _self(self), _domain(domain), _classes(std::move(classes)), _members(std::move(members)) {}
+    : _objects(objects), _self(self), _domain(domain), _classes(std::move(classes)), _members(std::move(members)) {
+  std::set<std::string> names;
+  for (const auto& object_class : _classes) {
+    if (object_class.copies == 0) throw std::invalid_argument("object class '" + object_class.name + "' keeps no copies");
+    if (object_class.spread == 0 || object_class.spread > object_class.copies)
+      throw std::invalid_argument("object class '" + object_class.name + "' has a spread that is not from one to its copies");
+    if (!names.insert(object_class.name).second) throw std::invalid_argument("object class '" + object_class.name + "' is named twice");
+  }
+}
 
-const ObjectClass* ContextClassedObjects::class_of(const std::string&) const noexcept { return nullptr; }
+const ObjectClass* ContextClassedObjects::class_of(const std::string& name) const noexcept {
+  if (_classes.empty()) return nullptr;
+  if (name.empty()) return &_classes.front();
+  const auto found = std::find_if(_classes.begin(), _classes.end(), [&](const ObjectClass& object_class) { return object_class.name == name; });
+  return found == _classes.end() ? nullptr : &*found;
+}
 
-void ContextClassedObjects::write(const domain::DomainId&, store::Bytes, ClassedWrite, boost::asio::any_io_executor executor,
+void ContextClassedObjects::write(const domain::DomainId& domain, store::Bytes data, ClassedWrite how, boost::asio::any_io_executor executor,
                                   std::function<void(SpreadEvidence)> done) {
-  boost::asio::post(executor, [done = std::move(done)]() mutable { done(SpreadEvidence{}); });
+  need_deadline(how.options.deadline, "a classed write");
+  const auto refuse = [&](Refusal why) {
+    SpreadEvidence out;
+    out.refused = std::move(why);
+    out.object_class = how.object_class;
+    boost::asio::post(executor, [out = std::move(out), done = std::move(done)]() mutable { done(std::move(out)); });
+  };
+  if (domain != _domain) return refuse(refusal(no_entry, domain::to_string(domain)));
+  const auto* object_class = class_of(how.object_class);
+  if (object_class == nullptr) return refuse(refusal(no_such_class, how.object_class));
+
+  // Rule 1: the copies sought are bounded by the members that may hold the class, in reach
+  // or not, so a node alone seeks one and is not short; a member that is down still counts.
+  const uint32_t members = std::max<uint32_t>(1, _members(*object_class));
+  const uint32_t wanted = how.spread == 0 ? object_class->spread : std::min(how.spread, object_class->copies);
+  const uint32_t sought = std::min(wanted, members);
+
+  auto options = std::move(how.options);
+  const auto deadline = options.deadline;
+  // `one_node`: the disk that took it, this node's first. `spread`: the copies sought.
+  options.ack_level = how.level == WriteLevel::one_node ? Durability::persisted : Durability::replicated;
+  options.spread = sought;
+  _objects.write(std::move(data), std::move(options), deadline, executor,
+                 [self = _self, name = object_class->name, members, sought, done = std::move(done)](WriteEvidence evidence) mutable {
+                   SpreadEvidence out;
+                   out.object_class = std::move(name);
+                   out.members = members;
+                   out.spread_sought = sought;
+                   for (const auto& replica : evidence.replicas)
+                     if (replica.state == store::ReplicaState::acknowledged) out.holders.push_back(replica.node);
+                   out.spread_reached = static_cast<uint32_t>(out.holders.size());
+                   out.here = std::find(out.holders.begin(), out.holders.end(), self) != out.holders.end();
+                   // A report, never a refusal: the copies still wanted are owed to prompt
+                   // replication and repair.
+                   out.short_of_spread = out.spread_reached < out.spread_sought;
+                   out.write = std::move(evidence);
+                   done(std::move(out));
+                 });
 }
 
-void ContextClassedObjects::read(const domain::DomainId&, const ObjectId&, ReadOptions, std::chrono::milliseconds, boost::asio::any_io_executor executor,
-                                 std::function<void(ObjectRead)> done) {
-  boost::asio::post(executor, [done = std::move(done)]() mutable { done(ObjectRead{}); });
+void ContextClassedObjects::read(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline,
+                                 boost::asio::any_io_executor executor, std::function<void(ObjectRead)> done) {
+  need_deadline(deadline, "a classed read");
+  if (domain != _domain) {
+    ObjectRead out;
+    out.refused = refusal(no_entry, domain::to_string(domain));
+    boost::asio::post(executor, [out = std::move(out), done = std::move(done)]() mutable { done(std::move(out)); });
+    return;
+  }
+  _objects.read(id, std::move(options), deadline, executor, [done = std::move(done)](ReadResult result) mutable {
+    ObjectRead out;
+    out.found = static_cast<bool>(result.object);
+    // Until the read's four answers are served, nothing found is never final.
+    out.absence = out.found ? Absence::none : Absence::copies_unreachable;
+    out.result = std::move(result);
+    done(std::move(out));
+  });
 }
 
-void ContextClassedObjects::ensure_local(const domain::DomainId&, const ObjectId&, ReadOptions, std::chrono::milliseconds,
+void ContextClassedObjects::ensure_local(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline,
                                          boost::asio::any_io_executor executor, std::function<void(ObjectLocal)> done) {
-  boost::asio::post(executor, [done = std::move(done)]() mutable { done(ObjectLocal{}); });
+  need_deadline(deadline, "making an object local");
+  if (domain != _domain) {
+    ObjectLocal out;
+    out.refused = refusal(no_entry, domain::to_string(domain));
+    boost::asio::post(executor, [out = std::move(out), done = std::move(done)]() mutable { done(std::move(out)); });
+    return;
+  }
+  _objects.ensure_local(id, std::move(options), deadline, executor, [done = std::move(done)](store::DataLocal local) mutable {
+    ObjectLocal out;
+    out.here = local.held;
+    out.absence = out.here ? Absence::none : Absence::copies_unreachable;
+    out.local = std::move(local);
+    done(std::move(out));
+  });
 }
 
 }  // namespace dagda::v10
