@@ -95,6 +95,7 @@ add_executable(dagda_tests
   node_test.cpp
   examples_test.cpp
   sim_store_test.cpp
+  store_class_rule_test.cpp
   store_control_fetch_test.cpp
   store_control_store_test.cpp
   store_data_work_test.cpp

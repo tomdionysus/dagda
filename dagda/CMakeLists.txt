@@ -75,6 +75,7 @@ add_library(dagda SHARED
   migrate/migrate.cpp
   migrate/retag.cpp
   store/availability.cpp
+  store/class_rule.cpp
   store/control_objects.cpp
   store/control_store.cpp
   store/data_work.cpp

@@ -33,6 +33,7 @@ set(DAGDA_DOC_HEADERS
   ledger/retention.h
   node.h
   store/availability.h
+  store/class_rule.h
   store/control_objects.h
   store/control_store.h
   store/distributed_store.h
