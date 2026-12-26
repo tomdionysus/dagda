@@ -1072,5 +1072,132 @@ TEST(NodeDeclaredSpaces, SoonerAHeadThatHasNotCoveredTheClaimKeepsIt) {
   at.a.stop();
 }
 
+// One key read at `head`, or at the space as it is now.
+HeadLookup<test::NeutralItem> looked_up(ClusterNode& node, const heads::SpaceId& space, std::optional<heads::HeadIdentity> head, const std::string& key) {
+  static const auto tree = test::neutral_tree();
+  auto answer = std::make_shared<std::promise<HeadLookup<test::NeutralItem>>>();
+  auto ready = answer->get_future();
+  node.api().heads().lookup(tree, space, head, key, call_deadline, node.context().time().executor(),
+                            [answer](HeadLookup<test::NeutralItem> read) { answer->set_value(std::move(read)); });
+  return ready.get();
+}
+heads::HeadIdentity head_now(ClusterNode& node, const heads::SpaceId& space) {
+  const auto view = node.dagda_node().spaces()->find(space)->current();
+  return view ? heads::HeadIdentity{view->generation, view->hash} : heads::HeadIdentity{};
+}
+// Takes the root of the tree the space reads now from this node's disk.
+void lose_the_root(ClusterNode& node, const heads::SpaceId& space) {
+  const auto* opened = node.dagda_node().spaces()->find(space);
+  ASSERT_TRUE(node.control().remove(*opened->fields(*opened->current()).root));
+}
+
+// LDC's condition on the sooner removal: a reader at an older value past the window is told that it is gone and to
+// read again, never that a key is absent; and reading again answers.
+TEST(NodeDeclaredSpaces, SoonerAReaderAtAHeadLetGoIsToldToReadAgain) {
+  SoonerAlone at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  ASSERT_TRUE(put(at.a, at.space, "k", {}));
+  const auto before = head_now(at.a, at.space);
+  ASSERT_TRUE(looked_up(at.a, at.space, before, "k").finished);
+  ASSERT_TRUE(put(at.a, at.space, "l", {}));
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  const auto gone = looked_up(at.a, at.space, before, "k");
+  EXPECT_FALSE(gone.finished);
+  EXPECT_TRUE(gone.read_again) << gone.why;
+  EXPECT_NE(gone.why.find("read again"), std::string::npos) << gone.why;
+  const auto again = looked_up(at.a, at.space, std::nullopt, "k");
+  EXPECT_TRUE(again.finished) << again.why;
+  EXPECT_TRUE(again.value);
+  EXPECT_FALSE(again.read_again);
+  at.a.stop();
+}
+
+// The head is still here and a node of its tree is not: every read that takes a head says it.
+TEST(NodeDeclaredSpaces, SoonerEveryReadOfAReplacedHeadSaysReadAgain) {
+  SoonerAlone at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  ASSERT_TRUE(put(at.a, at.space, "k", {}));
+  const auto before = head_now(at.a, at.space);
+  ASSERT_NO_FATAL_FAILURE(lose_the_root(at.a, at.space));
+  auto* opened = at.a.dagda_node().spaces()->find(at.space);
+  auto head = test::neutral_head_from(opened->replica().committed().payload);
+  head.clock[at.author] += 1;
+  head.root.reset();
+  const auto next = test::record_of(before.generation + 1, before.hash, head);
+  ASSERT_TRUE(opened->replica().store_commit(next));
+  ASSERT_TRUE(opened->accept(heads::Acceptance{next.generation, next.hash, 1, {at.a.id()}}));
+  ASSERT_EQ(opened->usable_heads().size(), 1u) << "the older head stands yet, so nothing is tested";
+
+  const auto lookup = looked_up(at.a, at.space, before, "k");
+  EXPECT_FALSE(lookup.finished);
+  EXPECT_TRUE(lookup.read_again) << lookup.why;
+  const auto tree = test::neutral_tree();
+  std::promise<HeadListing<test::NeutralItem>> answer;
+  auto ready = answer.get_future();
+  at.a.api().heads().list(tree, at.space, before, "", {}, 100, call_deadline, at.a.context().time().executor(),
+                          [&](HeadListing<test::NeutralItem> read) { answer.set_value(std::move(read)); });
+  const auto listing = ready.get();
+  EXPECT_FALSE(listing.finished);
+  EXPECT_TRUE(listing.read_again) << listing.why;
+  dannan::sched::Budget budget;
+  budget.operations(100);
+  const auto changes = at.a.api().heads().changed(tree, at.space, before, {next.generation, next.hash}, {}, budget);
+  EXPECT_FALSE(changes.finished);
+  EXPECT_TRUE(changes.read_again) << changes.why;
+  at.a.stop();
+}
+
+// A node missing under the head that stands is a loss, which reading again does not mend; and a head this node has
+// yet to hear of is not one let go.
+TEST(NodeDeclaredSpaces, SoonerWhatIsLostOrNotHereYetIsNotCalledGone) {
+  SoonerAlone at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  ASSERT_TRUE(put(at.a, at.space, "k", {}));
+  auto ahead = head_now(at.a, at.space);
+  ahead.generation += 10;
+  ahead.hash[0] ^= 1;
+  const auto unheard = looked_up(at.a, at.space, ahead, "k");
+  EXPECT_FALSE(unheard.finished);
+  EXPECT_FALSE(unheard.read_again) << unheard.why;
+  ASSERT_NO_FATAL_FAILURE(lose_the_root(at.a, at.space));
+  const auto lost = looked_up(at.a, at.space, std::nullopt, "k");
+  EXPECT_FALSE(lost.finished);
+  EXPECT_FALSE(lost.why.empty());
+  EXPECT_FALSE(lost.read_again) << lost.why;
+  at.a.stop();
+}
+
+// The register reads say it as the tree reads do.
+TEST(NodeDeclaredSpaces, SoonerARegisterReadAtAHeadLetGoIsToldToReadAgain) {
+  SoonerAlone at;
+  at.a.start();
+  auto& registers = at.a.api().registers();
+  const auto opened = registers.open("test/gone", Context::Registers::defaults(), call_deadline);
+  ASSERT_TRUE(opened.opened) << opened.why;
+  const auto write = [&](const std::string& key) {
+    const auto evidence = registers.commit(opened.space, {heads::RegisterOp::put(key, test::numbered(1))}, call_deadline);
+    ASSERT_TRUE(evidence.mutation.finished) << evidence.mutation.why;
+  };
+  ASSERT_NO_FATAL_FAILURE(write("k"));
+  const auto before = registers.get(opened.space, "k", call_deadline).at;
+  ASSERT_NO_FATAL_FAILURE(write("l"));
+  const auto after = registers.get(opened.space, "k", call_deadline).at;
+  ASSERT_NE(before, after);
+  collect(at.a, at.bed.wall);
+  const auto got = registers.get_at(opened.space, before, "k", call_deadline);
+  EXPECT_FALSE(got.finished);
+  EXPECT_TRUE(got.read_again) << got.why;
+  const auto listed = registers.list_at(opened.space, before, "", {}, 100, call_deadline);
+  EXPECT_FALSE(listed.finished);
+  EXPECT_TRUE(listed.read_again) << listed.why;
+  const auto changed = registers.changed(opened.space, before, after, "", {}, 100, call_deadline);
+  EXPECT_FALSE(changed.finished);
+  EXPECT_TRUE(changed.read_again) << changed.why;
+  const auto again = registers.get(opened.space, "k", call_deadline);
+  EXPECT_TRUE(again.finished) << again.why;
+  EXPECT_TRUE(again.value);
+  at.a.stop();
+}
+
 }  // namespace
 }  // namespace dagda

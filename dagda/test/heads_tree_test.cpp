@@ -1080,6 +1080,37 @@ TEST(HeadsTree, AChildNodeNotBelowItsParentIsRefused) {
   EXPECT_THROW((void)tree.read(root, built), DecodeError);
 }
 
+// A node that is not there is told apart from one that does not decode, whichever walk met it: a reader at
+// a head let go reads again, and one whose tree is damaged must not.
+TEST(HeadsTree, ANodeThatIsNotThereIsNamedAsThat) {
+  const auto tree = neutral_tree();
+  MemoryTreeNodeStore built;
+  const auto root = tree.build(shaped_entries(60, 20), built);
+  std::vector<ObjectId> nodes;
+  tree.collect_nodes(root, built, nodes);
+  ASSERT_GT(nodes.size(), 1u) << "one node, so only the root is tested";
+  MemoryTreeNodeStore root_alone;
+  root_alone.put_at(root, *built.get(root));
+  const MemoryTreeNodeStore empty{};
+  for (const auto* store : {&empty, static_cast<const MemoryTreeNodeStore*>(&root_alone)}) {
+    EXPECT_THROW((void)tree.lookup(root, "none", *store), TreeNodeUnavailable);
+    EXPECT_THROW((void)tree.read(root, *store), TreeNodeUnavailable);
+    EXPECT_THROW((void)tree.stats(root, *store), TreeNodeUnavailable);
+    std::vector<ObjectId> out;
+    EXPECT_THROW(tree.collect_nodes(root, *store, out), TreeNodeUnavailable);
+    EXPECT_THROW(tree.walk_from(root, *store, "", [](NeutralTree::Item&&) { return true; }), TreeNodeUnavailable);
+  }
+  MemoryTreeNodeStore damaged;
+  damaged.put_at(root, {0xff, 0xff});
+  try {
+    (void)tree.read(root, damaged);
+    ADD_FAILURE() << "a damaged node was read";
+  } catch (const TreeNodeUnavailable&) {
+    ADD_FAILURE() << "a damaged node was called absent";
+  } catch (const DecodeError&) {
+  }
+}
+
 // The longest key is the writer's bound as it is the reader's: a key past it is refused
 // at the write, never made into a tree no reader opens.
 TEST(HeadsTree, AKeyPastTheBoundIsRefusedWriting) {

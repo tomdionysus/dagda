@@ -265,6 +265,9 @@ struct DAGDA_EXPORT HeadChanges {
   bool finished = false;                               ///< The keys could be read.
   dannan::sched::Page<std::string, std::string> page;  ///< A page of the differing keys, in key order.
   std::string why;                                     ///< Why they could not be read.
+  /// Not finished because a head compared stands here no longer, and what it named may be gone: read the space
+  /// anew instead, at the head as it is now.
+  bool read_again = false;
 };
 
 /// One key of an owner's tree, read through Context::Heads::lookup. `finished`: it could be
@@ -276,6 +279,7 @@ struct HeadLookup {
   std::optional<Value> value;  ///< The key's value; none when absent.
   heads::HeadIdentity at;      ///< The head it was read at.
   std::string why;             ///< Why not, or that the deadline passed.
+  bool read_again = false;     ///< Not finished, as HeadChanges::read_again: never an answer that the key is absent.
 };
 
 /// A page of an owner's tree under a prefix, read through Context::Heads::list, with
@@ -287,6 +291,7 @@ struct HeadListing {
   dannan::sched::Page<std::pair<std::string, Value>, std::string> page;  ///< The entries, in key order.
   heads::HeadIdentity at;                                                ///< The head it was read at.
   std::string why;                                                       ///< Why not, or that the deadline passed.
+  bool read_again = false;                                               ///< Not finished, as HeadChanges::read_again: drop the pages read already.
 };
 
 /// Whether this node is caught up with its peers in one space (Context::Heads::caught_up). A host
@@ -383,8 +388,9 @@ struct DAGDA_EXPORT RegisterRead {
   /// The key's other registers, in a space that keeps both of two writes neither of which had
   /// seen the other: held until the owner settles them. Empty for nearly every key.
   std::vector<heads::Register> siblings;
-  heads::HeadIdentity at;  ///< The head it read.
-  std::string why;         ///< Why not, or that the deadline passed.
+  heads::HeadIdentity at;   ///< The head it read.
+  std::string why;          ///< Why not, or that the deadline passed.
+  bool read_again = false;  ///< Not finished, as HeadChanges::read_again: never an answer that the key is absent.
 };
 
 /// A page of live registers under a prefix (D6), with `finished`, `at` and `why` as a read's.
@@ -393,6 +399,7 @@ struct DAGDA_EXPORT RegisterList {
   dannan::sched::Page<std::pair<std::string, heads::Register>, std::string> page;  ///< The live registers, key and register, in key order.
   heads::HeadIdentity at;                                                          ///< The head it read.
   std::string why;                                                                 ///< As RegisterRead::why.
+  bool read_again = false;                                                         ///< Not finished, as HeadChanges::read_again: drop the pages read already.
 };
 
 /// A page of the keys whose registers differ between two heads (D6), both sides.
@@ -400,6 +407,7 @@ struct DAGDA_EXPORT RegisterChanges {
   bool finished = false;                                         ///< The two heads could be compared.
   dannan::sched::Page<heads::RegisterChange, std::string> page;  ///< The differing keys, each with both sides.
   std::string why;                                               ///< Why not, or that the deadline passed.
+  bool read_again = false;                                       ///< Not finished, as HeadChanges::read_again.
 };
 
 /// The store as a hosted system holds it: one noun per part of the design, each reached

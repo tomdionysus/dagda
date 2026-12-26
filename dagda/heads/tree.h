@@ -58,6 +58,14 @@ using dannan::net::DecodeError;
 using store::Bytes;
 using store::ObjectId;
 
+/// A node of a tree could not be had from the store it is read through: not here, and no peer asked had it.
+/// Under a head that stands no longer it may have been collected.
+class DAGDA_EXPORT TreeNodeUnavailable : public DecodeError {
+ public:
+  /// `what` names the node.
+  explicit TreeNodeUnavailable(const std::string& what) : DecodeError(what) {}
+};
+
 // Sizes that shape a tree. Any change moves every root. The defaults are the
 // ones every tree has used.
 struct DAGDA_EXPORT TreeLimits {
