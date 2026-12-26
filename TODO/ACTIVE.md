@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 22:55Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 22:50Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -22,6 +22,20 @@ Ilmarinen answered: every forge space was made after the 0.5.1 author change (it
 author records). Its condition, that work in flight never counts as settled, added forced test 11e: merges need a hold.
 The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 
+**The whole suite over the merged base (build node C, `run45b.sh`, started 22:09Z):** the 52 named cases pass, 52 of 52, the mended
+`ARecordRebuiltFromTheDisk...` among them. The suite was at 455 cases at 22:48Z with two failures, both from `feature/space-founding`, which had
+never been run before this merge:
+- `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...`: the red that waits on Dannan's `feature/lone-genesis-recover` (its (p1), 0.16.0). Ours to leave red
+  until the Dannan we build on has it.
+- `SpaceFounding.AMemberWhoseDiskIsReplacedBetweenItsBindingAndItsOpening...`: the test's own precondition. The node running the act answers its own open
+  step without a request, so holding back requests leaves it opened, which is safe: every store was bound first. The line meant the two others. To mend
+  on feature/cluster-merges: nodes 1 and 2 not ready, node 0 opened; the assertion the case is for is unchanged.
+
+**No CLEAR** (the maintainer through LDC, 22:50Z: "No need for CLEAR. Dannan, Dagda and Ilmarinen are to continue until there is no work to do."). The
+branches are still to be pushed to both remotes.
+**In hand on bounded calls:** the calls whose deadline is in the options (`write` twice, `read`, `hydrate`) refuse a zero by name (red first). Callers that pass
+none and need one: context_after_stop_test 117 to 130, context_test 247 to 272 and 415, store_durability_barrier_test 679, tools/harness/harness_dagda.cpp (six).
+
 **Every public call bounded by its caller: a breach, in current work** (the maintainer through LDC, 2026-12-26: "That shouldn't be
 possible at all. All calls are bounded as per the laws."). In 0.7.0 `Control::ensure_local` and `offer` take no deadline and ask peers
 in turn. The new line has a deadline form of both, every peer asked at once, but these breaches stand, found by reading:
@@ -35,7 +49,7 @@ in turn. The new line has a deadline form of both, every peer asked at once, but
 - To check: the domains part of `context_v10.h`, and whether a caller can end a call early (only the node's stop is known to).
 **Ruled (22:50Z):** the maintainer: "Ship, gap recorded": no 0.7.x patch; the forge records the 0.7.0 breach and moves to the new line. LDC accepts the
 mend: the end time is fixed when the call is made, queue included; zero refused by name; contract 10 drops the forms without a deadline; **the 5 s margin of
-`context.cpp` `await()` goes too**, so nothing runs past the caller's figure (red `ce417f0d4`, two `Context.ABlockingForm*` cases, 2 of 2 to fail; code `61b92effe`; not compiled, and in no run script yet; how, under Decisions). Also owed: the asynchronous write and read checked, the
+`context.cpp` `await()` goes too**, so nothing runs past the caller's figure (red `ce417f0d4`, two `Context.ABlockingForm*` cases, 2 of 2 to fail; code `61b92effe`; not compiled; in `runbound.sh`, after the twelve; how, under Decisions). Also owed: the asynchronous write and read checked, the
 domains part of the header, a way for a host to end one call early or the reason the deadline is enough, and the changed calls listed with the header's
 fourth revision, which LDC relays to the hosts.
 Answered to LDC at 22:02Z. Branch `feature/bounded-calls` (build/wt-boundcalls, off `faed18cb9`, local): red `53182f532` and
