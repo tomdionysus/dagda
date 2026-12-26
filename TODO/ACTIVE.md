@@ -84,25 +84,37 @@ tag, bump or announcement still waits for fresh yeses.
   passed its one syntax-only compile and is committed: 2bd42dd22 on `feature/cluster-contract` (origin and forge),
   sha256 c9c752f4326d0026554f9ee7a78bdb88c8c58b9d0ca279571995d347bc5d1b2f; merged into the base (d7e844f9a, LOCAL
   ONLY until the suite is in) and fast-forwarded into `build/wt-writelevel`. LDC told of both.
-- THE BASE'S SUITE, once, on build node C (built at 0b4eda68e): 1827 ran, 1753 passed, 71 skipped, 3 FAILED, 9 disabled
-  not run. NOT green, so `feature/cluster-base` (d7e844f9a) stays local until they are mended:
-  1. `StoreMessages.AQuestionOfClaimsIsAnsweredForTheLeadingIdsWithTheirDots`: the case pins `object_claims` 777 and
-     `object_claims_reply` 778 (`store_messages_test.cpp:554`), the build has 9151 and 12642. Suspected, not yet
-     proven: the Dannan 0.16.0 branch takes a type's number from its name, the case came in with the other branch.
-  2. and 3. `SimStore.ACopyRepairPlacesOnANewMemberIsClaimedThere` and `...PullsOntoANewMemberIsClaimedThere`: both at
-     `sim_store_test.cpp:2584`, node 1 came back, both see each other with their stores, and node 2 never walks it
-     (its mark in `claims_behind` stays, copies and control still owed). The second also fetched no copies (line
-     3240). CAUSE NOT KNOWN. Next: rerun the two alone on the same build (`/root/dagda-base`), to tell a steady
-     fault from one of load, then find the mechanism; a real fault of the merge until shown otherwise.
-  The build node C claim (2 cores) runs to 18:50Z. After the mend: the three named cases, then push the base, tell LDC.
-  Then step 3's red run: copy the seven changed files of `build/wt-writelevel` over `/root/dagda-base/src` and touch
-  them, build -j2, run `--gtest_filter='ContextClassedObjects.*:DistributedStore.AReplicatedWriteThatNamesItsSpread*:DistributedStore.ASpreadAboveTheCopiesKept*'`,
+- THE BASE'S SUITE, once, on build node C (built at 0b4eda68e): 1827 ran, 1753 passed, 71 skipped, 3 FAILED, 9 disabled.
+  NOT green: `feature/cluster-base` (d7e844f9a) stays local until mended. LDC has been told.
+  1. The pinned message numbers: MENDED, uncommitted in the main checkout (`store_messages_test.cpp:554`: the case
+     now pins the names the numbers come from, 0.16.0's rule); `StoreMessages.*` 18 of 18 on build node C.
+  2. and 3. `SimStore.ACopyRepairPlacesOnANewMemberIsClaimedThere`, `...PullsOntoANewMemberIsClaimedThere`: STEADY,
+     fail alone too, at `sim_store_test.cpp:2584` (`see_the_first_pass_out`): node 1 returns, node 2 sees it with its
+     store, and node 2's claims, copies and control owed are not made good. That helper came in after the
+     `dannan-0160` branch point, so it had never run on Dannan 0.16.0. CAUSE NOT KNOWN. Known from a log dump of
+     the wait: no failed call is logged by any node; one "every claim made here is made on" line (node not told);
+     node(s) log "bootstrap: deadline of 30000 ms passed before an answer" twice; the io thread is at 100% CPU for
+     the whole wait. To look at next: whether node 2's owed pass is stuck in one call or starved of the world's
+     time (`run_paced`, `fixtures/sim_nodes.h:55`; `owed_loop`, `distributed_store.cpp:2299`), and what Dannan
+     0.16.0 changed for a node that returns. build node C's `/root/dagda-base/src/dagda/test/sim_store_test.cpp` carries
+     the dump and is NOT to be copied back; the original is `/root/dagda-base/sim_store_test.orig`.
+  The build node C claim was released 2026-12-26; take one for each run. After the mend: the three named cases, push the
+  base, tell LDC. Then step 3's red run: put `sim_store_test.orig` back, copy the seven changed files of
+  `build/wt-writelevel` over `/root/dagda-base/src` and touch them, build -j2, run
+  `--gtest_filter='ContextClassedObjects.*:DistributedStore.AReplicatedWriteThatNamesItsSpread*:DistributedStore.ASpreadAboveTheCopiesKept*'`,
   check 16 ran; commit red; then the mend (`build/scratch/classed_objects_mend.cpp`, one line at
-  `distributed_store.cpp:1201`); release the claim the moment the last run ends.
-- LDC's asks (from Ilmarinen, Lir and Manannan), to answer: (a) the hand-over covers register keys only, and a head
-  space with a host's own codec, merge and tree has no way to read a brought state or merge it: a real hole in
-  `context_v10.h`, step 9; to close it in the header's third revision; (b) whether Dagda takes a UserStore adapter
-  over a host-named space; (c) 3.9's late test is "behind the dropped frontier" (`LateWhy::below_frontier`).
+  `distributed_store.cpp:1201`).
+- ANSWERED TO LDC (2026-12-26). (a) Ilmarinen: the hand-over does not cover a head space with a host's codec, merge
+  and tree; the header's THIRD REVISION is to add a read of the batch's brought head (record, state bytes, a reader
+  over its tree) and a call that merges it by the space's own `heads::Merge`, dots as written; declarations first,
+  code in step 9. Open: what the merge may do below the dropped frontier; intent, refused unless the host says so.
+  Dannan needs nothing changed for it. (b) Lir's UserStore adapter: yes if the interface is Dannan's, two hosts use
+  it, and it holds no policy; after step 6. Dannan OWNS the interface (`dannan/admin/sign_on.h` on its develop,
+  today one synchronous `users()`), will make it asynchronous with a deadline, a named result and held and sought;
+  LDC is asked which hosts want it. (c) `below_frontier`: by position, never by time away; 3.9 now says so.
+- OWED TO DANNAN: a check of 4g entry 110 (4.7): "seen to hold" ends with a member's incarnation, a new incarnation's
+  seat starts from what its opening gives it, and its old store answers no ask and no promise. Is it what Dagda
+  would build, and does it break step 11's seeding from old stores? 4g entries 89 to 114 are otherwise unread.
 - Step 3's red commit is ready but for the header: `build/wt-writelevel` (fast-forwarded to the base, 0b4eda68e) holds
   the tests, both CMake lines, `WriteOptions::spread` (declared, read nowhere yet) and two store tests
   (`AReplicatedWriteThatNamesItsSpreadWaitsForThatManyCopies`, `ASpreadAboveTheCopiesKeptIsTheCopiesKept`), all
