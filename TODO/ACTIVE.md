@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 20:11Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 20:14Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -156,15 +156,23 @@ MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE
        `.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`, `.APromptCopySaysEveryClassTheCopyHereIsHeldUnder`,
        `.ACopyPromotedFromTheCacheDoesNotLoseThatItHadAClass` (its part where no class was ever named passes by nature in red).
        `replicate_all` has no case: it is a host's unclassed write, not a holder's copy.
-   - *Then (d), read and designed, nothing written* (build/wt-classes lines). `ledger/availability.cpp:72-79` drops a difference where both
-     sides hold the id; the peer's value is in it. `survey_by_diff` gains a callback given the id and the peer's
-     classes (the decoder is private to `held_ledger.cpp:52`: give it a public static), called as the diff runs, never kept
-     in a list: after a first founding there may be one for every object. `store/availability.cpp:198` passes one that calls
-     `HeldLedger::learn` on the backends that hold it, whether or not the object is referenced. Each side learns from the
-     other in its own survey, names added and unknown ended by a side that knows, so the two values meet and the
-     difference ends; both unknown is no difference. Tests, red first: two nodes with different classes both end with the
-     union and the next diff is empty; unknown here and known there ends known; unknown on both stays unknown; such an
-     id is in neither `lacks` nor `holds`.
+   - *Then (d), designed, nothing written* (build/wt-classes; tests first):
+     - `held_ledger.h`: `HeldLedger::classes_of(value)`, public static (today's private `decode_classes`), and one rule for
+       putting two holders' classes together (`add_classes` plus "known ends unknown"), used by `learn`'s install, by
+       `StoragePool::classes` and by the union.
+     - `TrieUnion` keeps the first disk's value for an id two disks hold (`trie_union.cpp:33` and `:103`), so a peer never sees
+       the second disk's classes: it takes a function that merges two values, default the first as now; the pool gives it.
+     - `survey_by_diff` gains a last parameter, a callback given the id and the peer's classes where both hold it
+       (`ledger/availability.cpp:72-79`), called only when they add something to this node's, never kept in a list.
+     - `AvailabilityService` takes by constructor a function that learns a batch (it is handed a const ledger only);
+       at most 256 ids a batch, so no put waits long behind its flush. `node.cpp:574` gives `StoragePool::learn_classes`, which
+       tells every online disk (an object not on that disk: nothing), each flushing once a batch; a disk's fault is logged.
+     - No capability is asked: found-over is every node or none, so every peer records classes. A put of a held object
+       under another class with no commit after it reaches the others at the next survey that asks.
+     - Red first: the union of classes both sides, then an empty diff; unknown here, known there ends known; unknown on both
+       stays and calls nothing; over 32 names does not loop; such an id is in neither `lacks` nor `holds`; an object
+       nothing refers to is learnt too; two disks here with different classes; and one cluster case through the survey
+       (`store_repair_test.cpp`, the fixture's `publish_inventory` then `availability().refresh()`).
    - *Then (e) and (f):* placement and repair.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
@@ -1556,6 +1564,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **2026-12-26: holders of one object learn each other's classes from the survey's diff, and no node is asked whether it can** (this
+  session). Reason: found-over is every node or none, so no cluster holds a node that records no classes. If that ever
+  changes, a node that cannot must be left out, or its records would read as "of the stored kind's class".
 - **A running reader's or writer's hold counts as a reference in a member's answer (2026-12-26, Dagda's, on Ilmarinen's facts).**
   A clone reads for up to 6 h and cannot retry once bytes went out; a push names its objects up to 1 h after it put them. The
   sooner collection asks each member whether it holds a reference, so the hold is part of that answer; without it the ruling's
