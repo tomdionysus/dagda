@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:57Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 22:05Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -21,6 +21,19 @@ administrators' adapter, 8 to 12. Tell LDC where step 7 waits on Dannan's 4.7 mo
 Ilmarinen answered: every forge space was made after the 0.5.1 author change (its records; the rehearsal on a copy checks the
 author records). Its condition, that work in flight never counts as settled, added forced test 11e: merges need a hold.
 The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
+
+**Every public call bounded by its caller: a breach, in current work** (the maintainer through LDC, 2026-12-26: "That shouldn't be
+possible at all. All calls are bounded as per the laws."). In 0.7.0 `Control::ensure_local` and `offer` take no deadline and ask peers
+in turn. The new line has a deadline form of both, every peer asked at once, but these breaches stand, found by reading:
+- Calls with no caller deadline: `Control::ensure_local(id)` and `offer(ids)`, `Objects::ensure_local(id, foreground)`, `put_here` and
+  `put_deferred_here` without one (all deprecated); `Objects::write`, `read` and `hydrate`, where an options deadline of zero means none,
+  and so `ClassedObjects::write` through `ClassedWrite::options`.
+- The deadline starts late: the asynchronous `ensure_control_local`, `offer_control` and `send_copies` (`copies`, `control_copies`) pass a
+  duration to a store worker, so the wait in the queue is not counted. DATA `ensure_local` does it right (an end time taken first).
+- To check: `write` and `read` asynchronous, the store's other `submit` places, the domains part of `context_v10.h`, and whether a caller
+  can end a call early (only the node's stop is known to).
+Mend, red first: a call queued behind busy workers answers by its deadline (stepped clock); a deadline of zero is refused by name. In
+contract 10 the forms without a deadline go; hosts are told with the header's fourth revision. Beside step 7 (b), on its own branch.
 
 **Step 7, in hand: the tree layer** (branch feature/space-references, build/wt-spacerefs, off feature/cluster-merges `faed18cb9`; the
 tree, census and register reachability files are the same on every branch). `202d84d46`: the contract's fields and three red tests
@@ -48,13 +61,13 @@ never shuts the collector's gates, and dropping one lets what it kept go in a qu
 **Next, in this order:** (a) what a merge brings that it did not put (11e): written, not compiled. `e1e737d6e` is the red test
 (`NodeDeclaredSpaces.WhatAMergeBringsStaysThoughItsHeadIsReplacedMeanwhile`), `7cb95391b` the code: `Exchange::reconcile` holds both heads
 until the merge is published or given up, and a sweep reads heads and holds as one (`Space::kept`; no forced test, a race with no seam).
-Twelve red cases for `run7e.sh` now. A commit needs no hold on its parent: the replica refuses one whose parent no longer stands
+Twelve red cases, in `run7e.sh`, made and on build node C with its six trees (checksums match). A commit needs no hold on its parent: the replica refuses one whose parent no longer stands
 (`parent_passed`). (b) a commit's hold until it can no longer land, and an object loose, packed or not reached (8, 11d). Proposed, not
 written: from its claim on, a commit is safe by the claim, whose dot no head covers yet; the gap is before it, from the host's put to
 the claim. So the host's hold is shared: the mutation keeps a share of it from the call until it has landed or can no longer land,
 and the caller dropping its own handle on a timeout ends nothing. Next to read: how `mutate`/`mutate_delta` queue past the caller's
 deadline, and how a host's put reaches the store; (c) a member's answer counting its holds, with the
-sooner window; (d) the host's noun in the header's fourth revision; then `run7e.sh` with its trees.
+sooner window; (d) the host's noun in the header's fourth revision. (b) to (d) need a run script of their own.
 **Step 7, the declaration: written, not compiled or run** (same branch, local). `57b800a3b` is the red commit (the fields, the fixtures,
 nine cases `HeadsDeclaration.*`), `86e4ec6da` the code: `HeadFields::values_say_references`, the option in `SpaceSpec`,
 `TreeRecordShape::says_all`, `TreeShape::first_unsaid`, `Space::check_declaration` at every place a head is made or admitted.
