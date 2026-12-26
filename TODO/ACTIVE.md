@@ -46,7 +46,7 @@ tag, bump or announcement still waits for fresh yeses.
   `context_test.cpp` (77).
 - Dannan took the 4g check whole (its fourth pass, entries 72 to 88 of `draft4g-changes.md`; the draft is now 2771
   lines): O1 in Dagda's corrected words, O2 both parts, O3 by the second mend plus a digest of the decided state the
-  proposer read. Dagda answered (16:30Z): keep the digest (a count does not name one value: an accepted, undecided
+  proposer read. Dagda answered (about 16:25Z): keep the digest (a count does not name one value: an accepted, undecided
   value may sit at a member behind); the digest is of the DECIDED state, over kind (nothing, value, removal), count
   and bytes; a dropped record is taken from a holder, or the offer is refused as behind the floors. Dannan took those
   as entry 88. A background agent is reading entries 72 to 88 against the draft; its report goes to
