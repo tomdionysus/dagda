@@ -4222,6 +4222,104 @@ TEST(StoreRepair, TheServerRefusesInMachasCodes) {
   EXPECT_EQ(*full, (std::pair<uint16_t, std::string>{507, "storage_full"}));
 }
 
+// The server keeps the classes a put says, takes a put that says none for a write under the stored
+// kind's class, and says a copy's classes beside its bytes, by itself and in a fetch of many. A
+// copy of its stored kind's class alone is answered as it always was, byte for byte.
+TEST(StoreRepair, TheServerKeepsAndSaysAnObjectsClasses) {
+  using ledger::HeldClasses;
+  using ledger::PutClasses;
+  Cluster cluster;
+  auto& a = cluster.add("a", options(2));
+  auto& b = cluster.add("b", options(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(wait_until([&] { return b.data().held_view().identity.complete; }, 10s));
+  const auto call = [&](MessageType type, const Bytes& payload) {
+    return a.context().routes().call_and_wait(record_of(a, b.id()), type, payload, FrameType::foreground, 10s);
+  };
+  const auto put = [&](MessageType type, const Bytes& bytes, const PutClasses& classes) {
+    const auto answer = call(type, message::encode_object(object_id(bytes), bytes, std::nullopt, {}, classes));
+    return answer.reply && !dannan::net::refusal_of(*answer.reply);
+  };
+  const HeldClasses stored_kind{.unknown = false, .stored_kind = true, .names = {}};
+  const HeldClasses one{.unknown = false, .stored_kind = false, .names = {"one"}};
+  const HeldClasses two{.unknown = false, .stored_kind = false, .names = {"two"}};
+  const HeldClasses both{.unknown = false, .stored_kind = true, .names = {"one"}};
+  const auto held = [&](const Bytes& bytes) { return b.data().copy_classes(object_id(bytes)).classes; };
+
+  const auto plain = pattern(4096, 91);
+  const auto classed = pattern(4097, 92);
+  const auto deferred = pattern(4098, 93);
+  const auto copied = pattern(4099, 94);
+  ASSERT_TRUE(put(message::put_object, plain, {}));
+  ASSERT_TRUE(put(message::put_object, classed, PutClasses::written("one")));
+  ASSERT_TRUE(put(message::put_object_deferred, deferred, PutClasses::written("two")));
+  ASSERT_TRUE(put(message::put_object, copied, PutClasses::copied(both)));
+  EXPECT_EQ(held(plain), stored_kind);
+  EXPECT_EQ(held(classed), one);
+  EXPECT_EQ(held(deferred), two);
+  EXPECT_EQ(held(copied), both);
+
+  const auto alone = call(message::get_object, message::encode_id(object_id(classed)));
+  ASSERT_TRUE(alone.reply);
+  ASSERT_EQ(alone.reply->type, message::object_reply);
+  const auto got = message::decode_object(alone.reply->payload);
+  EXPECT_EQ(got.data, classed);
+  ASSERT_TRUE(got.classes.has_value());
+  EXPECT_EQ(got.classes->said, PutClasses::Said::holder);
+  EXPECT_EQ(got.classes->classes, one);
+  const auto silent = call(message::get_object, message::encode_id(object_id(plain)));
+  ASSERT_TRUE(silent.reply);
+  EXPECT_TRUE(std::ranges::equal(silent.reply->payload, message::encode_object(object_id(plain), plain)));
+
+  const std::vector<ObjectId> asked{object_id(classed), object_id(plain), object_id(pattern(4100, 95)), object_id(deferred)};
+  const auto many = call(message::get_objects, message::encode_ids(asked));
+  ASSERT_TRUE(many.reply);
+  ASSERT_EQ(many.reply->type, message::get_objects_reply);
+  const auto fetched = message::decode_fetched(many.reply->payload, asked.size());
+  ASSERT_EQ(fetched.size(), 4u);
+  EXPECT_EQ(fetched[0].data, classed);
+  ASSERT_TRUE(fetched[0].classes.has_value());
+  EXPECT_EQ(fetched[0].classes->classes, one);
+  EXPECT_EQ(fetched[1].data, plain);
+  EXPECT_FALSE(fetched[1].classes.has_value());
+  EXPECT_EQ(fetched[2].as, message::Fetched::absent);
+  EXPECT_EQ(fetched[3].data, deferred);
+  ASSERT_TRUE(fetched[3].classes.has_value());
+  EXPECT_EQ(fetched[3].classes->classes, two);
+
+  // A write that names no class, of an object held under one, makes it of both.
+  ASSERT_TRUE(put(message::put_object, classed, {}));
+  EXPECT_EQ(held(classed), both);
+}
+
+// What a fetch of many says of classes counts towards the extent its reply may carry: two objects
+// that fill one together go in one reply when nothing is said, and in two when something is.
+TEST(StoreRepair, ClassesCountTowardsAFetchsExtent) {
+  using ledger::PutClasses;
+  Cluster cluster;
+  auto& a = cluster.add("a", options(2));
+  auto& b = cluster.add("b", options(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(wait_until([&] { return b.data().held_view().identity.complete; }, 10s));
+  const auto second_answer = [&](uint8_t seed, const std::string& object_class) {
+    std::vector<ObjectId> ids;
+    for (uint8_t i = 0; i < 2; ++i) {
+      const auto bytes = pattern(extent / 2, static_cast<uint8_t>(seed + i));
+      ids.push_back(object_id(bytes));
+      EXPECT_TRUE(b.data().put(ids.back(), bytes, PutClasses::written(object_class)));
+    }
+    const auto answer = a.context().routes().call_and_wait(record_of(a, b.id()), message::get_objects, message::encode_ids(ids), FrameType::foreground, 10s);
+    if (!answer.reply || answer.reply->type != message::get_objects_reply) return message::Fetched::unavailable;
+    const auto fetched = message::decode_fetched(answer.reply->payload, ids.size());
+    EXPECT_EQ(fetched[0].as, message::Fetched::sent);
+    return fetched[1].as;
+  };
+  EXPECT_EQ(second_answer(101, ""), message::Fetched::sent);
+  EXPECT_EQ(second_answer(111, "one"), message::Fetched::left);
+}
+
 // A node down while writes land, then back: the survey finds what it lacks
 // by diffing held tries, and repair brings it every object, with no probe
 // and no walk of any store.
