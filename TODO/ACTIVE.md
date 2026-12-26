@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 22:56Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 23:05Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -38,12 +38,12 @@ branches are still to be pushed to both remotes.
 **Bounded calls, the options' deadline:** `write` by id (both forms), `read` and `hydrate` refuse a zero by name: red `1f2b9cbdb`, code `66e32311f`, not compiled.
 `runbound.sh` on build node C (repacked) runs in turn: founding2 (the founding cases, one red expected, the lone genesis one), redbound 12 of 12 failed, greenbound, redmargin
 2 of 2 failed, greenmargin, redoptions (`Context.EachNoun...`, 1 of 1 failed), greenoptions (`Context*`), suitebound; then it puts the base back, `cccc2572a`'s test included.
-**Next after it:** step 7 (c)'s "gone, read again". Read so far: a tree read that finds a node gone throws `DecodeError("tree node unavailable: ...")` from every read in
-`heads/tree.cpp` and `tree.h`, the same type as damaged bytes, so a reader cannot tell "gone" from "broken"; and an object read by id answers `ReadEnd::unavailable`.
-Settled by that reading: a type `heads::TreeNodeUnavailable` (a DecodeError, so nothing that catches one changes), thrown wherever a node could not be had; and
-`read_again` on the answers of `lookup`, `list`, `changed` and the register reads, true only where a node could not be had AND a head read no longer stands here, with a `why`
-that says so. Under a standing head the same miss is a plain "could not be had". The caller reads again at the current view, or takes a hold first. A CONTROL object got by
-id has no head to compare, so its "not here" stays as it is and the guide says to read the value again. Red first.
+**"Gone, read again" (step 7 (c), LDC's condition): written on feature/space-references, not compiled or run.** Red `4dc4dde31` (1 `HeadsTree.*`
+case, 4 `NodeDeclaredSpaces.Sooner*`), code `d7e808226`, docs and changelog `8df02e81b`. Decided: `heads::TreeNodeUnavailable`, a `DecodeError`, is thrown
+wherever a tree's node could not be had; `Space::read_failure` alone decides `read_again`, true only where a node or a head could not be had AND a head read is
+no longer usable here and no newer than the committed one; six answers carry it (`HeadLookup`, `HeadListing`, `HeadChanges`, `RegisterRead`, `RegisterList`,
+`RegisterChanges`). Dagda does not read again by itself: only the host knows what it had loaded. A CONTROL object got by id names no head, so its "not here" stays.
+**Next:** `run7g.sh` for all of (c): the put-again pairs, the collector's cases, the question's, the eight `Sooner` node cases and these; then (d) and test 12.
 
 **Every public call bounded by its caller: a breach, in current work** (the maintainer through LDC, 2026-12-26: "That shouldn't be
 possible at all. All calls are bounded as per the laws."). In 0.7.0 `Control::ensure_local` and `offer` take no deadline and ask peers
@@ -139,7 +139,7 @@ Then (c), the sooner window: **the put again time, the removal and the question 
   fail, 3 of 8; the other five pass by nature of a stub that lets all go. Test 11d is the put again and the holds of test 8. `upgrade.md`'s line goes in with the release's upgrade section.
 - *Tests, red first:* all answered, it goes after the window; one member silent, kept; one names a member not asked, kept; never named, 30 days; put
   again on another member, kept on a node the put did not reach; test 7, a reader's hold on another member; 11 a to d; a reader past the window is told
-  "gone, read again" (which call answers that today is not read yet).
+  "gone, read again" (written: see "Resume here").
 
 (d) the hold in the header's fourth revision. `3191ce9c4` documents the hold (changelog, registers guide). `run7f.sh` and
 its three trees are on the build machine, checksums matched; it refuses before `run7e.exit`: red7f 2 of 2 failed, part7f 1 of 2 failed, green7f all.
