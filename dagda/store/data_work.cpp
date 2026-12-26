@@ -463,15 +463,19 @@ IoReserveStats IoReserve::stats() const {
 std::optional<DataAdmission> admit_data(DataResourceArbiter* credit, IoReserve* io, FrameType frame, uint64_t bytes,
                                         std::optional<std::chrono::milliseconds> wait, std::atomic_bool* cancelled) {
   DataAdmission out;
+  // One time over both: what the wait for credit took is gone when the slot is waited for.
+  auto slot_wait = wait.value_or(credit ? credit->no_progress_deadline() : default_no_progress);
   if (credit) {
     // No deadline here is the arbiter's no-progress window, not an unbounded wait.
     const bool once = wait && *wait <= std::chrono::milliseconds::zero();
-    const DataWorkContext work(frame, bytes, wait && !once ? credit->now() + *wait : TimePoint{}, cancelled);
+    const auto until = wait && !once ? credit->now() + *wait : TimePoint{};
+    const DataWorkContext work(frame, bytes, until, cancelled);
     out.credit = once ? credit->try_acquire(work, bytes) : credit->acquire(work, bytes);
     if (!out.credit) return std::nullopt;
+    if (wait && !once) slot_wait = std::max(std::chrono::milliseconds::zero(), std::chrono::ceil<std::chrono::milliseconds>(until - credit->now()));
   }
   if (io) {
-    out.io = io->data(DataWorkContext(frame, bytes, {}, cancelled), wait.value_or(credit ? credit->no_progress_deadline() : default_no_progress));
+    out.io = io->data(DataWorkContext(frame, bytes, {}, cancelled), slot_wait);
     if (!out.io) return std::nullopt;
   }
   if (!credit && !io) (void)DataWorkContext(frame, bytes);

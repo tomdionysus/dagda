@@ -359,8 +359,9 @@ bool Context::Objects::locally_available(const ObjectId& id) const {
   return NodeAlive::answer(_node, false, [&] { return _node.store().locally_available(id); });
 }
 
-bool Context::Objects::cache_local(const ObjectId& id, std::span<const uint8_t> data) {
-  return NodeAlive::answer(_node, false, [&] { return _node.store().cache_local(id, data); });
+bool Context::Objects::cache_local(const ObjectId& id, std::span<const uint8_t> data, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return NodeAlive::answer(_node, false, [&] { return _node.store().cache_local(id, data, deadline); });
 }
 
 bool Context::Objects::hydration_available() const {
@@ -1493,7 +1494,7 @@ store::DistributedStore::CopyCount Context::Control::copies(const ObjectId& id, 
 
 // ---- Devices ----------------------------------------------------------------
 
-std::optional<store::DataAdmission> Context::Devices::admit_data(dannan::sched::FrameType frame, uint64_t bytes, std::optional<std::chrono::milliseconds> wait,
+std::optional<store::DataAdmission> Context::Devices::admit_data(dannan::sched::FrameType frame, uint64_t bytes, std::chrono::milliseconds wait,
                                                                  std::shared_ptr<std::atomic_bool> cancelled) {
   // Law 1 first: a control frame is refused by the throw whether or not the node is open.
   (void)store::DataWorkContext(frame, bytes);

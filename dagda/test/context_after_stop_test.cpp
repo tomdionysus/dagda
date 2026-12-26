@@ -127,7 +127,7 @@ TEST(ContextAfterStop, EveryCallOnAStoppedNodeIsRefusedAndNoneCrashes) {
   EXPECT_FALSE(api.objects().put_here(id, data, dannan::sched::FrameType::loader, deadline));
   EXPECT_TRUE(api.objects().put_deferred_here(id, data, dannan::sched::FrameType::loader, deadline).lost);
   EXPECT_FALSE(api.objects().locally_available(id));
-  EXPECT_FALSE(api.objects().cache_local(id, data));
+  EXPECT_FALSE(api.objects().cache_local(id, data, deadline));
   EXPECT_FALSE(api.objects().hydration_available());
   EXPECT_FALSE(api.objects().hydrate(id, bounded_read));
   const auto data_local = on_strand<store::DataLocal>(strand, [&](boost::asio::any_io_executor executor, Context::Objects::LocalDone done) {

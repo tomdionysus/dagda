@@ -2443,10 +2443,10 @@ TEST(StoreDistributedStore, CacheLocalAndHydrateFillTheCache) {
   EXPECT_FALSE(holder.store().hydration_available());
 
   const auto written = pattern(4096, 71);
-  EXPECT_TRUE(reader.store().cache_local(object_id(written), written));
+  EXPECT_TRUE(reader.store().cache_local(object_id(written), written, 5s));
   EXPECT_TRUE(reader.store().locally_available(object_id(written)));
   EXPECT_FALSE(reader.store().held_here(object_id(written)));
-  EXPECT_FALSE(holder.store().cache_local(object_id(written), written));
+  EXPECT_FALSE(holder.store().cache_local(object_id(written), written, 5s));
 
   const auto remote = pattern(4096, 72);
   ASSERT_TRUE(holder.data().put(object_id(remote), remote));

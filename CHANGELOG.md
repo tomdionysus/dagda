@@ -48,11 +48,15 @@ Changed:
 - **A blocking call returns by its deadline.** It waited up to five seconds past it for the answer. The operation is now
   given the deadline less a tenth, 500 ms at most, and with no answer by the deadline the evidence says so in `why`, or,
   for a result without one, the call throws as before.
+- **A device admission's wait is one time over the credit and the slot.** `Devices::admit_data`, and every admission the store
+  makes within a deadline, gave the slot the whole wait again after the credit had used part of it, so up to twice the figure
+  (`StoreDataWork.ACallersWaitIsOneTimeOverTheCreditAndTheSlot`).
 - **A write cancelled while it waited for a worker is not begun.** `WriteOptions::cancelled` was looked at only once the
   write was under way. The evidence says `cancelled` and `lost`. The guide now says how a caller ends one call early.
 - **NOTICE, contract version 10: the forms that took no deadline are gone.** `Objects::put_here`, `put_deferred_here` and
   `ensure_local`, `Control::ensure_local` and `Control::offer` each keep only the form that takes one; a host that called
-  the other adds it. The two puts take the frame too, which had `loader` as its default. `ensure_local` answers with
+  the other adds it. `Objects::cache_local` takes a deadline and `Devices::admit_data` a wait that is always given, where both
+  waited for room on this node's devices with no bound of the caller's. The two puts take the frame too, which had `loader` as its default. `ensure_local` answers with
   `DataLocal` or `ControlLocal`, whose `held` is what the old form returned.
 - **One space nobody can found no longer stops the node's work for the others.** A space whose founding was refused,
   for a member not heard from say, held back garbage collection for every space of the node, and stopped repair and
@@ -399,9 +403,7 @@ Fixed:
   caller was held both bounds per unreachable peer, one peer after another: about 340 s each at the defaults (Ilmarinen's
   finding). `offer(ids, deadline)` and its asynchronous form `offer(ids, deadline, executor, done)` ask every node present
   at once and end by the deadline; `ControlOffer::given_up` names the present nodes that had not taken every object by
-  then and `absent` the nodes known but not present, all of them owed as before. `offer(ids)` stays, now bounded by
-  `control_call` and `metadata_call` together for all peers at once, and is **deprecated**: new code takes the
-  deadline form, and existing callers move to it
+  then and `absent` the nodes known but not present, all of them owed as before. `offer(ids)` went in contract version 10
   (`SimStore.AControlOfferUnderAOneWayCutAnswersByItsDeadlineNamingThePeersGivenUpOn`).
 - **A CONTROL claim's deadline bounds its work, not only its answer (contract version 9).** `Context::Claims::retain`
   answered the caller at its deadline while the store went on claiming, each peer in turn within its own call bounds, on
@@ -425,14 +427,13 @@ Fixed:
 - **Making a DATA object local ends by the caller's deadline (contract version 9).** `Context::Objects::ensure_local(id,
   options, deadline)` and its asynchronous form bound admission, the cache, the fetch and the write here as one time, and
   `store::DataLocal` says whether it is held, why not, and which peers had not answered
-  (`SimStore.ADataFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn`). `ensure_local(id, foreground)` is
-  **deprecated**. `hydrate` keeps to `options.deadline` in its cache write too
+  (`SimStore.ADataFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn`). `ensure_local(id, foreground)` went
+  in contract version 10. `hydrate` keeps to `options.deadline` in its cache write too
 - **Making a CONTROL object local ends by the caller's deadline (contract version 9).** `Context::Control::ensure_local`
   took no deadline and asked each peer in turn, each call given the whole per-peer bound, so a one-way cut held the
   caller, and a store worker, that bound once per peer. `ensure_local(id, deadline)` and its asynchronous form ask every
   peer present at once, keep the first copy that checks, and end by the deadline; `store::ControlLocal` names the peers
-  asked and, when it is not held, those given up on. `ensure_local(id)` stays, now bounded by `fetch_bound()` (one
-  `metadata_call`) for every peer at once, and is **deprecated**
+  asked and, when it is not held, those given up on. `ensure_local(id)` went in contract version 10
   (`SimStore.AControlFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn`).
 - **A wait's barrier and the probe after it share one deadline.** When a peer had restarted since a deferred write, the
   probe that asks it again was given the whole of the wait's deadline a second time. The wait answered in time, but the
@@ -440,8 +441,8 @@ Fixed:
   what the barrier left, and an asynchronous wait's time counts from the call, not from when a worker took it up.
 - **Putting an object on this node ends by the caller's deadline (contract version 9).** `Context::Objects::put_here(id,
   data, frame, deadline)` and `put_deferred_here(id, data, frame, deadline)` hold one time across this node's admission
-  and, on a node that hosts no extents or cannot take it, the put elsewhere. The forms without a deadline are
-  deprecated and end where they did.
+  and, on a node that hosts no extents or cannot take it, the put elsewhere. The forms without a deadline
+  went in contract version 10.
 - **The store's calls over every node end by a deadline (contract version 9).** `DistributedStore::replicate_all` and
   `erase_all` have forms with a deadline that ask every node at once and answer with a `SpreadEvidence`: the nodes that
   did as asked, those that refused and why, and those given up on. `has_on` with a deadline says when a peer did not

@@ -807,8 +807,9 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// cache to fill. hydrate: true once the object is here, fetching it into the
   /// cache if not.
   bool held_here(const ObjectId& id) const { return has(id); }
-  /// Writes through to this node's cache; false when the cache did not take it.
-  bool cache_local(const ObjectId& id, std::span<const uint8_t> data);
+  /// Writes through to this node's cache; false when the cache did not take it, room for it on
+  /// the devices not free within `wait` included.
+  bool cache_local(const ObjectId& id, std::span<const uint8_t> data, std::chrono::milliseconds wait);
   /// Whether the node has a cache to fill.
   bool hydration_available() const;
   /// True once the object is here, fetched into the cache if it was not. options.deadline,

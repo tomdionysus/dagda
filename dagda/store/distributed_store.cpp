@@ -1091,10 +1091,10 @@ bool DistributedStore::has(const ObjectId& id) const { return _data.has(id); }
 
 bool DistributedStore::locally_available(const ObjectId& id) const { return _data.has(id) || _cache.has(id); }
 
-bool DistributedStore::cache_local(const ObjectId& id, std::span<const uint8_t> data) {
+bool DistributedStore::cache_local(const ObjectId& id, std::span<const uint8_t> data, std::chrono::milliseconds wait) {
   if (!_cache.enabled()) return false;
   try {
-    const auto admitted = admit_data(FrameType::speculative, data.size(), no_caller_deadline);
+    const auto admitted = admit_data(FrameType::speculative, data.size(), wait);
     const bool classed = _wrote_classed.load(std::memory_order_relaxed) || message::says_classes(_data.copy_classes(id));
     return admitted && _cache.put(id, data, classed);
   } catch (const std::exception& error) {

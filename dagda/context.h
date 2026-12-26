@@ -490,8 +490,10 @@ class DAGDA_EXPORT Context {
     /// In this node's pool or its cache. Asks no peer.
     bool locally_available(const ObjectId& id) const;
     /// Written through to this node's cache, when it has one; false is only that
-    /// the cache did not take it.
-    bool cache_local(const ObjectId& id, std::span<const uint8_t> data);
+    /// the cache did not take it, the room it waits for on this node's devices not free by
+    /// `deadline` included (the form without one went in contract version 10). Throws
+    /// std::invalid_argument for a deadline that is not positive.
+    bool cache_local(const ObjectId& id, std::span<const uint8_t> data, std::chrono::milliseconds deadline);
     /// This node has a cache to hydrate into.
     bool hydration_available() const;
     /// True once the object is here, fetching it into the cache if not. On the caller's
@@ -1196,7 +1198,7 @@ class DAGDA_EXPORT Context {
     static constexpr dannan::sched::Waits copies_waits = dannan::sched::Waits::state_device | dannan::sched::Waits::network;
     /// How many nodes hold the CONTROL object `id` (contract version 8): every node present
     /// asked at once, the whole wait bounded by `deadline`. `wanted` is every node known,
-    /// as offer(ids) says (an offer reaches each); the count names who holds it, who did not answer, which
+    /// as offer() says (an offer reaches each); the count names who holds it, who did not answer, which
     /// nodes known are not present, and whether this node still owes CONTROL copies of it.
     /// Completes on `executor`, never inline. Throws std::invalid_argument for a deadline
     /// that is not positive.
@@ -1220,13 +1222,13 @@ class DAGDA_EXPORT Context {
     static constexpr dannan::sched::Waits admit_waits = dannan::sched::Waits::locks;
     /// DATA credit, then a device slot, for `bytes` of `frame` work, held by the
     /// returned admission across one device operation, never across a peer's
-    /// answer. `wait`: none runs under the arbiter's no-progress window; zero tries
-    /// once. Nothing when refused, cancelled or stopping. `cancelled`, when given, is
+    /// answer. `wait` is one time over both; zero tries once (the wait of none, bounded
+    /// only by the arbiter's no-progress window, went in contract version 10). Nothing when refused, cancelled or stopping. `cancelled`, when given, is
     /// co-owned for the whole wait. Blocks the caller's own thread. Throws
     /// std::invalid_argument for the control frame (law 1). An admission may be held
     /// past Node::stop(), which refuses any still waiting; it must be dropped before the
     /// node is destroyed.
-    std::optional<store::DataAdmission> admit_data(dannan::sched::FrameType frame, uint64_t bytes, std::optional<std::chrono::milliseconds> wait,
+    std::optional<store::DataAdmission> admit_data(dannan::sched::FrameType frame, uint64_t bytes, std::chrono::milliseconds wait,
                                                    std::shared_ptr<std::atomic_bool> cancelled = {});
     /// One completed DATA read or write of the owner's on these devices: feeds
     /// the pressure signal deferrable work stands aside for. Waits on nothing.

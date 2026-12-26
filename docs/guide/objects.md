@@ -193,7 +193,8 @@ landed by then; a copy still on its way may land later. `put_deferred_here` answ
 each copy still awaited named in it.
 
 Contract version 10 has no form of these calls without a deadline: `Objects::put_here`,
-`put_deferred_here` and `ensure_local`, `Control::ensure_local` and `offer` all take one.
+`put_deferred_here`, `cache_local` and `ensure_local`, `Control::ensure_local` and `offer` all take one.
+`Devices::admit_data` always takes a wait, one time over the credit and the device slot.
 
 Fetching a CONTROL object this node lacks ends by its caller's deadline too (contract version 9).
 `Control::ensure_local(id, deadline)`, or its asynchronous form, asks every peer present at once,
