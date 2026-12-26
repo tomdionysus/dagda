@@ -400,5 +400,58 @@ TEST_F(LedgerHeldLedger, ACopyIsOfTheClassesItsHolderSays) {
   EXPECT_EQ(ledger.classes(lost), one);
 }
 
+// A put under a named class returned, and the node stopped before the first walk's seed was
+// marked. The next walk finds the object with nothing to say its class: unknown, not its stored
+// kind's.
+TEST_F(LedgerHeldLedger, AClassNamedBeforeASeedThatNeverEndedIsUnknown) {
+  dannan::test::TempDir dir;
+  std::mt19937_64 random(24);
+  const auto named = id_of(random);
+  {
+    HeldLedger ledger(dir.path(), key_of(16), small_options(), quiet_logger(), files());
+    ledger.record_put(named, PutClasses::written("one"), true);
+    ledger.flush();
+    ASSERT_FALSE(ledger.seeded());
+  }
+  HeldLedger ledger(dir.path(), key_of(16), small_options(), quiet_logger(), files());
+  ledger.seed([&] {
+    ledger.drop_queued();
+    return std::vector<ObjectId>{named};
+  });
+  EXPECT_EQ(ledger.classes(named), (HeldClasses{.unknown = true, .stored_kind = false, .names = {}}));
+}
+
+// A put of an object held already, under a class it has, writes nothing.
+TEST_F(LedgerHeldLedger, ARepeatedPutWritesNothing) {
+  dannan::test::TempDir dir;
+  HeldLedger ledger(dir.path(), key_of(16), small_options(), quiet_logger(), files());
+  std::mt19937_64 random(25);
+  const auto named = id_of(random);
+  const auto plain = id_of(random);
+  ledger.seed([] { return std::vector<ObjectId>{}; });
+  const auto written = [&] {
+    uintmax_t bytes = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(dir.path()))
+      if (entry.is_regular_file()) bytes += entry.file_size();
+    return bytes;
+  };
+  // Before any class is named, and after.
+  ledger.record_put(plain, PutClasses::written(""), true);
+  ledger.flush();
+  auto before = written();
+  ledger.record_put(plain, PutClasses::written(""), false);
+  ledger.flush();
+  EXPECT_EQ(written(), before);
+  ledger.record_put(named, PutClasses::written("one"), true);
+  ledger.flush();
+  EXPECT_GT(written(), before);
+  before = written();
+  ledger.record_put(named, PutClasses::written("one"), false);
+  ledger.record_put(plain, PutClasses::copied({.unknown = false, .stored_kind = true, .names = {}}), false);
+  ledger.flush();
+  EXPECT_EQ(written(), before);
+  EXPECT_EQ(ledger.classes(named), (HeldClasses{.unknown = false, .stored_kind = false, .names = {"one"}}));
+}
+
 }  // namespace
 }  // namespace dagda::ledger
