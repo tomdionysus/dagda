@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:30Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:36Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -18,17 +18,18 @@ announcement waits for fresh yeses.
   named cases; the record is in `COMPLETED.md`. The whole suite is not run on it; it runs once with the merge list.
 - **One run waits for its cores: `/root/dagda-base/run45.sh` on build node C** (<lab address>; the <lab address> address timed out).
   Queued as `step4` (2 cores, that machine only; reserved at 21:24Z, when Dannan's claim ends). On the grant:
-  `setsid nohup ./run45.sh`, wait for `run45.exit` ("red run N; green run N; suite N", or where it stopped). It ships
-  `red45.tar` (branch `red-answers-classes` `e8fe55c3e`, build/wt-red45: the merge list with only the tests of steps 4
-  and 5a), builds, runs `ContextClassedObjects.*:LedgerHeldLedger.*`; then `green45.tar` (`dcff7bc7b`), the same
-  filter, then the whole suite once. Logs `red45-*.log`, `green45-*.log`. Expected: 21 and 11 cases; note which new ones
-  pass by nature in the red run. Release `step4` at the end, also on failure.
+  `setsid nohup ./run45.sh`, wait for `run45.exit` ("red45 N; red5b N; green5b N; suite N", or where it stopped). Three
+  trees, each built and its named cases run: `red45.tar` (`red-answers-classes` `e8fe55c3e`, build/wt-red45: the tests
+  of steps 4 and 5a without their code), `red5b.tar` (`1bbc93f09`: those done, 5b's tests without its code),
+  `green5b.tar` (`f2d30698d`: all); then the whole suite once. Logs `<tree>-build.log`, `<tree>-run.log`,
+  `green5b-suite.log`. Check the count of cases, and which new ones pass by nature in red. Release `step4` at the end,
+  also on failure.
 - **The forge refuses Dagda's pushes** since about 19:05Z (its own storage; LDC told). Origin has all; the forge lacks
   `feature/write-level` and the plan's commits since. Push again later, never forced.
 - **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `9be0d0af2`
   (`da2dbe748` and one line of docs), origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
-- **The merge list: `feature/cluster-merges` `dcff7bc7b`** (origin; build/wt-merges): own-reads, claim-stripes,
-  background-share, space-founding, the base, step 3, and since 19:26Z steps 4 and 5a (`feature/object-classes`). Its first
+- **The merge list: `feature/cluster-merges` `f2d30698d`** (origin; build/wt-merges): own-reads, claim-stripes,
+  background-share, space-founding, the base, step 3, and since 19:26Z steps 4 and 5a, and now 5b (`feature/object-classes`). Its first
   build (`a79608ed0`, 19:10Z) stopped at one file: `test/fixtures/agree_nodes.h` was written for an older Dannan's
   `Agreement::Call` and `Schedule`. Mended to the shape of Dannan's own fixture (`6dfaebf2a`); no case changed. No
   suite has run on it.
@@ -93,29 +94,18 @@ announcement waits for fresh yeses.
      a held ledger of its own (`open_control_store` gives it `ledger/control`); a trie journal cut at damage (`before_cut`)
      loses records, found again as unknown only once the marker is there; what a host's `replication` means once
      classes are given; that Dagda 0.5.0 opens a state with the marker and other values (the revert rule).
-   - *5b, the local store and the pool: designed 19:30Z, tests written (`c13dc2d5d`, red, not compiled), code next, in build/wt-classes.* From reading
-     `local_store.cpp` (line numbers there):
-     - Only two of its ledger records are writes, both under the index lock: a loose install (860) and a packed one (919). The
-       others are finds or removals and stay `record`.
-     - `ledger::PutClasses`, what a put says: nothing (the default: today's `record`), `written(name)`, or
-       `copied(HeldClasses)` for a copy a holder sent. A last parameter of the five puts of `LocalStore` and of
-       `StoragePool`; `classes(id)` on both, the pool's the union over its backends, known replacing unknown.
-     - `HeldLedger::record_copy(id, HeldClasses)` is needed: `record` then `learn` would add the stored kind's class to
-       a named copy until the marker is there. With no record: exactly the classes given. With one: as `learn`.
-     - A put of an object already held returns early (1017, 1061; `put_sealed` 947, 954) and records nothing: it must add
-       its class there, and only when `classes(id)` lacks it, so a repeated put costs no sync.
-     - A corrupt loose file is replaced by a removal and a new install (1068): the classes it had are read before
-       and recorded with the new ones. A corrupt packed one records no removal and needs nothing.
-     - The pool moves nothing between backends, so it only passes the classes down.
-     - **A fault in 5a, found so:** `HeldLedger::seed` drops all that was queued before its snapshot (`drop_queued`),
-       so a write under a named class during a store's first walk is recorded as its stored kind's class. Red first
-       (named write queued, then the seed whose snapshot has it). Mend: the drop keeps every change of an id for
-       which a class was said; a change says whether it installed the object anew, and over the seed's record such a
-       one starts from no class, not from the stored kind's.
-     - Tests in `store_local_store_ledger_test.cpp` (`StoreBed`, `ledgered()`), loose and packed: the class lasts a restart; a
-       held object written under another class is of both; a received copy is of the classes given, unknown
-       included; a corrupt copy replaced keeps its classes; one found with no record is unknown once any was named;
-       and through the pool.
+   - *5b, the local store and the pool: written, never compiled* (feature/object-classes: red `c13dc2d5d`, `2a8d98a1c`;
+     green `825a1d5f9`; in the prepared run). What it does:
+     - `ledger::PutClasses`, a last parameter of the five puts of `LocalStore` and `StoragePool`: nothing said (the
+       default, today's `record`), `written(name)`, or `copied(HeldClasses)` for a copy a holder sent. `classes(id)` on
+       both; the pool's is the union over its backends, known replacing unknown.
+     - `HeldLedger::record_put(id, classes, anew)`. With no record a copy is of exactly the classes given; with one they
+       are learnt. A put of a held object that adds nothing writes nothing (found at the install, so nothing races it).
+     - A corrupt loose file stored again is not recorded as removed unless the put fails, so its classes stand.
+     - A name too long throws before a backend sees it; else the pool would have taken that backend offline.
+     - Two faults of 5a mended: the seed keeps the changes of an object whose class was said (its snapshot does not say
+       it); and `classed` is made durable by a put's flush before the seed ends, so a walk begun again after a crash
+       finds unknown, not the stored kind's class. What a first, uninterrupted walk finds is of its stored kind's class.
    - *Then:* the wire (puts and fetch replies), then placement and repair.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
