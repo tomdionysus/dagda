@@ -37,7 +37,7 @@ The last two cannot be told from the first on the node itself. So no node decide
 2. **Bind.** If every answer allows it, each member is asked to bind to this act's id, quoting the number it gave. The member writes the id to a small sealed file, `founding`, in the store's directory, syncs it and answers. A member that has kept something, was opened, or was opened again since (another number) refuses.
 3. **Wait** `recovery_wait`, so that a promise given by a node before a wipe is past counting.
 4. **Open.** Only when all have bound: each member is told to open. It does so if it is bound to that id and has kept nothing. "Opened by this act" is synced before the store votes.
-5. `Agreement::found(space)`, so the command ends with a space that works.
+5. `Agreement::found(space)`, so the command ends with a space that works. Only a node that serves the space may propose in it, so an act run elsewhere asks a member that votes to do this, and the next if that one does not answer (2026-12-26).
 
 The answer names what happened at every member, never a bare yes: opened; already founded; or held, with the members that did not answer, or that hold something.
 
