@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:50Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:51Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -38,16 +38,16 @@ Red `68b02bc30`, code `b3436d4c5`: a commit or merge whose own node is gone once
 two cases: `HeadsReconcile.ACommitWhoseOwnNodeIsGone...` and `AMergeWhoseOwnNodeIsGone...`. All nine must fail in their red trees.
 Decided: only the nodes the commit put are asked after, never all it claims, as a head put back to an old root may name nodes another
 member holds; a merge is made up to three times before the other head is set aside, so a lost node holds up no read.
-**Next, in this order:** (a) the head a hold was opened on (7), red then code, decided 2026-12-26 and not written:
+Red `c3d3cb478`, code `cdd5372c4`: the head a hold was opened on (7); two cases, `NodeDeclaredSpaces.WhatAHeldHeadNamesStays...` and
+`AReplacedHeadIsNotHeld`. All eleven must fail in their red trees. As written:
 `Space::hold(view)` pins that view and is empty where its head stands no longer ("read again"), checked after the pin is made. The
 provider reads the pins after the heads and adds what each pinned head names, in `inventory()` and `release()`. A pin leaves the space's
 clock alone, so a long reader keeps what it reads and stops no other release; only a pinned head that is undeclared or holds a value that
 cannot say all clocks its authors at zero. A pin enters the stamp and the release digest only once its head stands no longer: opening one
-never shuts the collector's gates, and dropping one lets what it kept go in a quiet space. Its test in `node_declared_spaces_test.cpp`:
-replaced under a hold both kinds stay while another key's object goes; dropped, they go; a hold on a replaced view is refused.
-(b) what a merge brings that it did not put (11e); (c) a commit's hold
-until it can no longer land, and an object loose, packed or not reached (8, 11d); (d) a member's answer counting its holds, with the
-sooner window; (e) the host's noun in the header's fourth revision; then `run7e.sh` with its trees.
+never shuts the collector's gates, and dropping one lets what it kept go in a quiet space. Its cases: replaced under a hold both kinds stay while another key's object goes; dropped, they go; a hold on a replaced view is refused.
+**Next, in this order:** (a) what a merge brings that it did not put (11e); (b) a commit's hold
+until it can no longer land, and an object loose, packed or not reached (8, 11d); (c) a member's answer counting its holds, with the
+sooner window; (d) the host's noun in the header's fourth revision; then `run7e.sh` with its trees.
 **Step 7, the declaration: written, not compiled or run** (same branch, local). `57b800a3b` is the red commit (the fields, the fixtures,
 nine cases `HeadsDeclaration.*`), `86e4ec6da` the code: `HeadFields::values_say_references`, the option in `SpaceSpec`,
 `TreeRecordShape::says_all`, `TreeShape::first_unsaid`, `Space::check_declaration` at every place a head is made or admitted.
