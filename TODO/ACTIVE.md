@@ -40,7 +40,7 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
 - **The build order** (only step 12 waits on the model of 4.7): 1 the contract header, version 10, declarations only;
   2 one base tip (the 0.9.0 stack `feature/stack-090` 032d4e6ac, the collector over register spaces
   `feature/register-gc` 30e744945, the 0.16.0 repin `feature/dannan-0160` 6c77b6dac: three lines that stand apart today),
-  one build and the suite once on a Pi; 3 write level and evidence; 4 the object read's four answers (T15, T17); 5 object
+  one build and the suite once on a Pi; 2a a node's own reads never go back (Ath G8); 3 write level and evidence; 4 the object read's four answers (T15, T17); 5 object
   classes served (round twenty-nine; hosts told, Ilmarinen by name); 6 the merged spaces' delete rule (T13, T14, T16;
   layout v20); 7 collection under the design; 8 many domains a node and the catalogue; 9 late data, hand-over, returning
   nodes; 10 decided spaces on Dannan's engine, one key at a time (waits on Dannan's engine header); 11 founding over old
@@ -96,6 +96,32 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
   `List::member_throughout(node, incarnation, from_version)` answers P6's question; P8 went to LDC's batch from Dannan
   with one recommendation from all three (the refusal by name), so Dagda sends no second copy. Dannan folds the mends
   into changed sentences (4g) after its engine header and sends them to Dagda to check against its half first.
+- **LDC's host batch answered (2026-12-26); what Dagda now owes from it:**
+  - **Step 2a, new in the build order: a node's own reads never go back** (Ath G8, M.16; LDC's ruling: in 0.9.0
+    before the tag). The base closes neither path: `Space::own_head` (`heads/space.cpp:313-338`) still takes the
+    lower hash on a tie; a commit on a head is still accepted beside a peer's descendant of it. Forced cases, red as
+    designed: 26dcb23bc on `feature/own-reads` (build/wt-ownreads). Mend: on a tie stay with the head served or one
+    that covers it; take an own commit only while its parent is still a head. Inside the mend: confirm how a host
+    learns of each exception (a set-aside head: the heads report; a restored copy: the restored mark; a recovery
+    during a run: to be read) and tell Ath the calls. On the base after step 2's build, before step 3.
+  - **Header revision owed (`context_v10.h`, one commit, checked on a Pi, then commit and sha to LDC):** (1) opening
+    a heads space by DomainId: in a domain to be a merged space is made by its maker alone and taken from a peer by
+    every other node, a decided space is refused `domain_not_decided`, a node without the entry answers `no_entry`;
+    (2) `HandoverRead` says which of three a brought write is: seen by the cluster and removed, never seen, or below
+    the dropped frontier (cannot be told); (3) `directory_slots`' comment: it counts the sets the domain's directory
+    of decided spaces is spread over, caps nothing, 1 for a domain with few spaces.
+  - **Mimir:** step 6 gives the dropped frontier as the way to learn a merged removal can no longer be lost (bounded
+    by the space's window); "every member holds it" offered only if a host needs it sooner (the evidence step 7
+    uses). Section 10's words offered, amended. A late merged write to a moved key: a sibling beside the removal
+    while it stands (Mimir watches the merged space), `below_frontier` after. Space must be keep-both.
+  - **Macha (found-over revert):** the revert holds collection, and moves aside the objects written since the act
+    with the newer metadata (a rename, no second copy), so the act must record in each store the point its writes
+    began after: write this into the found-over section. **Owed, not read: whether Dagda 0.5.0 opens a store
+    directory that still holds the binding and mark files** (read the 0.5.0 tag's open path; answer LDC).
+  - **Epona:** a load case at a million keys in one decided space goes into step 10's gate (one head a space a node
+    is one write queue; a slot's walk and seed grow with its keys; neither measured).
+  - **NodeId:** one type, Dannan's; asked of Dannan; `v10::NodeId` becomes it by `using`. Tell LDC the outcome.
+  - Lugh's fixture question: answered (the installed `dagda_test_fixtures`: `SimStore`, `Cluster`).
 - **The decided-space engine's store port: Dagda's reading SENT to Dannan (2026-12-26); four points await Dannan.**
   The header is `dannan/cluster/store.h` (875d1233 on Dannan's `feature/contract-2`, read at
   `../dannan/build/wt-contract2/dannan/cluster/store.h`; pin nothing); step 10 fakes against it. Dannan's four
