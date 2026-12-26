@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 22:23Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 22:27Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -87,15 +87,18 @@ the commit's share. As written:
   (`put_impl` renews both ages) and is in green7f only. The node the put did not reach belongs to (c): every copy a write counts is a put at
   its node, which renews it (read), and the other node's own 30 days hold. Only the shorter wait could take its copy early.
 
-Then (c), the sooner window: **proposed by reading, no code and no test yet.**
+Then (c), the sooner window: **the put again time is written; the question and the removal are proposed by reading.**
 - *Which objects:* CONTROL whose claims were released here, unreferenced for the retry window and not yet for the grace, and not put again since.
-- *Put again since* cannot be told from a copy's age: a repair push renews that too. Proposed: a mark in the claim ledger's record of the
-  object, set when this node's host puts an object whose record is not empty (claimed, or its claims released) and cleared by the next claim on it. With the mark,
-  the whole grace. It costs a journal frame for such a put only, lasts over a restart, and needs no list that grows. The record keeps `adds` and
-  `removed` by origin (`ledger/retention.h` 59), and a pruned record will not do: with no owner, CONTROL never claimed here is never swept, so
-  the object would stay for good. To check first: that a host's put passes a place that a repair push does not.
+- *Put again since* cannot be told from a copy's age: a repair push renews that too. **Written, not compiled or run** (feature/space-references,
+  local): red `4f70284ed` (three cases, `LedgerRetention.WhenAKnownObjectWasPutAgainOutlivesARestart`, `APutAgainIsKeptOnlyWithTheRecordOfAClaim`,
+  `APutAgainsBytes`), code `5679743a6`; red `fd10ef407` (`Context.OnlyTheHostsOwnPutOfAKnownControlObjectIsRecorded`), code `f24dcc8bb`.
+  The claims record of an object keeps the TIME of the host's last put (`Claims::put_again_ms`, eight bytes after the clocks, log operation 4), and
+  such an object waits the whole grace from it. Nothing clears it (changed from the first proposal, a flag the next claim clears: a late claim
+  of an unrelated commit would have cleared it). Written before the bytes are renewed, so a removal beside it sees one or the other. A never claimed object
+  gets no record, so is never due sooner. The one place a host stages CONTROL is `Context::Control::put`; a commit's own put again is followed by its claim.
+  No run script yet: pack the two pairs with (c)'s next part. An older build refuses a log or record holding the time: one way, as the line is.
 - *The question:* a new message pair, the ids in one batch, asked outside the epoch with a deadline, of everyone in "Who is asked before a sooner removal".
-  A member answers with the members it counts and, for each id, that nothing there keeps it: no claim, no hold, no mark, and not named by its
+  A member answers with the members it counts and, for each id, that nothing there keeps it: no claim, no hold, no put again within the grace, and not named by its
   own inventory, which must be current and include its held heads. An inventory behind its heads is no answer.
 - *The removal:* the same checks as now (epoch, claim stripe, known generation), with the window in place of the grace. A node deletes its own copy only.
 - *Tests, red first:* all answered, it goes after the window; one member silent, kept; one names a member not asked, kept; never named, 30 days; put
