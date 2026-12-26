@@ -35,7 +35,7 @@ in turn. The new line has a deadline form of both, every peer asked at once, but
 - To check: the domains part of `context_v10.h`, and whether a caller can end a call early (only the node's stop is known to).
 **Ruled (22:50Z):** the maintainer: "Ship, gap recorded": no 0.7.x patch; the forge records the 0.7.0 breach and moves to the new line. LDC accepts the
 mend: the end time is fixed when the call is made, queue included; zero refused by name; contract 10 drops the forms without a deadline; **the 5 s margin of
-`context.cpp` `await()` goes too**, so nothing runs past the caller's figure (in hand, on feature/bounded-calls; how, under Decisions). Also owed: the asynchronous write and read checked, the
+`context.cpp` `await()` goes too**, so nothing runs past the caller's figure (red `ce417f0d4`, two `Context.ABlockingForm*` cases, 2 of 2 to fail; code `61b92effe`; not compiled, and in no run script yet; how, under Decisions). Also owed: the asynchronous write and read checked, the
 domains part of the header, a way for a host to end one call early or the reason the deadline is enough, and the changed calls listed with the header's
 fourth revision, which LDC relays to the hosts.
 Answered to LDC at 22:02Z. Branch `feature/bounded-calls` (build/wt-boundcalls, off `faed18cb9`, local): red `53182f532` and
