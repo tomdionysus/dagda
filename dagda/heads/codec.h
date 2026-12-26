@@ -48,6 +48,12 @@ struct DAGDA_EXPORT HeadFields {
   /// Whatever of the state only a policy commit may change, in any form that compares:
   /// a mutation that moves it is refused (mgr:1713-1718).
   Bytes policy;
+  /// The head records that every value of the space says all it references, DATA and CONTROL
+  /// (TreeRecordShape::says_all). Set by one mutation of the owner's, where every value does, and
+  /// never cleared. Only a space opened with SpaceSpec::values_say_references stands on such a
+  /// head, so an owner's codec keeps the flag in a form a build that does not know it refuses
+  /// (UnknownForm). False on every head that does not record it.
+  bool values_say_references = false;
 };
 
 /// The bytes of a head space are the owner's (the plan's section 2.0): Dagda holds

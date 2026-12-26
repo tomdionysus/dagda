@@ -227,6 +227,11 @@ struct DAGDA_EXPORT TreeRecordShape {
   // CONTROL objects the value names in its leaf. The tree's own nodes, `child_root` and
   // `spill` among them, are never listed: the tree knows those itself.
   std::vector<ObjectId> control;
+  // Whether the value says all it references. False for one that refers to objects its
+  // records do not name, as a value of an older form may: a space holding one cannot
+  // record that its values say their references (HeadFields::values_say_references). A
+  // value whose spill holds such a record says so here, in its leaf.
+  bool says_all = true;
 };
 
 // What a tree needs to know of a leaf record's value whatever its type. A record

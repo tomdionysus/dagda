@@ -35,6 +35,8 @@ struct NeutralRef {
   ObjectId id{};
   bool operator==(const NeutralRef&) const = default;
 };
+// On an item's weight: it refers to objects its records do not name.
+inline constexpr uint64_t unsaid_bit = 1ULL << 63;
 inline constexpr size_t neutral_ref_bytes = 8 + 4 + 1 + 32;
 
 struct NeutralItem {
@@ -114,7 +116,8 @@ class NeutralValues final : public heads::TreeValues<NeutralItem> {
 
   heads::TreeRecordShape shape(dannan::net::Reader& in) const override {
     heads::TreeRecordShape out;
-    (void)in.view(1 + 4 + 8 + 8);
+    (void)in.view(1 + 4 + 8);
+    out.says_all = (in.u64() & unsaid_bit) == 0;
     switch (in.u8()) {
       case form_none:
         break;

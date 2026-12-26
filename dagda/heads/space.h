@@ -535,6 +535,12 @@ struct DAGDA_EXPORT SpaceSpec {
   /// (SpaceServices::held_by_all, MutationContext::covered): a keep-both register space with a
   /// tombstone window sets it, so a put on a side that never saw a remove is not left alone.
   bool sweep_after_holders = false;
+  /// The owner's build says all that every value references, so a mutation of it may record so in
+  /// the head (HeadFields::values_say_references). Setting this changes nothing by itself. Without
+  /// it no head that records it is stood on here: not turned on, founded, taken from a peer or
+  /// opened, each refused naming this option. Set it on every node of the space before one of
+  /// them turns the flag on: a node without it takes no head from then on.
+  bool values_say_references = false;
 };
 
 /// How the offer of a commit to the cluster's agreed members came out (SpaceServices::confirm).

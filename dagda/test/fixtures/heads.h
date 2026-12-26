@@ -260,6 +260,9 @@ inline std::optional<NeutralDelta> neutral_delta(const NeutralHead& before, cons
   return delta;
 }
 
+// The note that is the neutral head's HeadFields::values_say_references.
+inline constexpr const char* declared_note = "declared";
+
 inline NeutralTree& replay_tree() {
   static NeutralTree tree = neutral_tree();
   return tree;
@@ -305,7 +308,7 @@ class NeutralCodec final : public Codec {
   }
   HeadFields head_fields(const State& state) const override {
     const auto& head = *as_head(state);
-    HeadFields fields{head.clock, head.merge_parents, head.floor, head.root, {}};
+    HeadFields fields{head.clock, head.merge_parents, head.floor, head.root, {}, head.notes.get().contains(declared_note)};
     // What only a policy commit may move: the notes under "policy/".
     for (auto at = head.notes.get().lower_bound("policy/"); at != head.notes.get().end() && at->first.starts_with("policy/"); ++at) {
       fields.policy.insert(fields.policy.end(), at->first.begin(), at->first.end());

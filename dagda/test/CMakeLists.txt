@@ -53,6 +53,7 @@ add_executable(dagda_tests
   heads_seed_test.cpp
   heads_survey_test.cpp
   heads_tree_test.cpp
+  heads_declaration_test.cpp
   heads_tree_control_test.cpp
   heads_tree_vectors_test.cpp
   heads_watch_test.cpp
