@@ -549,6 +549,7 @@ void Node::open() {
   if (chain_failure) std::rethrow_exception(chain_failure);
 
   // What reads both.
+  _holds = std::make_unique<ledger::Holds>(_data->claim_locks());
   _ledger = std::make_unique<ledger::RetentionLedger>(*_claims, *_data, *_control, _context.time().source());
   ready(plane_retention);
   // Device-pressure admission; a zero target turns it off, as Macha's does.
@@ -836,6 +837,7 @@ void Node::stop() {
   close("claims", _claims);
   close("cache", _cache);
   close("control-store", _control);
+  _holds.reset();
   // The admission parts stay, stopped above, until the node is destroyed: a DataAdmission the
   // host still holds from Context::devices().admit_data names them, and gives back into them.
   close("storage-pool", _data);

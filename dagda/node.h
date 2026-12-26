@@ -45,6 +45,7 @@
 #include "dagda/lease/local_records.h"
 #include "dagda/lease/membership.h"
 #include "dagda/ledger/collector.h"
+#include "dagda/ledger/holds.h"
 #include "dagda/ledger/reference_counts.h"
 #include "dagda/ledger/retention.h"
 #include "dagda/ledger/retention_ledger.h"
@@ -538,6 +539,8 @@ class DAGDA_EXPORT Node {
   ledger::RetentionStore& claims() noexcept { return *_claims; }
   /// The retention ledger, over the claims and both stores.
   ledger::RetentionLedger& ledger() noexcept { return *_ledger; }
+  /// What this node's running operations hold, which its sweeps keep.
+  ledger::Holds& holds() noexcept { return *_holds; }
   /// The reference counts.
   ledger::ReferenceCounts& references() noexcept { return *_references; }
   /// The distributed store.
@@ -894,6 +897,8 @@ class DAGDA_EXPORT Node {
   // Whether the state directory itself is a copy put back, with heads or without them.
   std::unique_ptr<heads::OwnFiles> _own_files;
   std::unique_ptr<store::StoragePool> _data;
+  // Over the pool's claim stripes: gone before it, and after everything that holds.
+  std::unique_ptr<ledger::Holds> _holds;
   std::unique_ptr<store::DataResourceArbiter> _credit;
   std::unique_ptr<store::IoReserve> _io;
   std::unique_ptr<dannan::status::ActivityClocks> _activity;

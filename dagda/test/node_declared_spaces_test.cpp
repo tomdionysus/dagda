@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <optional>
@@ -25,6 +26,7 @@
 #include "dagda/heads/messages.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
+#include "dagda/ledger/holds.h"
 #include "dagda/node.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads.h"
@@ -375,6 +377,72 @@ TEST(NodeDeclaredSpaces, ControlNoClaimWasReleasedForStays) {
   EXPECT_FALSE(a.control().has(dropped)) << "nothing was collected, so nothing is tested";
   EXPECT_TRUE(a.control().has(own)) << "a host's own object, never claimed";
   for (const auto& node : replaced) EXPECT_TRUE(a.control().has(node)) << "an undeclared space's";
+  a.stop();
+}
+
+// Forced test 7, the node's sweeps: what a running operation holds stays though its last value was
+// replaced and every wait has run out, both kinds; let go, it goes.
+TEST(NodeDeclaredSpaces, WhatARunningOperationHoldsStaysUntilItEnds) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  const auto data = data_object(a, 55);
+  const auto control = control_object(a, 56);
+  auto second = ref_to(control, true);
+  second.start = 1;
+  ASSERT_TRUE(put(a, space, "k", {ref_to(data), second}));
+  ASSERT_TRUE(put(a, space, "k", {}));
+  std::optional<ledger::Hold> hold(std::in_place, a.dagda_node().holds());
+  EXPECT_TRUE(hold->add(std::vector<store::ObjectId>{data, control}).empty());
+  collect(a, bed.wall);
+  EXPECT_TRUE(a.data().has(data)) << "deleted under the operation that holds it";
+  EXPECT_TRUE(a.control().has(control)) << "deleted under the operation that holds it";
+  hold.reset();
+  collect(a, bed.wall);
+  EXPECT_FALSE(a.data().has(data));
+  EXPECT_FALSE(a.control().has(control));
+  a.stop();
+}
+
+// Notes which of the CONTROL objects it is asked to claim no operation holds.
+class HeldAtClaim final : public heads::ClaimBarrier {
+ public:
+  std::vector<store::ObjectId> retain_data_here(const std::vector<store::ObjectId>&, const heads::Dot&) override { return {}; }
+  std::vector<store::ObjectId> retain_data(const std::vector<store::ObjectId>&, const heads::Dot&) override { return {}; }
+  bool retain_control_here(const std::vector<store::ObjectId>& ids, const heads::Dot&) override {
+    for (const auto& id : ids) {
+      claimed_ids.fetch_add(1);
+      if (!holds || !holds->held(id)) unheld.fetch_add(1);
+    }
+    return true;
+  }
+  std::atomic<ledger::Holds*> holds{nullptr};
+  std::atomic_uint64_t claimed_ids{0};
+  std::atomic_uint64_t unheld{0};
+};
+
+// Forced test 11f: a commit holds every node of its tree from its build to its claim, a node it found
+// here already as one it wrote, and nothing after it has ended.
+TEST(NodeDeclaredSpaces, ACommitHoldsItsTreeUntilItHasClaimedIt) {
+  HeldAtClaim barrier;
+  Bed bed;
+  auto options = bed.options();
+  options.exchange.claims = &barrier;
+  auto& a = bed.cluster.add("a", std::move(options));
+  a.start();
+  const auto space = open_space(a);
+  barrier.holds = &a.dagda_node().holds();
+  ASSERT_TRUE(put(a, space, "k", {}));
+  const auto first = tree_nodes(a, space);
+  ASSERT_TRUE(put(a, space, "l", {}));
+  ASSERT_TRUE(edit(a, space, [](test::NeutralEditing& editing) { editing.delta.erase_keys.push_back("l"); }));
+  ASSERT_EQ(tree_nodes(a, space), first) << "no node was used again, so that half is not tested";
+  EXPECT_GT(barrier.claimed_ids.load(), 0u);
+  EXPECT_EQ(barrier.unheld.load(), 0u);
+  EXPECT_EQ(a.dagda_node().holds().size(), 0u) << "kept after the commit ended";
+  barrier.holds = nullptr;
   a.stop();
 }
 
