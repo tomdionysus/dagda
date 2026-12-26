@@ -845,10 +845,10 @@ TEST(HeadsCaughtUp, AStartingMemberThatHoldsTheSpaceHoldsTheSweepUntilItOpensIt)
   b.stop();
   ASSERT_TRUE(cluster.dead_to(a, b.id()));
   b.options().spaces.clear();
-  const auto before = b.calls_of(numbers().get_heads);
+  const auto before = b.calls_of(types().get_heads);
   b.start();
   ASSERT_TRUE(cluster.converged());
-  ASSERT_TRUE(wait_until([&] { return b.calls_of(numbers().get_heads) > before; }, 20s)) << "the starting member was never asked";
+  ASSERT_TRUE(wait_until([&] { return b.calls_of(types().get_heads) > before; }, 20s)) << "the starting member was never asked";
   // Asks it once more, and answers when that ask has ended or at the deadline.
   const auto answer = ask(a, Freshness::fresh, 2s);
   EXPECT_TRUE(answer.finished) << answer.why;
@@ -1035,7 +1035,7 @@ TEST(HeadsCaughtUp, ARegisterRemovedAfterAReformDoesNotReturnFromAMemberThatWasS
   for (auto* node : {&a, &b})
     node->interpose(
         [](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-          const auto& n = numbers();
+          const auto& n = types();
           for (const auto cut : {n.put_history_entry, n.put_commit, n.accept_commit, n.get_history_entry, n.has_history_entry, n.get_heads,
                                  n.get_history_record, n.get_committed, n.get_current, n.notice})
             if (type == cut) return dannan::net::Handled::failed(503, "cut", "cut off by the test");
@@ -1053,10 +1053,10 @@ TEST(HeadsCaughtUp, ARegisterRemovedAfterAReformDoesNotReturnFromAMemberThatWasS
   ASSERT_TRUE(cluster.dead_to(a, b.id()));
   a.interpose({});
   b.interpose({});
-  const auto before = b.calls_of(numbers().get_heads);
+  const auto before = b.calls_of(types().get_heads);
   b.start();
   ASSERT_TRUE(cluster.converged());
-  ASSERT_TRUE(wait_until([&] { return b.calls_of(numbers().get_heads) > before; }, 20s)) << "the starting member was never asked";
+  ASSERT_TRUE(wait_until([&] { return b.calls_of(types().get_heads) > before; }, 20s)) << "the starting member was never asked";
   (void)ask(a, Freshness::fresh, 2s);
   wall.advance(24h * 31);
   ASSERT_TRUE(puts(a, "kk"));
