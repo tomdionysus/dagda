@@ -340,13 +340,33 @@ void Space::clear_stale_set_aside() const {
     _replica->clear_set_aside();
 }
 
-void HeldHeads::add(const SpaceView&) {}
+void HeldHeads::add(const SpaceView& view) {
+  Lock lock(_mutex);
+  auto& held = _held[view.hash];
+  if (held.holds++ == 0) held.view = view;
+}
 
-void HeldHeads::drop(const Hash256&) noexcept {}
+void HeldHeads::drop(const Hash256& head) noexcept {
+  Lock lock(_mutex);
+  const auto found = _held.find(head);
+  if (found != _held.end() && --found->second.holds == 0) _held.erase(found);
+}
 
-std::vector<SpaceView> HeldHeads::replaced(std::span<const HeadIdentity>) const { return {}; }
+std::vector<SpaceView> HeldHeads::replaced(std::span<const HeadIdentity> standing) const {
+  std::vector<SpaceView> out;
+  Lock lock(_mutex);
+  for (const auto& [hash, held] : _held)
+    if (std::none_of(standing.begin(), standing.end(), [&](const HeadIdentity& at) { return at.hash == hash; })) out.push_back(held.view);
+  return out;
+}
 
-std::optional<HeadHold> Space::hold(const SpaceView& view) const { return std::optional<HeadHold>(std::in_place, _held, view); }
+std::optional<HeadHold> Space::hold(const SpaceView& view) const {
+  // Held first and looked at second: a head replaced after the look is one every later sweep finds held.
+  std::optional<HeadHold> hold(std::in_place, _held, view);
+  const auto standing = usable_head_identities();
+  if (std::none_of(standing.begin(), standing.end(), [&](const HeadIdentity& at) { return at.hash == view.hash; })) return std::nullopt;
+  return hold;
+}
 
 std::vector<HeadIdentity> Space::usable_head_identities() const {
   clear_stale_set_aside();

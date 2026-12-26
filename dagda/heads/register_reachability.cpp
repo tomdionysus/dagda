@@ -54,7 +54,8 @@ uint64_t as_generation(const Hash256& digest) {
 
 // One space's part of the stamp: its view, and which heads are usable here. The heads are part
 // of it because one can stand beside another, or go, with the view and its generation unmoved.
-void stamp_space(Sha256Hasher& hash, const SpaceId& id, uint64_t generation, uint64_t revision, std::span<const HeadIdentity> heads) {
+void stamp_space(Sha256Hasher& hash, const SpaceId& id, uint64_t generation, uint64_t revision, std::span<const HeadIdentity> heads,
+                 std::span<const SpaceView> held) {
   hash.update(id.bytes);
   hash_u64(hash, generation);
   hash_u64(hash, revision);
@@ -63,6 +64,10 @@ void stamp_space(Sha256Hasher& hash, const SpaceId& id, uint64_t generation, uin
     hash_u64(hash, head.generation);
     hash.update(head.hash.bytes);
   }
+  // Only those replaced: a hold on a head that stands moves nothing, and the end of one on a head that
+  // does not lets a quiet space's sweep see what it kept.
+  hash_u64(hash, held.size());
+  for (const auto& view : held) hash.update(view.hash.bytes);
 }
 
 // What one view of a register space refers to: the objects its registers name (DATA) and the
@@ -149,7 +154,8 @@ uint64_t stamp(const RegisterSpaces& registers, const Spaces* spaces) {
     const auto* space = spaces->find(id);
     if (!space) continue;
     any = true;
-    stamp_space(hash, id, space->current_generation(), space->current_revision(), space->usable_head_identities());
+    const auto heads = space->usable_head_identities();
+    stamp_space(hash, id, space->current_generation(), space->current_revision(), heads, space->held_beside(heads));
   }
   return any ? as_generation(hash.finish()) : 0;
 }
@@ -213,12 +219,12 @@ std::set<NodeId> RegisterReachability::listed_elsewhere() const {
   return out;
 }
 
-std::optional<std::string> RegisterReachability::unsaid_key(const Space& space, const HeadIdentity& head, const TreeNodeStore& nodes,
+std::optional<std::string> RegisterReachability::unsaid_key(const Space& space, const SpaceView& head, const TreeNodeStore& nodes,
                                                             const std::function<void()>& pause) {
   const auto kept = _judged.find(head.hash);
   if (kept != _judged.end()) return kept->second;
   std::optional<std::string> key;
-  if (const auto root = space.fields(space.view_of(head)).root) key = space.spec().tree->first_unsaid(std::nullopt, *root, nodes, pause);
+  if (const auto root = space.fields(head).root) key = space.spec().tree->first_unsaid(std::nullopt, *root, nodes, pause);
   if (_judged.size() >= heads_judged_kept) _judged.clear();
   _judged.emplace(head.hash, key);
   return key;
@@ -427,12 +433,13 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
     auto* space = _spaces->find(entry.id);
     if (!space) {
       out.complete = false;
-      stamp_space(stamp, entry.id, 0, 0, {});
+      stamp_space(stamp, entry.id, 0, 0, {}, {});
       continue;
     }
     // Which heads are usable, read before the heads themselves: one that arrives while they
     // are read is not in the stamp, so generation() moves past this inventory.
     std::vector<HeadIdentity> identities;
+    std::vector<SpaceView> held;
     uint64_t generation = 0;
     uint64_t revision = 0;
     try {
@@ -440,6 +447,7 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
       // A sole head held here and not yet read: the view moves to it, as a read would, so the
       // collector is not held behind a space no host has read since.
       const auto heads = space->usable_heads();
+      held = space->held_beside(identities);
       // One accepted and not among those read cannot be read here: what it refers to is unknown.
       for (const auto& at : identities)
         if (std::none_of(heads.begin(), heads.end(), [&](const Record& head) { return head.hash == at.hash; })) out.complete = false;
@@ -459,6 +467,7 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
         // What every other usable head names stays too, whichever a merge keeps.
         for (const auto& head : heads)
           if (head.hash != view->hash) read(space->view_of(HeadIdentity{head.generation, head.hash}));
+        for (const auto& at : held) read(at);
         prove(entry, *space, pause);
       } else if (heads.size() != 1 || heads.front().generation > 1 || space->replica().recovery_required()) {
         // Genesis alone names nothing: a space nobody is known to have founded holds no sweep back. One a
@@ -471,7 +480,7 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
     } catch (const std::exception&) {
       out.complete = false;
     }
-    stamp_space(stamp, entry.id, generation, revision, identities);
+    stamp_space(stamp, entry.id, generation, revision, identities, held);
   }
   out.generation = spaces.empty() ? 0 : as_generation(stamp.finish());
   _last_stamp = out.generation;
@@ -498,7 +507,7 @@ std::optional<contract::Hash256> RegisterReachability::release_head() {
     const auto authors = space->replica().own_authors();
     spaces_own.insert(authors.own.begin(), authors.own.end());
     if (authors.node) _known_nodes.insert(*authors.node);
-    HeldSpace one{entry.id, {}};
+    HeldSpace one{entry.id, {}, {}};
     for (const auto& head : space->usable_heads()) one.heads.push_back(HeadIdentity{head.generation, head.hash});
     if (one.heads.empty()) return std::nullopt;
     std::sort(one.heads.begin(), one.heads.end(), [](const HeadIdentity& a, const HeadIdentity& b) { return a.hash < b.hash; });
@@ -508,6 +517,9 @@ std::optional<contract::Hash256> RegisterReachability::release_head() {
       hash_u64(hash, head.generation);
       hash.update(head.hash.bytes);
     }
+    one.held = space->held_beside(one.heads);
+    hash_u64(hash, one.held.size());
+    for (const auto& view : one.held) hash.update(view.hash.bytes);
     held.push_back(std::move(one));
   }
   for (const auto& node : _nodes()) _known_nodes.insert(node);
@@ -565,7 +577,7 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
           _known_nodes.insert(writers.all.begin(), writers.all.end());
         } else {
           refer(*space, view, *nodes, {}, out);
-          const auto key = unsaid_key(*space, at, *nodes, {});
+          const auto key = unsaid_key(*space, view, *nodes, {});
           says = !key;
           if (key && (!unsaid || *key < *unsaid)) unsaid = key;
         }
@@ -573,6 +585,22 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
         // them lists is clocked at zero, so no claim it wrote is released. So does a head holding a
         // value that cannot say all it references, which a merge may bring.
         for (const auto& [author, sequence] : space->fields(view).clock) lower(author, held.heads.size() == 1 && says ? sequence : 0);
+      }
+      for (const auto& view : held.held) {
+        if (map) {
+          const auto writers = refer(*space, *map, view, *nodes, {}, out);
+          _known_nodes.insert(writers.all.begin(), writers.all.end());
+          continue;
+        }
+        refer(*space, view, *nodes, {}, out);
+        // One from before the declaration, or with a value that cannot say all, may name what is not
+        // listed here: nothing the space claims goes while it is held.
+        const auto fields = space->fields(view);
+        const auto key = unsaid_key(*space, view, *nodes, {});
+        if (key && (!unsaid || *key < *unsaid)) unsaid = key;
+        if (key || !fields.values_say_references)
+          for (const auto& at : held.heads)
+            for (const auto& [author, sequence] : space->fields(space->view_of(at)).clock) lower(author, 0);
       }
       if (unsaid)
         _unsaid[held.id] = *unsaid;

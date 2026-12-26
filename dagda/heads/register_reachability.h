@@ -21,6 +21,7 @@
 #include "dagda/export.h"
 #include "dagda/heads/record.h"
 #include "dagda/heads/register_spaces.h"
+#include "dagda/heads/space.h"
 #include "dannan/contract/time_source.h"
 
 namespace dagda::heads {
@@ -28,7 +29,6 @@ namespace dagda::heads {
 class Space;
 class Spaces;
 class TreeNodeStore;
-struct SpaceView;
 
 /// What the register spaces and the declared spaces open on this node refer to, as the collector asks it: Dagda's own
 /// ReachabilityProvider, which the node always runs, unioned with an owner's when one is
@@ -47,6 +47,9 @@ struct SpaceView;
 /// objects every one of its heads names stay referenced, and every author its heads' clocks list
 /// is clocked at zero, so no claim they wrote is released. Across spaces an author's clock is
 /// the lowest any space gives it.
+///
+/// What a running operation holds (Space::hold) stays referenced once its head is replaced. The held head leaves
+/// the space's clock alone, so a long read stops no other release, unless what it names cannot be told in full.
 ///
 /// A space answers only for what it claimed itself. Up to 0.5.0 every space of a node wrote under
 /// the node's own id, so a clock entry under a node id, or under an author a space that is no
@@ -135,6 +138,8 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   struct HeldSpace {
     SpaceId id{};
     std::vector<HeadIdentity> heads;
+    // The views running operations hold of heads replaced since.
+    std::vector<SpaceView> held;
   };
   // A release head's answer: its spaces, the authors listed elsewhere, which are clocked at zero,
   // and the only ones that are not, those known to be a space's own.
@@ -153,7 +158,7 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   // The authors listed by the open spaces that are neither a register space nor declared. Throws when a head cannot be read.
   std::set<NodeId> listed_elsewhere() const;
   // The first key under `head` whose value cannot say all it references, none when all do: read once for a head, then kept.
-  std::optional<std::string> unsaid_key(const Space& space, const HeadIdentity& head, const TreeNodeStore& nodes, const std::function<void()>& pause);
+  std::optional<std::string> unsaid_key(const Space& space, const SpaceView& head, const TreeNodeStore& nodes, const std::function<void()>& pause);
   // Takes as a space's own the author of each commit that proves it is no node's id: of the space's usable
   // heads, and of those a merge among them joined. A commit that could not be read leaves the space in `_unread`.
   void prove(const Open& entry, Space& space, const std::function<void()>& pause);
