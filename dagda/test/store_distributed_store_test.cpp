@@ -1710,7 +1710,8 @@ TEST(DistributedStore, DurableSkipsADeadMemberAndCatchesItUp) {
 
 // A member back from the dead that does not say whether it holds an owed copy has not said it
 // lacks one: silence and a refusal both leave the copy owed and send no bytes, and once it
-// answers it is brought the copy.
+// answers it is brought the copy. The writer restarts while the member is away, so the write's
+// ticket, which brings its copy without asking, is gone and only the owed record is left.
 TEST(DistributedStore, AnOwedCopyIsNotSentToAMemberThatDoesNotSayItLacksIt) {
   for (const bool silent : {true, false}) {
     SCOPED_TRACE(silent ? "silent" : "refusing");
@@ -1735,6 +1736,8 @@ TEST(DistributedStore, AnOwedCopyIsNotSentToAMemberThatDoesNotSayItLacksIt) {
     write.deadline = 10s;
     const auto evidence = writer.store().write(id, data, write);
     ASSERT_FALSE(evidence.settled);
+    writer.restart();
+    ASSERT_EQ(writer.store().owed_count(), 1u);
 
     dannan::test::GateOpener opener(asked);
     member.interpose([&](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
@@ -1745,17 +1748,16 @@ TEST(DistributedStore, AnOwedCopyIsNotSentToAMemberThatDoesNotSayItLacksIt) {
     const auto sent_before = member.calls_of(message::put_object);
     const auto asked_before = member.calls_of(message::have_object);
     member.start();
-    // A second question means a whole pass went by after the first went unanswered.
-    ASSERT_TRUE(wait_until([&] { return member.calls_of(message::have_object) >= asked_before + 2; }));
+    // A second question means a whole pass went by after the first went unanswered; bytes sent end
+    // the wait too.
+    ASSERT_TRUE(wait_until([&] { return member.calls_of(message::have_object) >= asked_before + 2 || member.calls_of(message::put_object) > sent_before; }));
     EXPECT_EQ(member.calls_of(message::put_object), sent_before);
     EXPECT_FALSE(member.data().has(id));
-    EXPECT_FALSE(writer.store().status(evidence.ticket)->settled);
+    EXPECT_EQ(writer.store().owed_count(), 1u);
 
     answering = true;
     asked.open();
-    const auto caught_up = writer.store().wait(evidence.ticket, 20s);
-    ASSERT_TRUE(caught_up);
-    EXPECT_TRUE(caught_up->settled);
+    EXPECT_TRUE(wait_until([&] { return writer.store().owed_count() == 0; }));
     EXPECT_TRUE(member.data().has(id));
   }
 }
