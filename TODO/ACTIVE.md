@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 22:45Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 22:55Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -35,7 +35,7 @@ in turn. The new line has a deadline form of both, every peer asked at once, but
 - To check: the domains part of `context_v10.h`, and whether a caller can end a call early (only the node's stop is known to).
 **Ruled (22:50Z):** the maintainer: "Ship, gap recorded": no 0.7.x patch; the forge records the 0.7.0 breach and moves to the new line. LDC accepts the
 mend: the end time is fixed when the call is made, queue included; zero refused by name; contract 10 drops the forms without a deadline; **the 5 s margin of
-`context.cpp` `await()` goes too**, so nothing runs past the caller's figure (red first, not written). Also owed: the asynchronous write and read checked, the
+`context.cpp` `await()` goes too**, so nothing runs past the caller's figure (in hand, on feature/bounded-calls; how, under Decisions). Also owed: the asynchronous write and read checked, the
 domains part of the header, a way for a host to end one call early or the reason the deadline is enough, and the changed calls listed with the header's
 fourth revision, which LDC relays to the hosts.
 Answered to LDC at 22:02Z. Branch `feature/bounded-calls` (build/wt-boundcalls, off `faed18cb9`, local): red `53182f532` and
@@ -1734,6 +1734,11 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### A blocking call keeps a tenth of its deadline for answering (Dagda, 2026-12-26)
+The blocking forms waited 5 s past the caller's figure for the completion. Without the margin alone, each timeout would race its own answer and lose the evidence
+(`settled`, `why`). So the operation inside is given the deadline less a tenth, 500 ms at most, as a commit's own work already is (`bounded`), and the call ends at the
+caller's figure whatever has arrived. With nothing arrived, evidence that has a `why` says that the deadline passed, unsettled; the few without one throw, as they did.
 
 ### A member with no state to ask does not answer for the sooner removal (Dagda, 2026-12-26)
 A node with no owner and no space open yet (`InventoryCurrency::by_claims`) may hold on disk a head it has not opened, so its claims alone do not show that nothing there names
