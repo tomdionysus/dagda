@@ -27,13 +27,15 @@ namespace dagda::v10 {
 /// class the domain has not.
 class DAGDA_EXPORT ContextClassedObjects final : public ClassedObjects {
  public:
-  /// The members that may hold a class now, in reach or not: the agreed list's, by the
-  /// class's capability. Never nought on a node that stores.
-  using Members = std::function<uint32_t(const ObjectClass&)>;
+  /// The members that may hold a copy of a class now, in reach or not: the agreed list's, by
+  /// the class's capability, and any that has lost the capability and may not have drained its
+  /// copies yet. Each once, this node among them on a node that stores. Its size bounds the
+  /// copies a write seeks.
+  using Members = std::function<std::vector<NodeId>(const ObjectClass&)>;
 
   /// `objects` is the node's and must outlive this. `self` is this node, `domain` the domain
   /// it holds, `classes` that domain's classes, the first being the one an empty name means;
-  /// none, and every write is refused `no_such_class`. `members` is asked at each write.
+  /// none, and every write is refused `no_such_class`. `members` is asked at each call.
   /// Throws std::invalid_argument for a class with no copies, a spread of nought or above
   /// its copies, or a name another class has.
   ContextClassedObjects(Context::Objects& objects, NodeId self, domain::DomainId domain, std::vector<ObjectClass> classes, Members members);
