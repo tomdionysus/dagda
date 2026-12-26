@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:07Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:20Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -17,14 +17,15 @@ announcement waits for fresh yeses.
 - **Step 3, write level and evidence: DONE at `523e1b6bd`** (`feature/write-level`, `build/wt-writelevel`), 77 of 77
   named cases; the record is in `COMPLETED.md`. The whole suite is not run on it; it runs once with the merge list.
 - The build tree is on build node C (`/root/dagda-base`, `step2.sh '<filter>'`: build -j2, then the filter; `step2.exit`,
-  `step2-build.log`, `step2-run.log`). Its source is step 3's. No claim is held.
+  `step2-build.log`, `step2-run.log`). Its <lab address> address timed out at 19:09Z; <lab address> answers.
 - **The forge refuses Dagda's pushes** since about 19:05Z (its own storage; LDC told). Origin has all; the forge lacks
   `feature/write-level` and the plan's commits since. Push again later, never forced.
-- **Cores:** waiting in the claim board's queue for two on any machine (a background `claim-board wait`, 120 minutes from
-  about 19:06Z), for the merge list's build and its one suite run. On its exit: check `claims_list`, ship `build/wt-merges`.
+- **The merge list is building on build node C** since 19:10Z (claim: 2 cores to 21:07Z): `a79608ed0`, all 498 files checked by
+  hash, `/root/dagda-base/merges.sh` (build -j2, then the whole suite once), `merges.exit`, `merges-build.log`,
+  `merges-suite.log`. When it ends: check the counts, release the claim. That tree is no longer step 3's.
 - **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `9be0d0af2`
   (`da2dbe748` and one line of docs), origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
-- **The merge list: all four MERGED, never compiled.** `build/wt-merges` (`feature/cluster-merges`, LOCAL,
+- **The merge list: all four MERGED, being compiled.** `build/wt-merges` (`feature/cluster-merges`, LOCAL,
   `a79608ed0`, step 3 merged in cleanly): own-reads, claim-stripes, background-share, space-founding. The conflicts were text and one
   registration line; the founding act's messages have types by name (`dagda/founding`, `dagda/founding_reply`), with the
   messages test covering them. The base is merged in as `1ef3616ee`, cleanly.
@@ -39,27 +40,31 @@ announcement waits for fresh yeses.
 2. The merge list with step 3 merged in: compiled, the base carried forward to it, the suite once; tell LDC, and Ath
    through LDC how a host learns of each own-reads exception.
 3. Code for the header's late data and entry versions comes with step 9 and step 6.
-4. **Step 4, the read's four answers: designed, being written.** `build/wt-readanswers`,
-   branch `feature/read-answers` (LOCAL) off `feature/write-level` (`523e1b6bd`), tests first, in `context_classed_objects_test.cpp`. Line numbers are that branch's.
-   - *Evidence from the store.* `SharedFetch` (`distributed_store.cpp:511`) gains the set of peers that answered 404,
-     filled in `fetched` (3556). `ReadResult` and `DataLocal` (`distributed_store.h:271`, `:294`) gain it as `absent`,
-     sorted, set in `get_remote` beside `given_up` (3332) and carried by `make_local` (4848). A new last field, so
-     contract 9's hosts read what they did; `FetchAnswer` and the conclusion at 3488 do not change.
-   - *This node* is in `absent` only when its local read missed with every backend online before and after it
-     (`StoragePool::every_backend_online`). A peer already does that: with a backend offline it answers 503, not 404
-     (`storage_server.cpp:302` to 319). The reader has no such check on its own disks today.
-   - *The judgement*, in `ContextClassedObjects`: `Members` returns identities, not a count (the write uses its size). A read
-     names no class, so the members are those of all the domain's classes together. `unheard` is the members less
-     `absent`. Any unheard: `copies_unreachable`, naming them. None: `named_and_gone` when a reference Dagda holds names
-     the object, else `none`, final. A node down, or forgotten for its silence, is never a candidate, so it is unheard.
-   - *The reference* is a function given to the constructor (`bool(const ObjectId&)`, the shape of
-     `StoragePool::ClaimCheck`): registers and claims, never a path only the host knows. What the root passes is still to be read.
-   - *Tests:* every member absent, so `none`; one down, so `copies_unreachable` naming it; one held at a gate past the
-     deadline, the same; a reference naming it, so `named_and_gone`; a reference but a member unheard, so
-     `copies_unreachable`; this node's backend offline, so it is itself unheard; a node alone, final; two readers of
-     one fetch get the same set; the same answers from `ensure_local`; a found read names no one unheard.
-     The helper `members(count)` becomes a list of ids; no assertion changes.
-   - `handover` stays false until step 9.
+4. **Step 4, the read's four answers: designed, being written.** `build/wt-readanswers`, branch
+   `feature/read-answers` (LOCAL) off `feature/write-level` (`523e1b6bd`), tests first, in
+   `context_classed_objects_test.cpp`. Follows the design's table ("R1 restated", the Dagda half). Line numbers are that branch's.
+   - *Evidence.* `SharedFetch` (`distributed_store.cpp:511`) gains the peers that answered 404, filled in `fetched`
+     (3556). `ReadResult` and `DataLocal` (`distributed_store.h:271`, `:294`) gain, as last fields, `absent` (sorted)
+     and `claimed` (a node in `absent`, this one included, holds a claim on the object). `get_remote` sets them beside
+     `given_up` (3332); `make_local` carries them (4848). `FetchAnswer` and the conclusion at 3488 do not change.
+   - *This node* is in `absent` only when its own read missed with every backend online before and after
+     (`every_backend_online`); a peer already answers 503, not 404, with a backend offline (`storage_server.cpp:302-319`).
+   - *The claim.* Here `_claims.retained(data, id)`. On a peer the 404's reason word says it (`not_found_claimed` beside
+     `not_found`, the status unchanged, so an older reader sees no difference); the server has the claims (`:403`).
+     The header says final `none` means no member holds the object "or a reference to it", so this node's claims are
+     not enough. No function is given to the constructor: the earlier sketch's is dropped.
+   - *A final answer takes two rounds.* `ReadOptions` gains `settle_absence` (last field, off; the classed calls set it):
+     an all-absent read asks once more within its deadline. One round is not proof: a copy moving from a member not yet
+     asked to one already asked is missed by both, and a reader joining a fetch gets an answer from before it began.
+   - *The judgement*, in `ContextClassedObjects`: `Members` returns identities, not a count (the write uses its size). The
+     members are those of all the domain's classes and this node. `unheard` is the members less `absent`. Any:
+     `copies_unreachable`, naming them. None: `named_and_gone` if `claimed`, else `none`, final.
+   - *Tests:* every member absent, `none`; one down, `copies_unreachable` naming it; one held at a gate past the deadline,
+     the same; a claim here, and a claim on a peer, `named_and_gone`; a claim with a member unheard, `copies_unreachable`;
+     this node's backend offline, itself unheard; a node alone, final; a member retired from the list, final; a copy
+     that moves during the read is found; the same from `ensure_local`; a found read names no one unheard. The
+     helper `members(count)` becomes a list of ids; no assertion changes.
+   - `handover` stays false until step 9; the event for `named_and_gone` (told once) is not in this step.
 5. Steps 5 to 12. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
    4g's entries 89 to 119 are read (2026-12-26). When the base is on a Dannan carrying `dannan/cluster/reason.h`, replace the
    look-alike `Refusal` and `Absence` by `using`.
