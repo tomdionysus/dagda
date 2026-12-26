@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:36Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:38Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -106,7 +106,23 @@ announcement waits for fresh yeses.
      - Two faults of 5a mended: the seed keeps the changes of an object whose class was said (its snapshot does not say
        it); and `classed` is made durable by a put's flush before the seed ends, so a walk begun again after a crash
        finds unknown, not the stored kind's class. What a first, uninterrupted walk finds is of its stored kind's class.
-   - *Then:* the wire (puts and fetch replies), then placement and repair.
+   - *5c, the wire: the codec's tests are written with stubs (`196f76c94`, 3 cases, red, not compiled, not in the prepared
+     run); its code is next, in `store/messages.cpp`.* Decided:
+     - An object of its stored kind's class alone says nothing: its payload stays byte for byte, so a cluster that names no
+       class is unchanged. Otherwise, after the principal: byte 0xff, flags (1 unknown, 2 stored kind, 4 said by a
+       holder), count, names in order. In a fetch of many: answer 4, `sent_classed`, the same after the bytes.
+     - An older node refuses such a payload, rightly for a put: it could not keep the class. An older reader cannot
+       read one either; found-over is every node or none, so no cluster stays mixed.
+     - A put that says nothing is `written("")` at the receiver, never "nothing said": an unclassed write of an object
+       held under a class makes it of both. A fetch reply that says nothing is `copied` of the stored kind's.
+     - The holder is asked its classes just before it reads the bytes. Before its ledger is seeded it must say unknown
+       only if its store ever named a class (`classed`), or a first walk would spread "unknown" over a cluster
+       that never used classes.
+     - Then the store: `WriteOptions` gains the class (`classed_objects.cpp` `write` sets it, the default class's name
+       too); the launch in `write`, `put_on`, the offered push, `LocalCopy`, the fetch's result and repair's
+       `put_in_place` carry classes; the server's `handle_put`, `get_object` and `get_objects`. The cache keeps none.
+       Open: whether the default class, named by a write, is recorded by its name or as the stored kind's (`ClassOfKind`).
+   - *Then:* placement and repair.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
      a pull asks before it moves bytes.
