@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:20Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:17Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -40,31 +40,24 @@ announcement waits for fresh yeses.
 2. The merge list with step 3 merged in: compiled, the base carried forward to it, the suite once; tell LDC, and Ath
    through LDC how a host learns of each own-reads exception.
 3. Code for the header's late data and entry versions comes with step 9 and step 6.
-4. **Step 4, the read's four answers: designed, being written.** `build/wt-readanswers`, branch
-   `feature/read-answers` (LOCAL) off `feature/write-level` (`523e1b6bd`), tests first, in
-   `context_classed_objects_test.cpp`. Follows the design's table ("R1 restated", the Dagda half). Line numbers are that branch's.
-   - *Evidence.* `SharedFetch` (`distributed_store.cpp:511`) gains the peers that answered 404, filled in `fetched`
-     (3556). `ReadResult` and `DataLocal` (`distributed_store.h:271`, `:294`) gain, as last fields, `absent` (sorted)
-     and `claimed` (a node in `absent`, this one included, holds a claim on the object). `get_remote` sets them beside
-     `given_up` (3332); `make_local` carries them (4848). `FetchAnswer` and the conclusion at 3488 do not change.
-   - *This node* is in `absent` only when its own read missed with every backend online before and after
-     (`every_backend_online`); a peer already answers 503, not 404, with a backend offline (`storage_server.cpp:302-319`).
-   - *The claim.* Here `_claims.retained(data, id)`. On a peer the 404's reason word says it (`not_found_claimed` beside
-     `not_found`, the status unchanged, so an older reader sees no difference); the server has the claims (`:403`).
-     The header says final `none` means no member holds the object "or a reference to it", so this node's claims are
-     not enough. No function is given to the constructor: the earlier sketch's is dropped.
-   - *A final answer takes two rounds.* `ReadOptions` gains `settle_absence` (last field, off; the classed calls set it):
-     an all-absent read asks once more within its deadline. One round is not proof: a copy moving from a member not yet
-     asked to one already asked is missed by both, and a reader joining a fetch gets an answer from before it began.
-   - *The judgement*, in `ContextClassedObjects`: `Members` returns identities, not a count (the write uses its size). The
-     members are those of all the domain's classes and this node. `unheard` is the members less `absent`. Any:
-     `copies_unreachable`, naming them. None: `named_and_gone` if `claimed`, else `none`, final.
-   - *Tests:* every member absent, `none`; one down, `copies_unreachable` naming it; one held at a gate past the deadline,
-     the same; a claim here, and a claim on a peer, `named_and_gone`; a claim with a member unheard, `copies_unreachable`;
-     this node's backend offline, itself unheard; a node alone, final; a member retired from the list, final; a copy
-     that moves during the read is found; the same from `ensure_local`; a found read names no one unheard. The
-     helper `members(count)` becomes a list of ids; no assertion changes.
-   - `handover` stays false until step 9; the event for `named_and_gone` (told once) is not in this step.
+4. **Step 4, the read's four answers: written, NOT YET COMPILED.** `build/wt-readanswers`, branch
+   `feature/read-answers` (on origin) off `feature/write-level` (`523e1b6bd`). `330d7271b` is the red commit: eight new
+   tests in `context_classed_objects_test.cpp` (21 cases in all) and `Members` giving identities, not a count. Its
+   tip is the code. Waiting in the queue for 2 cores on build node C since 19:17Z.
+   - *To run:* when the merge list is green, merge the branch onto it and build in `/root/dagda-base` (incremental): the red
+     commit first, `ContextClassedObjects.*`, 21 run; then the tip, the same filter with `StoreRepair.TheServerRefusesInMachasCodes`,
+     `StoreDistributedStore*` and the read and ensure-local cases; the whole suite once with the next merge.
+   - *What it does.* `ReadOptions::settle_absence` (set by the classed calls, off for others): found nowhere, the read asks
+     every node a second time in the same deadline. `ReadResult` and `DataLocal` gain `absent` (who said in every
+     round that it holds no copy), `claimed` and `settled` (two rounds asked). A reader that joined a fetch in flight
+     asks afresh, since that fetch's answers may be older than the read.
+   - *This node* says so only with every disk online before and after. A peer's 404 says `not_found_claimed` in its code when
+     it holds a claim; the status is unchanged. A node before this change never says it, so in a mixed cluster
+     a claim held only there reads as `none`.
+   - *The judgement* is `judge_absence` in `classed_objects.cpp`: the members of all the domain's classes and this node, as
+     they stand when the answer comes, less `absent`. Any left: `copies_unreachable`, naming them. No time
+     for the second round and none left: `copies_unreachable`, naming all. Else `named_and_gone` or `none`.
+   - *Not in this step:* `handover` (step 9), the event for `named_and_gone`, and a read made through a register's reference.
 5. Steps 5 to 12. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
    4g's entries 89 to 119 are read (2026-12-26). When the base is on a Dannan carrying `dannan/cluster/reason.h`, replace the
    look-alike `Refusal` and `Absence` by `using`.
@@ -1429,6 +1422,11 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **A final "not found" takes two rounds and every member's own claims (2026-12-26, Dagda's, from the code).** One round
+  of "absent" is fooled by a copy that moves between members during the read, and by an answer older than a reader that
+  joined a fetch in flight. "Named" means a claim on any member that was heard, not only this node's, because the header
+  says final `none` means no member holds a reference. Only the classed calls pay for the second round, and only when
+  nothing is found.
 - **Administrators go in a new register space where the old one has other options (2026-12-26, answered to LDC for
   Manannan, for all five takers).** A space's tombstone policy and `tombstone_wins` are fixed at its founding: another
   form is refused at open, empty or not, and the reform moves only the concurrent-write rule. Expiring entries are
