@@ -62,6 +62,9 @@ tag, bump or announcement still waits for fresh yeses.
   (genesis is generation 1, `dagda/heads/record.h` and `record.cpp`); 88cefefc3 is the unfounded-space view fix and is
   on the base; not run against Ilmarinen's probe. DOCS OWED with the 4f line: `docs/guide/registers.md` does not say
   that an empty space reads generation 1, nor how "founded and empty" differs from "not founded".
+- The read of 4g entries 72 to 88 is DONE and sent to Dannan (report `build/scratch/4g-check-pass4.md`, 500 lines, a
+  second reader's, by hand): NONE 5, OBJECT 4 (73, 74, 75, 88), QUERY 8. Two objections fall on Dagda's own words,
+  withdrawn (see Decisions). Awaiting Dannan's answer and its model's run; nothing else of Dannan's waits on Dagda.
 - THE BASE BUILDS (release, build node C, exit 0, no error line; the build ended 16:47Z). The header's second revision
   passed its one syntax-only compile and is committed: 2bd42dd22 on `feature/cluster-contract` (origin and forge),
   sha256 c9c752f4326d0026554f9ee7a78bdb88c8c58b9d0ca279571995d347bc5d1b2f; merged into the base (d7e844f9a, LOCAL
@@ -1461,6 +1464,19 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+- **A removal record is offered with who has been seen to hold it; holding and standing past are judged by ballot
+  (2026-12-26, from the read of 4g's fourth pass; Dannan's final words decide the draft, its model runs first).**
+  Withdrawn, Dagda's own: "a restart only delays the drop" and "where the record is dropped everywhere the offer is
+  refused". Reasons: (1) with three members, a holder that restarts after the other two dropped makes the record go
+  round for ever, each taker starting with no one seen and each dropped member taking it again; offering the record
+  together with the members its holder has seen hold it, the taker counting them, ends it, and is sound because
+  holding only moves forward. (2) "Holds" is the record at the decided ballot or above (an offer whole), "stands
+  past" is something accepted at a higher ballot; a lower-ballot copy or an offer not yet whole is not counted:
+  ballot is what only moves forward at a member, count is not. (3) "Dropped everywhere" needs every member (rule 6);
+  a member refuses where none it reaches holds the record and the proposer reads again from the half it reaches.
+  NOT settled: whether "nothing held" may be one kind for a member that never held and one that dropped the record;
+  left to Dannan's model with that case as a deliberate break. Binds step 10.
 
 - **A removal's record is dropped only when every member of the formation holds the removal or stands past it at
   that key, or at an opening; the floors count for nothing in the drop (2026-12-26; withdraws Dagda's own sentence
