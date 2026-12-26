@@ -51,9 +51,39 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
   the stack's Dannan pin, exit 0, no warning; nothing else built or run. It does not compile against the 0.16.0 prefix
   until step 2. LDC has the commit and what is and is not in it. Not yet in the Doxygen input (`docs/CMakeLists.txt`) or
   the CHANGELOG: both when a noun is first served.
-- **Asked of Dannan, no answer yet:** where its reasons and marks type will live (`Refusal::reason` is a string until
-  then) and whether Dagda's own reasons sit in it (recommended: one list in Dannan); which Dannan header hosts fake
-  against first; the path of the decided-space engine's header, which step 10 waits on.
+- **Dannan's reasons type exists (answered 2026-12-26):** `dannan/cluster/reason.h`, namespace `dannan::cluster`, on
+  Dannan's `feature/contract-2` (91a09e88 then; it moves, pin nothing): `Reason` (every refusal of section 5, Dagda's
+  included; `reason_name`, `parse_reason`), `Refusal {reason, names, time_left}`, `Absence {none, copies_unreachable,
+  named_and_gone}` (the read answers that are not refusals), `Mark` bits and `Marks`. One list, in Dannan; a new reason
+  is asked of Dannan, never added beside. Also there: `registers.h`; coming: `founding.h`, `list.h` (the agreed `List`
+  and `Member` that steps 4, 7 and 9 need), `cluster.h`, then the decided-space engine's header (step 10 waits on it).
+  **Owed in `context_v10.h`, not done:** name `Refusal`'s fields as Dannan's (`names`, `time_left`); the read's answer
+  as a found flag beside an `Absence` in place of `ReadAnswer`; `HandoverRead` with an `Absence` and the unheard nodes
+  (P7 below); `directory_recovering` among `LateDataPort::answer`'s refusals (P9). These stay Dagda's look-alikes until
+  the base is on a Dannan that carries `reason.h`, then become Dannan's types. One compile on a Pi, push, tell LDC.
+- **The safety review of 4e's new text** (`../dannan/build/review-safety-draft4e-2026-12-26.md`, P1 to P13; two
+  blocking, both in the several-keys rule and the removal's floors). Dagda's reading of the mends in its joins, sent to
+  Dannan 2026-12-26 (see the reply; changed sentences come from Dannan after its headers):
+  - P2 (the ballot floor binds no learning or exchange copy): taken, with one sharpening. One floor for a set cannot
+    tell an old answer by comparing floors (a second removal below the floor moves no floor), so "open" must be
+    defined: a member that drops a record, or takes a higher floor, closes every exchange it has open and asks again;
+    an answer is taken at an empty key at or below the floor only if it answers an ask made after the member's last
+    drop. P5 (a promise at an empty key): taken; the floor refuses a prepare at or below it and an accept below it, and
+    a refusal names the floor.
+  - P6 (an ended domain decided again by its maker's entry-to-be): taken, and one case added: a node whose files were
+    restored from a backup offers no entry-to-be; what it holds is late data. Dagda needs from Dannan's `List`: was
+    this incarnation a member at every version since V.
+  - P7 (a brought domain several nodes hold): taken; Dagda records, for a domain to be, the nodes it was ever placed
+    among, and the brought summary names them. The refusal of a decided call in a domain whose maker is not a member
+    needs a name that is not `no_majority`: asked of Dannan (`domain_not_decided` proposed).
+  - P8 (fixed domains before the record): the mend refuses a merged write on a cut-off member, an exception to the
+    maintainer's rule 3; the other way (a local identity, handed back as late data) is the case Mimir ruled out. Dagda
+    can build either: **a question for LDC's batch**, recommended the refusal by name, the window being one member cut
+    off at the moment a system or a new fixed domain is first turned on.
+  - P9 (a catalogue set re-formed with a loss): taken; sound because an end is kept until every member has read it.
+  - P10: an object of unknown class may be copied to more holders and is never removed from one; an end takes it with
+    the rest; a writer's change at a number carries every lower one of that writer (each head is built on the writer's
+    own last), so the highest number merged covers the lower. P11, P13: taken as worded.
 - **Dagda's half of the design is `TODO/2026-12-26-cluster-design-dagda-half.md`** (brought in from build/scratch).
 - **Next, in order:** step 2, the one base: merge `feature/register-gc` and `feature/dannan-0160` with the stack on a
   new branch off `feature/cluster-contract`, one release build and the whole suite once on a claimed Pi, counts checked;
