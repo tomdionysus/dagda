@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:27Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:31Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -25,17 +25,9 @@ The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 **Step 7, in hand: the tree layer** (branch feature/space-references, build/wt-spacerefs, off feature/cluster-merges `faed18cb9`; the
 tree, census and register reachability files are the same on every branch). `202d84d46`: the contract's fields and three red tests
 (`HeadsTreeControl.*`); `95f742518` is the code. Neither is compiled or run: `run7a.sh` with `red7a.tar` and `green7a.tar` is on
-build node C, to start when `run45.exit` is there (red 3 of 3, then green with every suite that reads a tree). Its design:
-- `control` last in `TreeReferences` and `TreeRecordShape`; `TreeRecords::child_control(record)`, none by default; `spill_shape` says its own.
-- `TreeNodeChild` gains, last, `named`: a CONTROL object a value names, which is no node of the tree and is never descended into.
-- `ReferenceCensus` counts the named CONTROL beside the child nodes (`_counts`' node side), in `walk` and in `follow`.
-- `collect_nodes` and `collect_changes` stay the tree's own nodes; what values name comes from the census or the value.
-- The refusal of a codec whose two answers differ is in `Tree::encode_record`: the shape's `control`, with what the child and spill
-  writers saw, against `references().control`, as sets; `std::logic_error` naming the key. `TreeChildWriter` gains a form that writes
-  nothing, so asking costs no second hash. CONTROL only: a difference in DATA is not refused today and hosts may have one.
-- Tests, red first, in a new `heads_tree_control_test.cpp` with a codec of its own (the neutral codec's bytes are pinned by vectors):
-  inline, child record and spill each say it, in `references` and in `node_children`; the census counts it, follows it out, and equals
-  a walk; `build` and `update` refuse a codec that differs, either way round, naming the key.
+build node C, to start when `run45.exit` is there (red 3 of 3, then green with every suite that reads a tree). The design is in the
+headers: `control` last in `TreeReferences` and `TreeRecordShape`, `TreeNodeChild::named`, the census counting both. A codec whose two
+answers differ on CONTROL is refused by `Tree::encode_record`, naming the key; a difference in DATA is not, as hosts may have one.
 Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
 **Step 7, the declaration: written, not compiled or run** (same branch, local). `57b800a3b` is the red commit (the fields, the fixtures,
 nine cases `HeadsDeclaration.*`), `86e4ec6da` the code: `HeadFields::values_say_references`, the option in `SpaceSpec`,
@@ -59,7 +51,6 @@ How `register_reachability.{h,cpp}` is widened, from reading it and its callers:
   guard needs a third tree in `run7c.sh`: `a21adc470` without `control_sweepable`, where the new case must fail on `own` and `replaced`.
   Watch: register spaces have an epoch now too, so a test that expects none, or their released tree nodes kept, would change.
 - `refer` for one: `collect_nodes`, then `node_children` of each node: DATA to `data`; child nodes and named CONTROL to `control`.
-- `prove` skips the part that needs a map; a peer's author waits for that member's own answer, a new message.
 - The unsaid check walks every leaf: the provider's alone, its answer kept by head; a hit clocks that space's authors at zero.
 `3aa6ac5c4` turns round one expectation of `LedgerUnionReachability.TheSpacesAloneGoStraightThrough`: it held that the spaces' epoch is
 hidden where there is no owner, which the design now says goes through.
@@ -72,8 +63,16 @@ reference as DATA, and its delta lost the reference's kind.
 **`run7c.sh` with its `red7c`, `part7c`, `broken7c` and `green7c` trees is on build node C**, not started; it refuses before `run7b.exit`.
 Expected: red7c 10 ran, 9 failed; part7c (no guard) 1 of 1 failed on `own` and the undeclared space's nodes, not on `dropped`;
 broken7c 2 of 2 failed; green7c 9 of the 10 named pass, `WhatAPeerReplacedGoesHereToo` waiting on the members' answer, the
-suites beside it green. `build/scratch/t7c` holds the trees unpacked (green3, red3, part3, broken3). Next:
-the members' answer, holds, the sooner window, test 12 (the compaction mend inside it).
+suites beside it green. `build/scratch/t7c` holds the trees unpacked (green3, red3, part3, broken3).
+**The members' answer, in hand.** `4c1355d19` is the red commit: the pair `get_authors`/`authors_reply` in `heads::message::Types`
+with its wire form, fuzz target and known answers, and five cases in `node_declared_spaces_test.cpp`. Red expected: `HeadsWire`
+and `HeadsMessages` pass; `WhatAPeerReplacedGoesHereToo`, `WhatAPeerReplacedStaysUntilItAnswersForItsAuthor` (its second half),
+`WhatAPeerAnsweredOfItsAuthorIsKept` and `ANodeAnswersForTheAuthorsItMade` fail; `AnAuthorAnsweredForAsANodesIdFreesNothing` passes by nature.
+Code to write: the handler in `Spaces::handle` and `bind_routes` (`Replica::own_authors()`); `Exchange::peer_authors(frame, pause)`,
+every active peer asked at once within `survey_call`; `RegisterReachability::prove` for a space with no map asks only while a head
+lists an author not known, keeps the answers, and leaves the space in `_unread` while one is still unknown. Then registers.md
+(lines 39 to 55), CHANGELOG (with `named_data`/`named_control`, which have no line yet), and a `run7d.sh` after run7c.
+After it: holds, the sooner window, test 12 (the compaction mend inside it).
 
 **Answered to Dannan (20:46Z):** step 7 needs neither the served list nor the founding that keeps older nodes out, and no code here
 uses (g5) (see Decisions).
@@ -1646,6 +1645,12 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### A member answers for its own authors only, and is asked while one is unknown (Dagda, 2026-12-26)
+A node asked of a space answers with the authors its own record says it made, and the node id one replaced; it does not pass on what it
+learnt of others. An id any member calls a node's is never released under, whatever else is said. Why: only the maker's record tells a
+random author from a node id, and hearsay would outlive its correction. The cost: garbage of a member gone for good before it was
+ever asked stays, to be documented; what was once answered is kept over restarts.
 
 ### What a declared head names beside its tree is the owner's to list in full (Dagda, 2026-12-26)
 
