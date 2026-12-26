@@ -59,6 +59,10 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
     leaf held (it came by a merge, not by this commit). Merge: in `Exchange::reconcile` beside the check of `merge_parents`. A peer's
     head: first in `Space::admit`, before its early return. Open: the constructor, every usable head. Founding a head that is on without
     the option is refused too, at both founding places (`exchange.cpp` 1504, `spaces.cpp` 335).
+  - One public helper in `Space` judges a step from one head to the next, used by the mutation, the owner's policy commit
+    (`maybe_reconfigure`, which could move the flag as well) and both foundings; a founded tree is checked for values that cannot say all.
+    At open nothing is decoded when the option is given, and a head that cannot be decoded is left to the first read, as today; a
+    mutation on such a head meets the same refusal.
   - Red tests go in a new `dagda/test/heads_declaration_test.cpp` over `SpaceBed`: the neutral head's note "declared" is the flag, and the
     top bit of `NeutralItem::weight` marks an item that cannot say all.
   - A register space says true by construction and keeps `RegisterReachability`; the new provider takes every other declared space.
