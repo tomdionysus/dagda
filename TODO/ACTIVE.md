@@ -97,13 +97,21 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
   with one recommendation from all three (the refusal by name), so Dagda sends no second copy. Dannan folds the mends
   into changed sentences (4g) after its engine header and sends them to Dagda to check against its half first.
 - **LDC's host batch answered (2026-12-26); what Dagda now owes from it:**
-  - **Step 2a, new in the build order: a node's own reads never go back** (Ath G8, M.16; LDC's ruling: in 0.9.0
-    before the tag). The base closes neither path: `Space::own_head` (`heads/space.cpp:313-338`) still takes the
-    lower hash on a tie; a commit on a head is still accepted beside a peer's descendant of it. Forced cases, red as
-    designed: 26dcb23bc on `feature/own-reads` (build/wt-ownreads). Mend: on a tie stay with the head served or one
-    that covers it; take an own commit only while its parent is still a head. Inside the mend: confirm how a host
+  - **Step 2a: a node's own reads never go back** (Ath G8, M.16; LDC's ruling: in 0.9.0 before the tag). **The
+    mend EXISTS and is not in the base:** `feature/own-reads` 860d23544 (build/wt-ownreads; 5 commits the base
+    lacks: the red 26dcb23bc, a second test, the mend be2217c57, two small fixes), green once on its own on build node D
+    (529 run, 520 passed, 9 skipped for want of the Macha fixtures). So 2a is a MERGE into `feature/cluster-base`
+    after step 2's build, then the suite once; not new work. The base today still has the fault
+    (`Space::own_head`, `heads/space.cpp:313-338`, the lower hash on a tie). After the merge: confirm how a host
     learns of each exception (a set-aside head: the heads report; a restored copy: the restored mark; a recovery
-    during a run: to be read) and tell Ath the calls. On the base after step 2's build, before step 3.
+    during a run: to be read) and tell Ath the calls. LDC was first told "the mend as proposed"; corrected.
+  - **Found with it: the base is short of the stack's own merge list** (item 4 under "The stack" below). Branches
+    finished before the stop and not in `feature/cluster-base`, by `git branch --no-merged`: down-node-calls
+    c9d75a628 (7 commits), background-share 465622888 (32), own-reads (5), claim-stripes 3d61c14fb (2),
+    space-founding 5a50e2090 (10; written whole, never built or run). Each is judged before it is merged (a branch
+    from before the history rewrite of 2026-12-14 or already squashed in shows as "ahead" and is not: register-gc
+    was such a one), one at a time after step 2's build, the suite once at the end. Step 2's first build is of the
+    base as it stands, so a compile fault is the merge's and not a branch's.
   - **Header revision WRITTEN, not checked, not committed** (`build/wt-contract/dagda/context_v10.h`, uncommitted;
     the check unit `build/scratch/contract/tu.cpp` names the new types). Next: when the build node C cores come, rsync
     the worktree to `/root/dagda-contract`, clang-format, the syntax-only compile as before (against
