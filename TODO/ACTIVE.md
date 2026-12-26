@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 18:15Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 18:20Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -41,20 +41,28 @@ announcement waits for fresh yeses. Dagda holds no claim on the Pis at this mome
      `step2-run.log`). Filter: the new `DistributedStore` case, the two SimStore cases above, `StoreMessages.*`, and
      the two calls-to-a-node-that-is-down cases at `sim_store_test.cpp:1068` and `1106`. Red expected on the new case
      only. Then mend, green, commit, push the base, tell LDC.
+- **The base's named cases (18:06Z, `06057ff60` plus the new test): 25 ran, 24 passed, 1 red as meant**, the two
+  `SimStore` new-member cases of the suite's failures among the passes. **The owed-copy fault is mended, its test is
+  not right yet.** `d79377630` the test, `fe8ad0e33` the mend (`settle_owed`: no answer keeps the copy owed), both LOCAL
+  on `feature/cluster-base`. With the mend the writer asks again (the assertion that failed now passes), and the test
+  still fails on the next lines: the bytes are sent by the write's own ticket (`catch_up`, from `on_roster`), which
+  brings a member found dead its copy without asking, by design. NEXT: reach the owed pass with no live ticket (the
+  writer restarted before the member returns), judge by the owed counts, see it red without the mend and green with
+  it; then the named cases, commit, push the base, release build node C, tell LDC and Mimir.
+- **Prompt replication reads silence as "lacks it" too** (`distributed_store.cpp:3073`): a silent or refusing node may
+  be chosen as the destination. It sent nothing in this test (its counter is 0). To be judged by itself, test first.
 - **The merge list, ahead of the run: all four MERGED, never compiled.** `build/wt-merges` (`feature/cluster-merges`,
   LOCAL, `bf935967f`): own-reads, claim-stripes, background-share, space-founding. The conflicts were text and one
   registration line; the founding act's messages, which had bare numbers 779 and 780, now have types by name
   (`dagda/founding`, `dagda/founding_reply`), with the messages test covering them. When the base is green, merge it in,
   carry the base forward to it, the suite once.
-- **Owed to LDC, NOT DELIVERED:** the answers of 18:05Z (the ruling, Macha's three conditions, Ilmarinen, Lir), the
-  first five entries under Decisions. Three sends timed out about 18:15Z, its session listed as busy. Send again with
-  step 2's result.
 - **Owed to Mimir:** `feature/cluster-contract` does not compile on Dannan's `feature/contract-2` (0f5528ce):
   `dagda_owners_first` is gone there. The base has the named owner already. Merge the base into the contract branch
   once green, push, tell Mimir. The base has not been built against `feature/contract-2` itself.
 - `build/wt-read-0.5.0` and `build/wt-read-0.6.1` are detached worktrees of the two tags, for reading; remove at the end
   of the found-over work.
-- **The header's third revision.** `build/wt-contract` (`feature/cluster-contract`), written, UNCOMMITTED, not yet
+- **The header's third revision** (syntax check exit 0 on build node C, 18:09Z, sha256 `e6165809`; NOT committed yet;
+  `CoveringRead::stands_now` added for Aonbharr's 3.7, who is to be told the commit)**.** `build/wt-contract` (`feature/cluster-contract`), written, UNCOMMITTED, not yet
   compiled (staged as `/root/dagda-base/hdr`): `BroughtHead`, `BroughtMerged`, `LateDataPort::read_head` and
   `merge_head`; `EntryVersion`, `Covering` (`cannot_say`, `covers`, `does_not_cover`), `VersionedRead`,
   `CoveringRead`, `EntryVersions`. Commit and push after the syntax check, merge into the base, tell LDC and Dannan
@@ -1431,6 +1439,14 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+- **`CoveringRead::stands_now` (2026-12-26, Aonbharr's ask through LDC).** Whether the entry asked after is the key's
+  whole entry now, judged at the same head; false by default. A flag rather than a promise that two versions are
+  byte-equal exactly when they name one entry, which would fix the version's form for good.
+- **A for-good marker is left by an explicit remove only, never by an expiry, and only in a space that asks for it
+  (2026-12-26, answered to LDC for Manannan, by reading `heads/register_map.h`).** The policy is the whole space's: a
+  record in it that is removed leaves its marker for good and its key is never written again, whatever the record is.
+  Records to be removed or whose keys are reused go in another space.
 
 - **Removing an administrator is FINAL (the maintainer through LDC, 2026-12-26, 18:05Z).** One record per administrator
   under a random id; a removal beats any later edit of that id; adding the person again makes a new id; other edits
