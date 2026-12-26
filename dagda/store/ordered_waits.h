@@ -31,9 +31,10 @@ namespace dagda::store {
 /// Across classes the caller's rules still decide (a waiting foreground request closes
 /// the lower classes, law 2), so the order is the class, then arrival.
 ///
-/// The interface is ClassWaits', so the arbiter takes Dannan's back unchanged once
-/// Dannan 0.16.0 orders its own waits. Not thread-safe by itself: every call is made
-/// holding the one lock the caller passes in, which also guards these figures.
+/// Dannan 0.16.0's ClassWaits orders its own waits, and the device slots are on it. The
+/// arbiter stays on this one for what Dannan's does not give, the count of heads that
+/// left unadmitted, until Dannan's counts it. Not thread-safe by itself: every call is
+/// made holding the one lock the caller passes in, which also guards these figures.
 class OrderedWaits {
  public:
   using Outcome = dannan::sched::ClassWaits::Outcome;

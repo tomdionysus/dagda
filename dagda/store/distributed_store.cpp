@@ -53,7 +53,7 @@ std::string outcome_text(const CallOutcome& outcome) {
   if (!outcome.reply) return outcome.failure.empty() ? "no reply" : outcome.failure;
   if (const auto refusal = dannan::net::refusal_of(*outcome.reply))
     return std::to_string(refusal->status) + " " + refusal->code + (refusal->message.empty() ? "" : ": " + refusal->message);
-  return "reply type " + std::to_string(static_cast<uint16_t>(outcome.reply->type));
+  return "reply type " + dannan::contract::number_text(static_cast<uint64_t>(outcome.reply->type));
 }
 
 // What repair's trace says an owner answered an offer.

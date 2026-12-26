@@ -392,7 +392,7 @@ Exchange* Spaces::addressed_to(const std::optional<SpaceId>& space) const {
 }
 
 void Spaces::bind_routes() {
-  const auto& n = _services.exchange.numbers;
+  const auto& n = _services.exchange.types;
   _bound = {n.put_history_entry, n.put_commit,   n.accept_commit, n.get_history_entry, n.has_history_entry, n.get_heads, n.get_history_record, n.get_committed,
             n.get_current,       n.get_identity, n.notice};
   for (const auto type : _bound) {
@@ -417,7 +417,7 @@ dannan::net::Handled Spaces::handle(const dannan::membership::NodeRecord& peer, 
   using dannan::net::Handled;
   using dannan::net::Message;
   namespace store_message = store::message;
-  const auto& n = _services.exchange.numbers;
+  const auto& n = _services.exchange.types;
   const auto not_open = [this](const std::optional<SpaceId>& space) {
     if (space && _held.contains(dannan::encoding::hex(space->bytes)))
       return Handled::failed(503, "space_held_not_open", "this node holds the head space asked of and has not opened it");

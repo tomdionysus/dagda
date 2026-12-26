@@ -1770,7 +1770,7 @@ void a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent parent
       return held.size() == 1 && held.front().generation == 2;
     }));
     // Neither offered to it nor answered it: the claims reach it and no head does.
-    const auto& numbers = a.options().exchange.numbers;
+    const auto& numbers = a.options().exchange.types;
     const std::set<dannan::net::MessageType> offers{numbers.put_history_entry, numbers.put_commit, numbers.accept_commit, numbers.notice};
     const std::set<dannan::net::MessageType> reads{numbers.get_heads, numbers.get_committed, numbers.get_current, numbers.get_identity};
     const auto refused = [] { return dannan::net::Handled::failed(503, "held_back", "no head reaches this node"); };
@@ -1835,10 +1835,10 @@ void a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent parent
     ASSERT_TRUE(view);
     ASSERT_FALSE(b.dagda_node().spaces()->find(registers)->fields(*view).merge_parents.empty()) << "no merge, so nothing is tested";
   }
-  const auto record_ask = a.options().exchange.numbers.get_history_record;
+  const auto record_ask = a.options().exchange.types.get_history_record;
   if (parent == Parent::forged)
     // The record asked for under its own hash, one field of it changed: read unchecked, it would prove the author.
-    a.interpose([&, replica = &a.dagda_node().spaces()->find(registers)->replica(), reply = a.options().exchange.numbers.history_entry_reply](
+    a.interpose([&, replica = &a.dagda_node().spaces()->find(registers)->replica(), reply = a.options().exchange.types.history_entry_reply](
                     dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
       if (type != record_ask) return std::nullopt;
       auto entry = replica->full_history_record(heads.front().previous);

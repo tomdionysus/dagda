@@ -206,12 +206,12 @@ void Exchange::attach(Space& space) {
       .time = _time,
       .ask =
           [this](const NodeRecord& peer, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(CallOutcome)> done) {
-            return _context.routes().call(peer, _options.numbers.get_heads, addressed({}), FrameType::control, deadline, std::move(executor), std::move(done),
+            return _context.routes().call(peer, _options.types.get_heads, addressed({}), FrameType::control, deadline, std::move(executor), std::move(done),
                                           {});
           },
       .heads_of =
-          [numbers = _options.numbers](const Message& reply) {
-            if (reply.type != numbers.heads_reply) throw std::runtime_error("not a heads reply");
+          [heads_reply = _options.types.heads_reply.type()](const Message& reply) {
+            if (reply.type != heads_reply) throw std::runtime_error("not a heads reply");
             return decode_acceptance_set(reply.payload);
           },
       .not_open =
@@ -430,7 +430,7 @@ std::vector<Exchange::Peer> Exchange::history_holders(const std::vector<Peer>& s
   for (const auto& owner : sources) {
     if (owner.id == self()) continue;
     try {
-      asked.emplace_back(owner, start_call(owner, _options.numbers.get_history_entry, addressed(message::encode_hash(hash)), frame, bound));
+      asked.emplace_back(owner, start_call(owner, _options.types.get_history_entry, addressed(message::encode_hash(hash)), frame, bound));
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception& error) {
@@ -442,7 +442,7 @@ std::vector<Exchange::Peer> Exchange::history_holders(const std::vector<Peer>& s
     try {
       auto outcome = wait_call(pending);
       if (!outcome.reply) missed.insert(owner.id);
-      if (reply_of(std::move(outcome)).type == _options.numbers.history_entry_reply) holders.push_back(owner);
+      if (reply_of(std::move(outcome)).type == _options.types.history_entry_reply) holders.push_back(owner);
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception& error) {
@@ -523,13 +523,13 @@ bool Exchange::import_history_from_peer(const Peer& owner, const Hash256& target
         const auto payload = addressed(message::encode_hash(task.hash));
         CallOutcome outcome;
         if (each) {
-          auto pending = start_call(owner, _options.numbers.get_history_entry, payload, frame, *each);
+          auto pending = start_call(owner, _options.types.get_history_entry, payload, frame, *each);
           outcome = wait_call(pending);
         } else {
-          outcome = call(owner, _options.numbers.get_history_entry, payload, frame);
+          outcome = call(owner, _options.types.get_history_entry, payload, frame);
         }
         auto reply = reply_of(std::move(outcome));
-        if (reply.type != _options.numbers.history_entry_reply) throw std::runtime_error("metadata history entry unavailable");
+        if (reply.type != _options.types.history_entry_reply) throw std::runtime_error("metadata history entry unavailable");
         task.entry = decode_history_entry(reply.payload);
         if (task.entry.hash != task.hash) throw std::runtime_error("metadata history reply identity mismatch");
         task.loaded = true;
@@ -588,8 +588,8 @@ size_t Exchange::repair_unreconstructable_heads(FrameType frame, const TreePause
     for (const auto& owner : peers) {
       if (pause) pause();
       try {
-        auto reply = reply_of(call(owner, _options.numbers.get_history_record, addressed(message::encode_hash(hash)), frame));
-        if (reply.type != _options.numbers.history_entry_reply) {
+        auto reply = reply_of(call(owner, _options.types.get_history_record, addressed(message::encode_hash(hash)), frame));
+        if (reply.type != _options.types.history_entry_reply) {
           _logger.debug("metadata head repair: " + owner.host + " cannot serve hash=" + dannan::encoding::hex(hash.bytes));
           continue;
         }
@@ -623,7 +623,7 @@ std::optional<Record> Exchange::fetch_record(const Hash256& hash, FrameType fram
   for (const auto& owner : _context.nodes().active()) {
     if (owner.id == self()) continue;
     try {
-      asked.emplace_back(owner, start_call(owner, _options.numbers.has_history_entry, addressed(message::encode_hash(hash)), frame, _options.survey_call));
+      asked.emplace_back(owner, start_call(owner, _options.types.has_history_entry, addressed(message::encode_hash(hash)), frame, _options.survey_call));
     } catch (const std::exception& error) {
       passed_over(owner, error);
     }
@@ -643,9 +643,9 @@ std::optional<Record> Exchange::fetch_record(const Hash256& hash, FrameType fram
     const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(by - _time.now());
     if (left <= std::chrono::milliseconds::zero()) break;
     try {
-      auto pending = start_call(owner, _options.numbers.get_history_record, addressed(message::encode_hash(hash)), frame, left);
+      auto pending = start_call(owner, _options.types.get_history_record, addressed(message::encode_hash(hash)), frame, left);
       const auto reply = reply_of(wait_call(pending));
-      if (reply.type != _options.numbers.history_entry_reply) continue;
+      if (reply.type != _options.types.history_entry_reply) continue;
       auto entry = decode_history_entry(reply.payload);
       Record record{entry.generation, entry.previous, entry.hash, std::move(entry.payload)};
       if (entry.body == HistoryEntry::Body::full && record.hash == hash && valid_record(record)) return record;
@@ -682,7 +682,7 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
     if (const auto found = remote_presence.find(hash); found != remote_presence.end()) return found->second;
     bool present = false;
     try {
-      auto pending = start_call(owner, _options.numbers.has_history_entry, addressed(message::encode_hash(hash)), frame, _options.survey_call);
+      auto pending = start_call(owner, _options.types.has_history_entry, addressed(message::encode_hash(hash)), frame, _options.survey_call);
       auto outcome = wait_call(pending);
       if (!outcome.reply) {
         set_aside_unanswered("an ask");
@@ -789,7 +789,7 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
   for (auto& [entry, required] : transfer) {
     if (pause) pause();
     try {
-      pending.push_back({required, start_call(owner, _options.numbers.put_history_entry, addressed(encode_history_entry(entry)), frame, _options.call_deadline,
+      pending.push_back({required, start_call(owner, _options.types.put_history_entry, addressed(encode_history_entry(entry)), frame, _options.call_deadline,
                                               dannan::net::CallWatch{_options.survey_call, std::nullopt})});
       _history_entries_submitted.fetch_add(1, std::memory_order_relaxed);
       note_depth();
@@ -845,16 +845,16 @@ bool Exchange::store_commit_on(const Peer& owner, const HistoryEntry& compact, c
     return local.store_commit(record);
   }
   try {
-    if (bool_of(owner, commit_call(owner, _options.numbers.put_commit, addressed(encode_history_entry(compact)), frame))) return true;
+    if (bool_of(owner, commit_call(owner, _options.types.put_commit, addressed(encode_history_entry(compact)), frame))) return true;
     // A valid replica may not yet have the delta's parent. Supply it and retry the compact
     // body before a full fallback, so replica lag does not turn every reconciliation into
     // a full snapshot.
     if (compact.body == HistoryEntry::Body::delta) {
       if (push_history_to_peer(owner, compact.previous, frame, pause)) {
-        if (bool_of(owner, commit_call(owner, _options.numbers.put_commit, addressed(encode_history_entry(compact)), frame))) return true;
+        if (bool_of(owner, commit_call(owner, _options.types.put_commit, addressed(encode_history_entry(compact)), frame))) return true;
       }
       const auto full = commit_history_entry(record);
-      return bool_of(owner, commit_call(owner, _options.numbers.put_commit, addressed(encode_history_entry(full)), frame));
+      return bool_of(owner, commit_call(owner, _options.types.put_commit, addressed(encode_history_entry(full)), frame));
     }
   } catch (const MaintenanceStopping&) {
     throw;
@@ -869,7 +869,7 @@ bool Exchange::accept_commit_on(const Peer& owner, const Acceptance& acceptance,
   // here announces again.
   if (owner.id == self()) return _space->accept(acceptance);
   try {
-    return bool_of(owner, commit_call(owner, _options.numbers.accept_commit, addressed(encode_acceptance(acceptance)), frame));
+    return bool_of(owner, commit_call(owner, _options.types.accept_commit, addressed(encode_acceptance(acceptance)), frame));
   } catch (const MaintenanceStopping&) {
     throw;
   } catch (const std::exception& error) {
@@ -1033,7 +1033,7 @@ Exchange::HeadSurvey Exchange::discover_accepted_heads(const std::vector<Peer>& 
   };
   const auto take = [&](const Peer& owner, CallOutcome outcome) {
     const auto reply = reply_of(std::move(outcome));
-    if (reply.type == _options.numbers.heads_reply)
+    if (reply.type == _options.types.heads_reply)
       found(owner, decode_acceptance_set(reply.payload));
     else if (!holds_none(owner, reply))
       return;
@@ -1047,7 +1047,7 @@ Exchange::HeadSurvey Exchange::discover_accepted_heads(const std::vector<Peer>& 
       if (owner.id == self()) {
         found(owner, certificates());
       } else if (!missed.contains(owner.id)) {
-        asked.emplace_back(owner, start_call(owner, _options.numbers.get_heads, addressed({}), frame, bound, {}));
+        asked.emplace_back(owner, start_call(owner, _options.types.get_heads, addressed({}), frame, bound, {}));
       }
     } catch (const MaintenanceStopping&) {
       throw;
@@ -1433,7 +1433,7 @@ Exchange::RecoverySurvey Exchange::recover_from_committed_checkpoints(const std:
       continue;
     }
     try {
-      pending.push_back({start_call(owner, _options.numbers.get_committed, addressed({}), FrameType::control, bound), false});
+      pending.push_back({start_call(owner, _options.types.get_committed, addressed({}), FrameType::control, bound), false});
     } catch (const std::exception&) {
       ++failed;
     }
@@ -1443,7 +1443,7 @@ Exchange::RecoverySurvey Exchange::recover_from_committed_checkpoints(const std:
   for (auto& item : pending) {
     try {
       const auto reply = reply_of(wait_call(item.call));
-      if (reply.type != _options.numbers.record_reply) {
+      if (reply.type != _options.types.record_reply) {
         ++failed;
         continue;
       }
@@ -1613,7 +1613,7 @@ ComparedHead Exchange::read_by_majority(dannan::contract::TimePoint by) {
       continue;
     }
     try {
-      one.call = start_call(peer, _options.numbers.get_heads, addressed({}), FrameType::control, bound, {}, arrivals);
+      one.call = start_call(peer, _options.types.get_heads, addressed({}), FrameType::control, bound, {}, arrivals);
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception& error) {
@@ -1631,7 +1631,7 @@ ComparedHead Exchange::read_by_majority(dannan::contract::TimePoint by) {
         one.why = "no answer: " + (outcome.failure.empty() ? std::string("no reply") : outcome.failure);
       return;
     }
-    if (outcome.reply->type != _options.numbers.heads_reply) {
+    if (outcome.reply->type != _options.types.heads_reply) {
       const auto refusal = dannan::net::refusal_of(*outcome.reply);
       one.why = refusal ? "refused: " + std::to_string(refusal->status) + " " + refusal->code + ": " + refusal->message : "answered without its heads";
       return;
@@ -1735,7 +1735,7 @@ void Exchange::announce(uint64_t generation) {
   _remote_epoch.fetch_add(1, std::memory_order_acq_rel);
   notify_metadata();
   advertise_generation(generation);
-  _context.channels().broadcast({_options.numbers.notice, addressed(message::encode_notice(generation)), {}});
+  _context.channels().broadcast({_options.types.notice, addressed(message::encode_notice(generation)), {}});
 }
 
 void Exchange::accepted(const Acceptance& acceptance, bool heads_changed, const Record& committed) {

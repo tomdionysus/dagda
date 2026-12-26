@@ -22,6 +22,7 @@
 #include "dagda/store/messages.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/store.h"
+#include "dannan/contract/names.h"
 #include "dannan/test/fixtures/gate.h"
 
 namespace dagda::store {
@@ -39,8 +40,8 @@ using test::pattern;
 using test::wait_until;
 
 // Dagda's reply types carry no name to log: a reply of another type is logged
-// by number where Macha's logged the name.
-const auto reply_type_ok = "reply type " + std::to_string(static_cast<uint16_t>(dannan::net::message::ok));
+// by number, as Dannan writes one, where Macha's logged the name.
+const auto reply_type_ok = "reply type " + dannan::contract::number_text(static_cast<uint64_t>(dannan::net::message::ok));
 
 // The one warning a failed pull logs, or empty.
 std::string unavailable_line(ClusterNode& node) {

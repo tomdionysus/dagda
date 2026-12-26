@@ -1051,7 +1051,7 @@ TEST(SimStore, ACallTheNetworkLostEndsAtItsNoProgressWatch) {
   const auto peer = std::find_if(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(1); });
   ASSERT_TRUE(peer != roster.end());
 
-  constexpr dannan::net::MessageType unhandled{60000};  // the peer answers it 501
+  constexpr auto unhandled = dannan::net::message_type("test/unhandled");  // the peer answers it 501
   const auto start = [&](auto executor, auto done) {
     (void)nodes.node(0).context().routes().call(*peer, unhandled, {}, dannan::sched::FrameType::control, std::chrono::seconds(30), executor, done,
                                                 dannan::net::CallWatch{std::chrono::milliseconds(500)});
@@ -1876,6 +1876,12 @@ TEST(SimStore, ANodeRestartedAfterItsHistoryPushesFailedPassesItsCaughtUpGate) {
       world, [&](auto executor, auto done) { stores.api(2).heads().read(space, HeadRead::converged, std::chrono::seconds(60), executor, done); });
   ASSERT_TRUE(converged) << "the converged read never posted";
   EXPECT_TRUE(converged->finished) << converged->why;
+  // Node 0 is asked only once it hears the others again. From Dannan 0.16.0 the simulated transport
+  // closes a route silent for two seconds, as the real client's health pass does, and a route comes
+  // back with the first exchange across it: the membership pass begun during the split first waits
+  // out its exchange budget on the peers it could not reach. Until then node 0's converged read is a
+  // majority of itself and asks nobody.
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); })) << "the roster was not whole again after the heal";
   EXPECT_TRUE(reads(world, stores, 0, space, "k", bytes("last"))) << "node 0 never caught up with the head node 2 kept";
   stores.api(2).heads().unwatch_caught_up(space, watch.token);
 }
