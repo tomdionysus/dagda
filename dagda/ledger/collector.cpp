@@ -272,7 +272,8 @@ void Collector::sweep_data(const contract::IdLookup& live, size_t live_size, con
       live, protected_ids, out.orphan_grace, _options.data_budget, due.should_yield,
       [this](const ObjectId& id) {
         // Held as claimed when no claim was released here and the node may remove only that.
-        return _ledger.retained(RetentionClass::data, id) || (_options.data_sweepable && !_options.data_sweepable(id));
+        return _ledger.retained(RetentionClass::data, id) || (_options.held_here && _options.held_here(id)) ||
+               (_options.data_sweepable && !_options.data_sweepable(id));
       },
       &_data_sightings, now_ms, _options.garbage_grace, superseded);
   save_sightings(_data_sightings, _data_saved, out.swept.complete);
@@ -346,7 +347,8 @@ size_t Collector::control_gc_step(const contract::IdLookup& live, std::chrono::m
 
   // Held as claimed when no claim was released here and the node may remove only that.
   const auto held = [this](const ObjectId& id) {
-    return _ledger.retained(RetentionClass::control, id) || (_options.control_sweepable && !_options.control_sweepable(id));
+    return _ledger.retained(RetentionClass::control, id) || (_options.held_here && _options.held_here(id)) ||
+           (_options.control_sweepable && !_options.control_sweepable(id));
   };
   size_t removed = 0;
   bool exhausted = false;
