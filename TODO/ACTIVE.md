@@ -16,13 +16,16 @@ headers are the critical path. The release of it is Dagda 0.9.0, contract versio
 tag, bump or announcement still waits for fresh yeses.
 
 **In progress.**
-- Step 2, the one base: `feature/cluster-base` 0ac9744ba (main checkout, local only). **The release build FAILED on
-  build node C at 16:10Z** (`/root/dagda-base/build.log`, `build.exit` says `exit=1`; 130 of 226 steps done; the claim is
-  released). Six errors, all in `dagda/test/heads_caught_up_test.cpp`: lines 848, 851, 1038, 1056 and 1059 call a
-  helper `numbers()` (as `numbers().get_heads`) that the merged file does not define; lines 154 and 1126 of the same
-  file name `get_heads` another way and compile. Read so far: one of the merged branches renamed or dropped the
-  helper and another added tests that use it, and the merge took both without conflict. Not yet found which, and
-  nothing mended. No test has run.
+- Step 2, the one base: `feature/cluster-base`, now **0b4eda68e** (main checkout, local only). The release build
+  failed on build node C at 16:10Z (130 of 226; `exit=1`): six errors, all in `dagda/test/heads_caught_up_test.cpp`,
+  whose helper is `types()` (line 56) in the merged file while five lines from the other merged branch still called
+  it `numbers()`; the merge took both without conflict. **Mended in 0b4eda68e** (the name only, five lines), the file
+  copied to `/root/dagda-base/src`; not yet compiled. The claim was released when the build stopped. **Dagda waits
+  in the queue for 2 cores on build node C** (background task b1ajdh6ll, `claim-board wait build node C --only`; its
+  exit 0 is not a grant: check `claims_list`). No test has run.
+- **A report to LDC is owed: two sends at about 16:15Z timed out, delivery unconfirmed** (the fault and its mend;
+  the header's new names; Dannan's taking of both sentences). Send it again with the next result; do not assume it
+  arrived.
 - The header's second revision is WRITTEN in `build/wt-contract` (`dagda/context_v10.h`, 114 lines added, formatted,
   NOT committed, never compiled): the ten items of this revision (item 8 is step 6's). New names: `LateKey`,
   `LateKeys`, `KeptAsWritten`, `HandoverSide`, `ObjectLocal`; `LateDataPort::keys` and `keep_as_written`;
@@ -39,14 +42,13 @@ tag, bump or announcement still waits for fresh yeses.
   Dannan awaits Dagda's objection or "none" before 4g goes to the hosts.
 
 **Next, in order.**
-1. Mend the base's compile: find `numbers()` in the branch that has it (read `heads_caught_up_test.cpp` in
-   `build/wt-stack` and `build/wt-0160` with Read; the no-grep hook blocks grep and `git log` over code), give the
-   five lines what the file's other uses of `get_heads` use, commit on `feature/cluster-base`. Then wait in the
-   queue for 2 cores (the cluster is full, nine wait), ship the tree, build (-j2, nice 19; ccache keeps the 130
-   done), release; claim again; `build/dagda_tests` once; exact counts; release; push the base to origin and forge;
+1. When the cores are Dagda's (check `claims_list`): `cd /root/dagda-base && nice -n 19 ninja -C build -j2 >
+   build.log 2>&1; echo exit=$? > build.exit` in the background (the 130 done are kept); fix what else the compile
+   shows; release; claim again; `build/dagda_tests` once; exact counts; release; push the base to origin and forge;
    tell LDC the result, the fault and the counts.
-2. Under the same claim as the build's end: the header's one syntax-only compile (`/root/dagda-contract`, the
-   command in the 15:53Z note), then commit, push both remotes, merge into the base, tell LDC the commit and sha256.
+2. Under the same claim as the build's end: the header's one syntax-only compile (the revised header is already
+   at `/root/dagda-contract/dagda/context_v10.h`; add the new types to `tu.cpp` first; the command is in the 15:53Z
+   note), then commit, push both remotes, merge into the base, tell LDC the commit and sha256.
 3. Read and judge the 4g check; answer Dannan entry by entry (an objection only where a schedule or a contradiction
    is shown).
 4. The merge list onto the base: own-reads (step 2a), claim-stripes, down-node-calls, background-share,
