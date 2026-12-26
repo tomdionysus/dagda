@@ -57,10 +57,18 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
   named_and_gone}` (the read answers that are not refusals), `Mark` bits and `Marks`. One list, in Dannan; a new reason
   is asked of Dannan, never added beside. Also there: `registers.h`; coming: `founding.h`, `list.h` (the agreed `List`
   and `Member` that steps 4, 7 and 9 need), `cluster.h`, then the decided-space engine's header (step 10 waits on it).
-  **Owed in `context_v10.h`, not done:** name `Refusal`'s fields as Dannan's (`names`, `time_left`); the read's answer
-  as a found flag beside an `Absence` in place of `ReadAnswer`; `HandoverRead` with an `Absence` and the unheard nodes
-  (P7 below); `directory_recovering` among `LateDataPort::answer`'s refusals (P9). These stay Dagda's look-alikes until
-  the base is on a Dannan that carries `reason.h`, then become Dannan's types. One compile on a Pi, push, tell LDC.
+  Pushed since on that branch (05be145f): `founding.h`, `list.h` (`List {founding, version, placement_version,
+  members, retired, settings, holds}`, `Member {node, incarnation, systems, came, former_of, since, silent_since,
+  leaving}`), `cluster.h` (the `Cluster` port: `list()`, `place()`, `set_state()`, the events, `held()`), and
+  `registers.h` changed once (`At` is generation, formation, count; `Expect::at_is(At)`).
+  **In hand in `context_v10.h` (edited in build/wt-contract, not compiled or committed):** `Refusal`'s fields named as
+  Dannan's (`names`, `time_left`); the read's answer as a found flag beside an `Absence`, `ReadAnswer` gone;
+  `HandoverRead` with an `Absence` and the unheard nodes (P7 below); `directory_recovering` among
+  `LateDataPort::answer`'s refusals (P9). Look-alikes until the base is on a Dannan that carries `reason.h`, then
+  Dannan's types by `using`. A wait for one core on any Pi is in the queue; then: rsync the header to
+  /root/dagda-contract on that Pi (the tree and `tu.cpp` are on build node B only; the stack's Dannan pin is
+  /root/dagda-w015/pin/usr), clang-format, one syntax-only compile, release, commit, push to both remotes, tell LDC
+  the commit and the three changed names.
 - **The safety review of 4e's new text** (`../dannan/build/review-safety-draft4e-2026-12-26.md`, P1 to P13; two
   blocking, both in the several-keys rule and the removal's floors). Dagda's reading of the mends in its joins, sent to
   Dannan 2026-12-26 (see the reply; changed sentences come from Dannan after its headers):
