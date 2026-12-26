@@ -390,6 +390,48 @@ struct DAGDA_EXPORT SpaceView {
   /// view no peer was asked for (Space::current, and Space::local where this node has a head), for a
   /// read by majority (ComparedView::left_out) and in a node-local space.
   std::vector<NodeId> unheard = {};
+
+  /// The views of one space that running operations hold, so what their heads name is kept once the head
+  /// is replaced. In this node's memory only; a restart ends them. Thread-safe; waits on nothing.
+  class DAGDA_EXPORT HeldHeads {
+   public:
+    /// Holds `view`'s head once more.
+    void add(const SpaceView& view) DANNAN_EXCLUDES(_mutex);
+    /// Ends one hold on `head`.
+    void drop(const Hash256& head) noexcept DANNAN_EXCLUDES(_mutex);
+    /// The views held whose heads are not among `standing`, in hash order.
+    std::vector<SpaceView> replaced(std::span<const HeadIdentity> standing) const DANNAN_EXCLUDES(_mutex);
+
+   private:
+    struct Held {
+      SpaceView view;
+      size_t holds = 0;
+    };
+    mutable dannan::contract::Mutex _mutex;
+    std::map<Hash256, Held> _held DANNAN_GUARDED_BY(_mutex);
+  };
+
+  /// One operation's hold on the head it reads or builds on, until this goes: every object that head names,
+  /// of both kinds, is kept on this node meanwhile, though the head is replaced. Single owner.
+  class DAGDA_EXPORT HeadHold {
+   public:
+    /// Holds `view` in `heads`.
+    HeadHold(std::shared_ptr<HeldHeads> heads, SpaceView view) : _heads(std::move(heads)), _view(std::move(view)) { _heads->add(_view); }
+    /// Takes the other's hold, leaving it none.
+    HeadHold(HeadHold&&) noexcept = default;
+    /// Not assignable.
+    HeadHold& operator=(HeadHold&&) = delete;
+    /// Ends the hold.
+    ~HeadHold() {
+      if (_heads) _heads->drop(_view.hash);
+    }
+    /// The view held.
+    const SpaceView& view() const noexcept { return _view; }
+
+   private:
+    std::shared_ptr<HeldHeads> _heads;
+    SpaceView _view;
+  };
 };
 
 /// What a converged read of the peers' heads stood on, and, when its time point cut it
@@ -798,6 +840,12 @@ class DAGDA_EXPORT Space {
   /// A node store to read this space's tree through, as its own reads do: a node not yet
   /// here is asked of a peer, so a read through it waits as entries_waits.
   std::unique_ptr<TreeNodeStore> reader() const { return _services.read_nodes(); }
+  /// Holds the head `view` is of until the answer goes: a reader's, or a writer's that builds on it. None
+  /// where that head stands here no longer, as what it names may be going: read again. Waits on nothing.
+  std::optional<HeadHold> hold(const SpaceView& view) const;
+  /// The views held whose heads are not among `standing`: read `standing` first, so a head replaced
+  /// meanwhile is in one or the other.
+  std::vector<SpaceView> held_beside(std::span<const HeadIdentity> standing) const { return _held->replaced(standing); }
   /// The owner's judgement of the head `hash` a peer offers (SpaceSpec::admit): nothing to
   /// admit it, or why not; and Dagda's own (declaration_refusal), which stands before it. A head
   /// whose state cannot be had here is left to acceptance, which refuses it. Waits on what materializing it reads.
@@ -1109,6 +1157,9 @@ class DAGDA_EXPORT Space {
   // The membership heads were set aside under.
   mutable std::atomic_uint64_t _set_aside_stamp{0};
   mutable std::atomic_uint64_t _set_aside_count{0};
+
+  // The views running operations hold; shared with each hold, which may outlast the space.
+  const std::shared_ptr<HeldHeads> _held = std::make_shared<HeldHeads>();
 
   // The newest view; nothing is read holding it.
   mutable dannan::contract::Mutex _view_mutex;

@@ -340,6 +340,14 @@ void Space::clear_stale_set_aside() const {
     _replica->clear_set_aside();
 }
 
+void HeldHeads::add(const SpaceView&) {}
+
+void HeldHeads::drop(const Hash256&) noexcept {}
+
+std::vector<SpaceView> HeldHeads::replaced(std::span<const HeadIdentity>) const { return {}; }
+
+std::optional<HeadHold> Space::hold(const SpaceView& view) const { return std::optional<HeadHold>(std::in_place, _held, view); }
+
 std::vector<HeadIdentity> Space::usable_head_identities() const {
   clear_stale_set_aside();
   return _replica->usable_head_identities();

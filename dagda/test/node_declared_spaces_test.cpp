@@ -406,6 +406,55 @@ TEST(NodeDeclaredSpaces, WhatARunningOperationHoldsStaysUntilItEnds) {
   a.stop();
 }
 
+// Forced test 7, on the reader's own node: what the head a reader holds names stays, both kinds and its
+// tree, though the head was replaced; what no head named by then goes meanwhile; and all of it goes once
+// the hold ends, with nothing else moving in the space.
+TEST(NodeDeclaredSpaces, WhatAHeldHeadNamesStaysThoughItWasReplaced) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  const auto before = data_object(a, 57);
+  const auto data = data_object(a, 58);
+  const auto control = control_object(a, 59);
+  auto second = ref_to(control, true);
+  second.start = 1;
+  ASSERT_TRUE(put(a, space, "before", {ref_to(before)}));
+  ASSERT_TRUE(put(a, space, "before", {}));
+  ASSERT_TRUE(put(a, space, "k", {ref_to(data), second}));
+  const auto old_nodes = tree_nodes(a, space);
+  auto* opened = a.dagda_node().spaces()->find(space);
+  auto hold = opened->hold(opened->converged());
+  ASSERT_TRUE(hold);
+  ASSERT_TRUE(put(a, space, "k", {}));
+  collect(a, bed.wall);
+  EXPECT_TRUE(a.data().has(data));
+  EXPECT_TRUE(a.control().has(control));
+  for (const auto& id : old_nodes) EXPECT_TRUE(a.control().has(id)) << "a node of the held head's tree";
+  EXPECT_FALSE(a.data().has(before)) << "a reader's hold stopped the rest of the space's collection";
+  hold.reset();
+  collect(a, bed.wall);
+  EXPECT_FALSE(a.data().has(data));
+  EXPECT_FALSE(a.control().has(control));
+  a.stop();
+}
+
+// A head already replaced is not held: what it named may be going, so the reader reads again.
+TEST(NodeDeclaredSpaces, AReplacedHeadIsNotHeld) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  auto* opened = a.dagda_node().spaces()->find(space);
+  const auto old = opened->converged();
+  ASSERT_TRUE(put(a, space, "k", {}));
+  EXPECT_FALSE(opened->hold(old));
+  EXPECT_TRUE(opened->hold(opened->converged()));
+  a.stop();
+}
+
 // Notes which of the CONTROL objects it is asked to claim no operation holds.
 class HeldAtClaim final : public heads::ClaimBarrier {
  public:
