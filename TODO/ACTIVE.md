@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 20:30Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 20:35Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -22,8 +22,7 @@ removed something (`ledger/collector.cpp`, end of `control_gc_step`), and the ma
 space stalls after a big removal: compact CONTROL as a maintenance stage until no dead bytes are left.
 
 **Next, in order.** The queue on the Pis is Ilmarinen, Dannan, Dagda (the maintainer): yield at the end of the step in hand. (1) (d)'s
-compile on build node D (`/root/dagda-5c`, claim `objects5d`): `node.cpp` failed because the tree shipped held an unresolved merge
-conflict; mended by the real merge, `feature/cluster-merges` `0176b6354` (origin), and compiled again there (`again.exit`). Release at the end.
+compile on build node D is done (20:33Z): all 13 changed objects, no error, `node.cpp` after the real merge; claim released.
 (2) When build node C's `run45` ends: check counts (red45 ran 32, 13 failed as expected; then 31, 52) and the suite, release `step4`, record, tell LDC and
 (through LDC) Ath. (3) Then `/root/dagda-base/run5cd.sh`, shipped and not started: 5c's two red trees (4 and 8 cases), (d)'s red
 tree (6), the green one (20 cases) and the suites they touch; result in `run5cd.exit`; claim first, giving way to Ilmarinen. (4) Step 5 (e),
@@ -171,7 +170,7 @@ MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE
    - *5c compiled on build node D (20:17Z):* all 13 changed objects, no error; claim released. The brace warnings are
      mended (`0c9fba137`); one is left, a `RepairLists` built without `unavailable`
      (`store_repair_test.cpp`, 4720 in the merged tree). Its red and green runs follow the build node C run, in the same build directory.
-   - *Then (d), written, not compiled* (build/wt-classes; `0c9fba137` is its red commit, its code the next):
+   - *Then (d), written and compiled, not run* (build/wt-classes; `0c9fba137` is its red commit, its code the next):
      - Holders learn each other's classes from the survey's diff, in batches of 256 (`AvailabilityService` is handed
        `StoragePool::learn_classes`); one rule joins two records (`HeldLedger::join`: the lowest 32 names; unknown when
        both are, when a name was left out, or when either is unknown with 32 names). `TrieUnion` takes the join too, so a
@@ -179,7 +178,20 @@ MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE
      - Red cases: `LedgerHeldLedger.HoldersThatJoinTheirClassesAgree`, `.AClassLeftOutIsNotForgottenWhenAnotherHolderIsHeard`;
        `LedgerTrieUnion.JoinsWhatItsPartsSayOfOneObject`; `LedgerAvailability.TheSurveyLearnsWhatAPeerSaysOfClasses`;
        `StoreStoragePool.EveryDiskThatHoldsAnObjectLearnsItsClasses`; `StoreRepair.TheSurveyTeachesEachHolderTheOthersClasses`.
-   - *Then (e) and (f):* placement and repair.
+   - *The trees for the next run:* green `bb119a04c` (`feature/cluster-merges` `faed18cb9`, origin; the test's brace mend in it is not yet
+     compiled); red three, (d)'s tests without its code, `d1c2726f9`. Before a merged tree is shipped: `git merge-tree`'s exit code and `git diff --check`.
+   - *Then (e) and (f), placement and repair: read in the code, nothing written.* Proposed shape:
+     - The store is handed the domain's classes and which one the stored kind's is. One function answers what an object wants, {copies,
+       capability}, from its `HeldClasses`: the greatest count of its known classes; unknown, or a class the domain has not, is copied
+       as wanted and never dropped. With no classes given it is `replication`, as today.
+     - Everything that reads `_options.replication` for an object asks it: `ranked` (the rank order depends on the count, so every node
+       must reach the same one), `write_placement`, `replication_set`, `should_own`, `logical_capacity`, `run_write`'s target (a class
+       wanting more than `replication` is today not written past the set), and repair's `settled_by_holdings`, `push_some`, `holder_of`.
+     - `finish_push` drops the copy here only when the object's classes are all known and the domain's.
+     - A pull must know the class before it moves bytes: `should_own` is asked of an object not held here, whose classes no
+       ledger here has. The survey's difference carries the holder's value (`survey_by_diff`, the branch for "held there, lacking
+       here", drops it today): `PeerHolds` keeps it for objects not of the stored kind's class alone.
+     - `count_copies` (`ledger/availability.cpp`) judges `below` by one count for all objects: it needs the object's own.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
      a pull asks before it moves bytes.
