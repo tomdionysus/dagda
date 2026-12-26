@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:56Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:57Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -45,13 +45,15 @@ provider reads the pins after the heads and adds what each pinned head names, in
 clock alone, so a long reader keeps what it reads and stops no other release; only a pinned head that is undeclared or holds a value that
 cannot say all clocks its authors at zero. A pin enters the stamp and the release digest only once its head stands no longer: opening one
 never shuts the collector's gates, and dropping one lets what it kept go in a quiet space. Its cases: replaced under a hold both kinds stay while another key's object goes; dropped, they go; a hold on a replaced view is refused.
-**Next, in this order:** (a) DONE in code, not compiled (red test, then code, the last two commits of feature/space-references; `NodeDeclaredSpaces.WhatAMergeBringsStaysThoughItsHeadIsReplacedMeanwhile` must fail in red; the read of heads and holds as one, `Space::kept`, has no forced test, being a race with no seam): what a merge brings that it did not put (11e). Decided 2026-12-26: `Exchange::reconcile` holds
-both heads it folds (`Space::hold`) until the merge is published or given up, as all it brings is named by one of them; a head replaced
-before it is held ends that merge and the loop reads the heads again. The sweep reads the heads, the holds, then the heads again until
-they agree: a merge published between two reads would else be in neither. A commit needs no hold on its parent: the replica refuses one
-whose parent no longer stands (`parent_passed`), and it does not wait for a merge in hand. Red case: in the merge's `before`, the other
-head is replaced by a successor that drops a DATA object only it named, never claimed here, and the node collects past every wait; (b) a commit's hold
-until it can no longer land, and an object loose, packed or not reached (8, 11d); (c) a member's answer counting its holds, with the
+**Next, in this order:** (a) what a merge brings that it did not put (11e): written, not compiled. `e1e737d6e` is the red test
+(`NodeDeclaredSpaces.WhatAMergeBringsStaysThoughItsHeadIsReplacedMeanwhile`), `7cb95391b` the code: `Exchange::reconcile` holds both heads
+until the merge is published or given up, and a sweep reads heads and holds as one (`Space::kept`; no forced test, a race with no seam).
+Twelve red cases for `run7e.sh` now. A commit needs no hold on its parent: the replica refuses one whose parent no longer stands
+(`parent_passed`). (b) a commit's hold until it can no longer land, and an object loose, packed or not reached (8, 11d). Proposed, not
+written: from its claim on, a commit is safe by the claim, whose dot no head covers yet; the gap is before it, from the host's put to
+the claim. So the host's hold is shared: the mutation keeps a share of it from the call until it has landed or can no longer land,
+and the caller dropping its own handle on a timeout ends nothing. Next to read: how `mutate`/`mutate_delta` queue past the caller's
+deadline, and how a host's put reaches the store; (c) a member's answer counting its holds, with the
 sooner window; (d) the host's noun in the header's fourth revision; then `run7e.sh` with its trees.
 **Step 7, the declaration: written, not compiled or run** (same branch, local). `57b800a3b` is the red commit (the fields, the fixtures,
 nine cases `HeadsDeclaration.*`), `86e4ec6da` the code: `HeadFields::values_say_references`, the option in `SpaceSpec`,
