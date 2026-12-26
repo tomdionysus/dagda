@@ -37,8 +37,8 @@ build node C, to start when `run45.exit` is there (red 3 of 3, then green with e
   inline, child record and spill each say it, in `references` and in `node_children`; the census counts it, follows it out, and equals
   a walk; `build` and `update` refuse a codec that differs, either way round, naming the key.
 Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
-Then, in order: the space's option and head state; (settled 2026-12-26 in the design, "Where the state lies": `HeadFields::values_say_references` and a `SpaceSpec::references`
-port, both on feature/space-references; tests 3, 6, 9 first); `says_all`; the provider for a declared space (beside `RegisterReachability`, whose
+Then, in order: the space's option and head state; (settled 2026-12-26 in the design, "Where the state lies": `HeadFields::values_say_references`, `named_data`,
+`named_control`, and the option in `SpaceSpec`, walked by the space's own tree shape, on feature/space-references; tests 3, 6, 9 first); `says_all`; the provider for a declared space (beside `RegisterReachability`, whose
 author proofs, release clock and withheld authors it must share, `register_reachability.cpp` 155-250 and 374-471); holds; the window.
 
 **Answered to Dannan (20:46Z):** step 7 needs neither the served list nor the founding that keeps older nodes out, and no code here

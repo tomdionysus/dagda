@@ -44,13 +44,15 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
   Dagda can neither write the flag nor walk the values itself). So:
   - `HeadFields` gains, last, `bool values_say_references = false`: the codec reads it from its own state, as it does `policy`. The
     owner's codec writes it so that an older build refuses the head (`UnknownForm`), as the keep-both register head does by its magic.
-  - `SpaceSpec` gains `references`, a port the owner gives (none: this build cannot): for one standing head it answers the DATA and
-    CONTROL its values name, the tree's nodes, and the first key whose value cannot say all. Dagda gives the implementation over a
-    `Tree<Value>` and its census, so an owner on Dagda's tree passes its tree and writes no walk. Having it IS the option
-    `values_say_references`; there is no second switch to disagree with it.
-  - Dagda enforces, never the codec. In a mutation: off to on needs the port and no key that cannot say all; on to off is refused.
+  - `SpaceSpec` gains `bool values_say_references = false`, the option: this build's codec can say them. No port and no walk from the
+    owner: `SpaceSpec::tree` already gives Dagda the shape, whose `node_children` list the DATA, child nodes and named CONTROL of any
+    node, and `RegisterReachability` walks by exactly that. The shape gains the answer of `says_all` for a node's records.
+  - A head may name objects beside its tree (`Introduced::control`: "CONTROL objects the head names beside its tree's nodes"). In a
+    declared space they must be said too: `HeadFields` gains `named_data` and `named_control`. Without that, declaring a space whose
+    head names one would free it.
+  - Dagda enforces, never the codec. In a mutation: off to on needs the option and no key that cannot say all; on to off is refused.
     In a merge: on if either parent is on; a merge whose result says off is refused as the owner's fault. At open and on accepting a
-    peer's head: a head that is on, and no port, is refused by name.
+    peer's head: a head that is on, without the option, is refused by name.
   - A register space says true by construction and keeps `RegisterReachability`; the new provider takes every other declared space.
 - **A value may say that it cannot name everything.** `TreeValues` gains `says_all(value)`, true unless overridden. Turning
   the head on is refused, naming the first such key. After it is on, a commit that writes such a value is refused; one that
