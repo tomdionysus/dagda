@@ -572,20 +572,21 @@ std::vector<std::shared_ptr<StoragePool::Backend>> StoragePool::ranked(const Obj
   return out;
 }
 
-bool StoragePool::put(const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses&) { return put_impl(id, data, {}); }
+bool StoragePool::put(const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes) { return put_impl(id, data, {}, classes); }
 
-bool StoragePool::put_in_place(const ObjectId& id, std::span<uint8_t> data, const ledger::PutClasses&) { return put_impl(id, data, data); }
+bool StoragePool::put_in_place(const ObjectId& id, std::span<uint8_t> data, const ledger::PutClasses& classes) { return put_impl(id, data, data, classes); }
 
-std::optional<DurabilityTicket> StoragePool::put_deferred(const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses&) {
-  return put_deferred_impl(id, data, {});
+std::optional<DurabilityTicket> StoragePool::put_deferred(const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes) {
+  return put_deferred_impl(id, data, {}, classes);
 }
 
-std::optional<DurabilityTicket> StoragePool::put_deferred_in_place(const ObjectId& id, std::span<uint8_t> data, const ledger::PutClasses&) {
-  return put_deferred_impl(id, data, data);
+std::optional<DurabilityTicket> StoragePool::put_deferred_in_place(const ObjectId& id, std::span<uint8_t> data, const ledger::PutClasses& classes) {
+  return put_deferred_impl(id, data, data, classes);
 }
 
-bool StoragePool::put_impl(const ObjectId& id, std::span<const uint8_t> data, std::span<uint8_t> writable) {
+bool StoragePool::put_impl(const ObjectId& id, std::span<const uint8_t> data, std::span<uint8_t> writable, const ledger::PutClasses& classes) {
   if (_role != domain::Role::member) throw std::logic_error("a blind pool holds ciphertext only: put_sealed");
+  ledger::HeldLedger::check(classes);
   for (const auto& backend : ranked(id)) {
     std::shared_ptr<LocalStore> store;
     std::filesystem::path path;
@@ -603,7 +604,7 @@ bool StoragePool::put_impl(const ObjectId& id, std::span<const uint8_t> data, st
       bool stored = false;
       {
         DiskServiceTimer timer(&_service_monitor, data.size(), _services.time);
-        stored = writable.empty() ? store->put(id, data) : store->put_in_place(id, writable);
+        stored = writable.empty() ? store->put(id, data, classes) : store->put_in_place(id, writable, classes);
       }
       if (stored) return true;
     } catch (const std::exception& error) {
@@ -616,8 +617,10 @@ bool StoragePool::put_impl(const ObjectId& id, std::span<const uint8_t> data, st
   return false;
 }
 
-std::optional<DurabilityTicket> StoragePool::put_deferred_impl(const ObjectId& id, std::span<const uint8_t> data, std::span<uint8_t> writable) {
+std::optional<DurabilityTicket> StoragePool::put_deferred_impl(const ObjectId& id, std::span<const uint8_t> data, std::span<uint8_t> writable,
+                                                               const ledger::PutClasses& classes) {
   if (_role != domain::Role::member) throw std::logic_error("a blind pool holds ciphertext only: put_sealed");
+  ledger::HeldLedger::check(classes);
   // The provisional write path: a deferred write puts every extent here.
   for (const auto& backend : ranked(id)) {
     std::shared_ptr<LocalStore> store;
@@ -636,7 +639,7 @@ std::optional<DurabilityTicket> StoragePool::put_deferred_impl(const ObjectId& i
       std::optional<uint64_t> generation;
       {
         DiskServiceTimer timer(&_service_monitor, data.size(), _services.time);
-        generation = writable.empty() ? store->put_deferred(id, data) : store->put_deferred_in_place(id, writable);
+        generation = writable.empty() ? store->put_deferred(id, data, classes) : store->put_deferred_in_place(id, writable, classes);
       }
       if (!generation) continue;
 
@@ -739,9 +742,10 @@ void StoragePool::observe_get(size_t bytes, uint64_t elapsed_ms) const {
                          " avg_ms=" + std::to_string(total_ms / gets) + " max_ms=" + std::to_string(max_ms));
 }
 
-bool StoragePool::put_sealed(const ObjectId& id, const LocalStore::SealedObject& sealed, const ledger::PutClasses&) {
+bool StoragePool::put_sealed(const ObjectId& id, const LocalStore::SealedObject& sealed, const ledger::PutClasses& classes) {
   // The record's fault, not a backend's.
   if (sealed.ciphertext.size() != sealed.plain_size) throw std::invalid_argument("sealed object size mismatch");
+  ledger::HeldLedger::check(classes);
   for (const auto& backend : ranked(id)) {
     std::shared_ptr<LocalStore> store;
     std::filesystem::path path;
@@ -754,7 +758,7 @@ bool StoragePool::put_sealed(const ObjectId& id, const LocalStore::SealedObject&
       generation = backend->generation;
     }
     try {
-      if (store->put_sealed(id, sealed)) return true;
+      if (store->put_sealed(id, sealed, classes)) return true;
     } catch (const std::exception& error) {
       deactivate(backend, store, error.what(), generation);
     }

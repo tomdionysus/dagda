@@ -470,7 +470,7 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   static SealedRecord record_of(const SealedObject& sealed) noexcept { return {sealed.plain_size, sealed.nonce, sealed.tag, sealed.ciphertext}; }
   // `writable`, empty or `data` itself, is sealed in place when given
   // (put_in_place's contract).
-  bool put_impl(const ObjectId&, std::span<const uint8_t> data, std::span<uint8_t> writable, WriteDurability, uint64_t*)
+  bool put_impl(const ObjectId&, std::span<const uint8_t> data, std::span<uint8_t> writable, WriteDurability, uint64_t*, const ledger::PutClasses&)
       DANNAN_EXCLUDES(_mutex, _pack_io_mutex);
   // Seals under the store's scheme. The caller holds the object's lock and
   // not _mutex.
@@ -480,14 +480,15 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   // Stores a record not held yet, sealed already, as a loose file or a pack
   // record by its plaintext size; `generation` is the durability generation
   // to await (0 when none). Called with the object's lock and _mutex held,
-  // the object known absent.
-  bool store_sealed_locked(const ObjectId&, const SealedRecord&, uint64_t& generation, dannan::contract::Lock&) DANNAN_REQUIRES(_mutex)
-      DANNAN_EXCLUDES(_pack_io_mutex);
-  // Store a new object; _mutex is released across the I/O.
-  bool put_loose_locked(const ObjectId&, const SealedRecord&, uint64_t& generation, dannan::contract::Lock&) DANNAN_REQUIRES(_mutex)
-      DANNAN_EXCLUDES(_pack_io_mutex);
-  bool put_packed_locked(const ObjectId&, const SealedRecord&, uint64_t& generation, dannan::contract::Lock&) DANNAN_REQUIRES(_mutex)
-      DANNAN_EXCLUDES(_pack_io_mutex);
+  // the object known absent. The ledger is told `classes`.
+  bool store_sealed_locked(const ObjectId&, const SealedRecord&, const ledger::PutClasses& classes, uint64_t& generation, dannan::contract::Lock&)
+      DANNAN_REQUIRES(_mutex) DANNAN_EXCLUDES(_pack_io_mutex);
+  // Store a new object; _mutex is released across the I/O. `anew` is false
+  // where it replaces a corrupt copy: the ledger's record of that stands.
+  bool put_loose_locked(const ObjectId&, const SealedRecord&, const ledger::PutClasses& classes, bool anew, uint64_t& generation, dannan::contract::Lock&)
+      DANNAN_REQUIRES(_mutex) DANNAN_EXCLUDES(_pack_io_mutex);
+  bool put_packed_locked(const ObjectId&, const SealedRecord&, const ledger::PutClasses& classes, bool anew, uint64_t& generation, dannan::contract::Lock&)
+      DANNAN_REQUIRES(_mutex) DANNAN_EXCLUDES(_pack_io_mutex);
   // The record held, unopened: a packed one's payload read at its entry, a
   // loose one's file decoded. Called with the object's lock and _mutex held;
   // _mutex is released across the read.
@@ -509,8 +510,11 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   void select_active_pack_locked(uint64_t next_record_size) DANNAN_REQUIRES(_pack_io_mutex);
   // Releases _mutex (keeping _pack_io_mutex) across the compaction I/O.
   bool compact_packs_locked(dannan::contract::Lock&) DANNAN_REQUIRES(_mutex, _pack_io_mutex);
-  // Releases _mutex across the unlink.
-  bool remove_locked(const ObjectId&, dannan::contract::Lock&) DANNAN_REQUIRES(_mutex) DANNAN_EXCLUDES(_pack_io_mutex);
+  // Tells the ledger what a put of an object held already says of its classes.
+  void note_classes_locked(const ObjectId&, const ledger::PutClasses&) DANNAN_REQUIRES(_mutex);
+  // Releases _mutex across the unlink. `replacing`: a loose file about to be
+  // stored again, whose removal the caller records if it is not.
+  bool remove_locked(const ObjectId&, dannan::contract::Lock&, bool replacing = false) DANNAN_REQUIRES(_mutex) DANNAN_EXCLUDES(_pack_io_mutex);
   bool physical_space_available_locked(uint64_t need) const DANNAN_REQUIRES(_mutex);
   bool filesystem_space_available_for_reservations() const DANNAN_EXCLUDES(_mutex);
   // Sets space_refused() and, when that changes it, tells health_changed.

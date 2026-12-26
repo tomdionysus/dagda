@@ -811,7 +811,8 @@ void LocalStore::rebuild_pack_index(bool truncate_incomplete_tail) {
   }
 }
 
-bool LocalStore::put_loose_locked(const ObjectId& id, const SealedRecord& sealed, uint64_t& generation, Lock& lock) {
+bool LocalStore::put_loose_locked(const ObjectId& id, const SealedRecord& sealed, const ledger::PutClasses& classes, bool anew, uint64_t& generation,
+                                  Lock& lock) {
   // Reserve capacity and mark accounting dirty under _mutex, then install
   // under the object's lock only.
   const uint64_t need = loose_header_size + sealed.ciphertext.size();
@@ -859,7 +860,7 @@ bool LocalStore::put_loose_locked(const ObjectId& id, const SealedRecord& sealed
     _used.fetch_add(need, std::memory_order_relaxed);
     remember_verified_loose_locked(id, *installed_stamp);
     _presence.installed(id);
-    if (_ledger) _ledger->record(id, true);
+    if (_ledger) _ledger->record_put(id, classes, anew);
     generation = 0;
     if (!ephemeral && _durability_domain) {
       generation = _durability_domain->complete_mutation(file, file.parent_path());
@@ -879,7 +880,8 @@ bool LocalStore::put_loose_locked(const ObjectId& id, const SealedRecord& sealed
   }
 }
 
-bool LocalStore::put_packed_locked(const ObjectId& id, const SealedRecord& sealed, uint64_t& generation, Lock& lock) {
+bool LocalStore::put_packed_locked(const ObjectId& id, const SealedRecord& sealed, const ledger::PutClasses& classes, bool anew, uint64_t& generation,
+                                   Lock& lock) {
   const uint64_t need = pack_header_size + sealed.ciphertext.size();
   if (!physical_space_available_locked(need)) return false;
   const bool ephemeral = _mode == LocalStoreMode::ephemeral;
@@ -918,7 +920,7 @@ bool LocalStore::put_packed_locked(const ObjectId& id, const SealedRecord& seale
   }
   note_put_locked(id);
   _packed[id] = entry;
-  if (_ledger) _ledger->record(id, true);
+  if (_ledger) _ledger->record_put(id, classes, anew);
   _used.fetch_add(record_size, std::memory_order_relaxed);
 
   generation = 0;
@@ -933,30 +935,35 @@ bool LocalStore::put_packed_locked(const ObjectId& id, const SealedRecord& seale
   return true;
 }
 
-bool LocalStore::store_sealed_locked(const ObjectId& id, const SealedRecord& sealed, uint64_t& generation, Lock& lock) {
+bool LocalStore::store_sealed_locked(const ObjectId& id, const SealedRecord& sealed, const ledger::PutClasses& classes, uint64_t& generation, Lock& lock) {
   const bool pack = _pack_threshold && sealed.plain_size <= _pack_threshold;
-  return pack ? put_packed_locked(id, sealed, generation, lock) : put_loose_locked(id, sealed, generation, lock);
+  return pack ? put_packed_locked(id, sealed, classes, true, generation, lock) : put_loose_locked(id, sealed, classes, true, generation, lock);
 }
 
 bool LocalStore::put_sealed(const ObjectId& id, const SealedObject& sealed, const ledger::PutClasses& classes) {
-  (void)classes;
   if (sealed.ciphertext.size() != sealed.plain_size) throw std::invalid_argument("sealed object size mismatch");
+  ledger::HeldLedger::check(classes);
   await_accounting();
   ObjectLock object_guard(_object_locks.mutex(id));
   Lock lock(_mutex);
   wait_for_accounting(lock);
   // Held already: the record stands. A member re-putting plaintext verifies
-  // and re-affirms (put); a sealed copy is taken only where none is.
-  if (_packed.contains(id)) return true;
-  const auto file = path(id);
-  bool loose_exists = false;
-  {
+  // and re-affirms (put); a sealed copy is taken only where none is. What its
+  // holder says of its classes is learnt all the same.
+  bool held = _packed.contains(id);
+  if (!held) {
+    const auto file = path(id);
     Unlocked unlocked(lock, _mutex);
-    loose_exists = std::filesystem::exists(file);
+    held = std::filesystem::exists(file);
   }
-  if (loose_exists) return true;
+  if (held) {
+    note_classes_locked(id, classes);
+    lock.unlock();
+    flush_ledger();
+    return true;
+  }
   uint64_t generation = 0;
-  if (!store_sealed_locked(id, record_of(sealed), generation, lock)) return false;
+  if (!store_sealed_locked(id, record_of(sealed), classes, generation, lock)) return false;
   lock.unlock();
   if (generation) _durability_domain->await_durable(generation, DurabilityUrgency::immediate);
   // As put: once the held ledger is seeded it answers has(), so the record
@@ -978,17 +985,29 @@ std::optional<dannan::identity::Hash256> LocalStore::held_digest(const ObjectId&
 }
 
 bool LocalStore::put_impl(const ObjectId& id, std::span<const uint8_t> data, std::span<uint8_t> writable, WriteDurability durability,
-                          uint64_t* deferred_generation) {
+                          uint64_t* deferred_generation, const ledger::PutClasses& classes) {
   if (_role != domain::Role::member) throw std::logic_error("a blind store holds ciphertext only: put_sealed");
   if (!writable.empty() && (writable.data() != data.data() || writable.size() != data.size()))
     throw std::logic_error("a put sealed in place is sealed in its own bytes");
   if (object_id(data) != id) throw std::runtime_error("object hash mismatch");
+  ledger::HeldLedger::check(classes);
   await_accounting();
   ObjectLock object_guard(_object_locks.mutex(id));
   Lock lock(_mutex);
   wait_for_accounting(lock);
 
   bool pack = false;
+  // A copy found corrupt is stored again: the object stays held, of the classes it has, unless
+  // that fails with its file gone.
+  bool replaced = false;
+  struct RecordLoss {
+    ledger::HeldLedger* ledger;
+    const ObjectId& id;
+    bool file_gone = false;
+    ~RecordLoss() {
+      if (ledger && file_gone) ledger->record(id, false);
+    }
+  } loss{_ledger.get(), id};
   if (_packed.contains(id)) {
     std::optional<Bytes> existing;
     try {
@@ -1004,6 +1023,7 @@ bool LocalStore::put_impl(const ObjectId& id, std::span<const uint8_t> data, std
       const auto touched = _wall.unix_ms();
       append_pack_record_locked(pack_touch, id, nullptr, touched, &record, &record_size, lock);
       note_touch_record_locked(id, touched, record.file, record_size);
+      note_classes_locked(id, classes);
       _used.fetch_add(record_size, std::memory_order_relaxed);
       uint64_t generation = 0;
       if (_mode != LocalStoreMode::ephemeral && _durability_domain) {
@@ -1022,6 +1042,7 @@ bool LocalStore::put_impl(const ObjectId& id, std::span<const uint8_t> data, std
     // A corrupt packed record is superseded by the new record. The old bytes
     // stay dead until compaction; no in-place rewrite can damage neighbours.
     pack = true;
+    replaced = true;
   } else {
     const auto file = path(id);
     lock.unlock();
@@ -1053,6 +1074,7 @@ bool LocalStore::put_impl(const ObjectId& id, std::span<const uint8_t> data, std
           remember_verified_loose_locked(id, *touched_stamp);
         else
           forget_verified_loose_locked(id);
+        note_classes_locked(id, classes);
         reap_durable_generations_locked();
         uint64_t generation = 0;
         if (const auto found = _provisional_generations.find(id); found != _provisional_generations.end()) generation = found->second;
@@ -1068,12 +1090,14 @@ bool LocalStore::put_impl(const ObjectId& id, std::span<const uint8_t> data, std
       // is replaced by the bytes supplied rather than trusted merely because
       // its content-addressed name exists.
       lock.lock();
-      if (!remove_locked(id, lock)) {
+      if (!remove_locked(id, lock, true)) {
         lock.unlock();
         const bool still_exists = std::filesystem::exists(file);
         lock.lock();
         if (still_exists) throw std::runtime_error("cannot replace corrupt local object");
       }
+      replaced = true;
+      loss.file_gone = true;
     }
     pack = _pack_threshold && data.size() <= _pack_threshold;
   }
@@ -1113,7 +1137,7 @@ bool LocalStore::put_impl(const ObjectId& id, std::span<const uint8_t> data, std
   uint64_t generation = 0;
   bool stored = false;
   try {
-    stored = pack ? put_packed_locked(id, record, generation, lock) : put_loose_locked(id, record, generation, lock);
+    stored = pack ? put_packed_locked(id, record, classes, !replaced, generation, lock) : put_loose_locked(id, record, classes, !replaced, generation, lock);
   } catch (...) {
     unseal();
     throw;
@@ -1122,6 +1146,7 @@ bool LocalStore::put_impl(const ObjectId& id, std::span<const uint8_t> data, std
     unseal();
     return false;
   }
+  loss.file_gone = false;
   if (deferred_generation) *deferred_generation = generation;
   if (durability == WriteDurability::immediate && generation) {
     lock.unlock();
@@ -1217,7 +1242,11 @@ bool LocalStore::valid(const ObjectId& id) const noexcept {
   }
 }
 
-bool LocalStore::remove_locked(const ObjectId& id, Lock& lock) {
+void LocalStore::note_classes_locked(const ObjectId& id, const ledger::PutClasses& classes) {
+  if (_ledger && classes.said != ledger::PutClasses::Said::nothing) _ledger->record_put(id, classes, false);
+}
+
+bool LocalStore::remove_locked(const ObjectId& id, Lock& lock, bool replacing) {
   forget_verified_loose_locked(id);
   if (const auto found = _packed.find(id); found != _packed.end()) {
     if (_mode != LocalStoreMode::ephemeral) ensure_accounting_dirty(lock);
@@ -1261,7 +1290,7 @@ bool LocalStore::remove_locked(const ObjectId& id, Lock& lock) {
       generation = _durability_domain->complete_mutation({}, file.parent_path());
   }
   if (error || !removed) return false;
-  if (_ledger) _ledger->record(id, false);
+  if (_ledger && !replacing) _ledger->record(id, false);
   _losses.fetch_add(1, std::memory_order_release);
   const auto before = _used.fetch_sub(size, std::memory_order_relaxed);
   if (size > before) {
@@ -1274,32 +1303,28 @@ bool LocalStore::remove_locked(const ObjectId& id, Lock& lock) {
 }
 
 bool LocalStore::put(const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes) {
-  (void)classes;
-  const auto stored = put_impl(id, data, {}, WriteDurability::immediate, nullptr);
+  const auto stored = put_impl(id, data, {}, WriteDurability::immediate, nullptr, classes);
   flush_ledger();
   return stored;
 }
 
 std::optional<uint64_t> LocalStore::put_deferred(const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes) {
-  (void)classes;
   uint64_t generation = 0;
-  const auto stored = put_impl(id, data, {}, WriteDurability::deferred, &generation);
+  const auto stored = put_impl(id, data, {}, WriteDurability::deferred, &generation, classes);
   flush_ledger();
   if (!stored) return std::nullopt;
   return generation;
 }
 
 bool LocalStore::put_in_place(const ObjectId& id, std::span<uint8_t> data, const ledger::PutClasses& classes) {
-  (void)classes;
-  const auto stored = put_impl(id, data, data, WriteDurability::immediate, nullptr);
+  const auto stored = put_impl(id, data, data, WriteDurability::immediate, nullptr, classes);
   flush_ledger();
   return stored;
 }
 
 std::optional<uint64_t> LocalStore::put_deferred_in_place(const ObjectId& id, std::span<uint8_t> data, const ledger::PutClasses& classes) {
-  (void)classes;
   uint64_t generation = 0;
-  const auto stored = put_impl(id, data, data, WriteDurability::deferred, &generation);
+  const auto stored = put_impl(id, data, data, WriteDurability::deferred, &generation, classes);
   flush_ledger();
   if (!stored) return std::nullopt;
   return generation;
