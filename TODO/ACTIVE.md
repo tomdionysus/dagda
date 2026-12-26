@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:13Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:16Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -48,14 +48,16 @@ reconcile's `std::logic_error` text reaches the caller of `converged()`.
 `2026-12-13-space-reachability.md`). `e04b17ab1` (feature/space-references, local) is the red commit: six cases
 `NodeDeclaredSpaces.*` in the new `node_declared_spaces_test.cpp` (forced tests 1, 2, 4, 5 and the two-node one for a peer's author),
 and `NeutralRef::control` in the tree fixture. Not compiled or run. The commit after it, "Answer for a declared space beside the register spaces, by
-its tree", is the DATA half of the code, not compiled either: the points below but the CONTROL guard and epoch and the peer's author. The two-heads case passes by
+its tree" (`5f754471a`), is the DATA half of the code. `5f34285be` is the red test of the CONTROL guard and epoch
+(`NodeDeclaredSpaces.ControlNoClaimWasReleasedForStays`, so seven cases now) and `a21adc470` their code. None of it is compiled or run. The two-heads case passes by
 nature in red. `what_a_tree_space_claimed_stays` (`node_maintenance_test.cpp` 1102) must stay green: it is the undeclared case.
 How `register_reachability.{h,cpp}` is widened, from reading it and its callers:
 - `Open` holds no map for a declared space. `open`, `stamp`, `registers_behind`, the count of open spaces and `by_claims`
   (`node.cpp` 914-922) count each space whose every usable head has `values_say_references`: the flag alone, no walk. Any other
-  tree space stays in `listed_elsewhere`. Check whether node-local spaces are among `Spaces::exchanges()`.
-- **Before any CONTROL epoch:** with no owner, CONTROL removed only where a claim was released here, as DATA is; otherwise the sweep
-  takes a host's own puts and undeclared spaces' CONTROL. Its forced test first (in the design).
+  tree space stays in `listed_elsewhere`. Node-local spaces are not among `Spaces::exchanges()`: their own upkeep handles them.
+- **The CONTROL guard and epoch: written.** With no owner, CONTROL is removed only where a claim was released here, as DATA is. The
+  guard needs a third tree in `run7c.sh`: `a21adc470` without `control_sweepable`, where the new case must fail on `own` and `replaced`.
+  Watch: register spaces have an epoch now too, so a test that expects none, or their released tree nodes kept, would change.
 - `refer` for one: `collect_nodes`, then `node_children` of each node: DATA to `data`; child nodes and named CONTROL to `control`.
 - `prove` skips the part that needs a map; a peer's author waits for that member's own answer, a new message.
 - The unsaid check walks every leaf: the provider's alone, its answer kept by head; a hit clocks that space's authors at zero.
@@ -1633,6 +1635,12 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### The spaces have a CONTROL epoch of their own, moved by time as well (Dagda, 2026-12-26)
+Any open register or declared space gives one, and it moves with the heads' stamp and after each retry window. Why: the sweep needs a
+later epoch than the first sighting, so one that moved only with the heads would keep a quiet space's garbage for ever. Register
+spaces are included because their replaced tree nodes otherwise grow without removal. With no owner the sweep takes only
+CONTROL a claim was released for here, because nothing else says that an object is not a host's own.
 
 ### One provider answers for register and declared spaces (Dagda, 2026-12-26)
 `RegisterReachability` is widened, in place of a second provider beside it. Why: the stamp, the release head, the lowest clock across

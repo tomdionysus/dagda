@@ -76,13 +76,14 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
     answer (the one asked before a sooner removal) also says which authors of the space are its own, from its author records; that is
     kept with the proofs. Until the answer exists only this node's own claims are released, which is safe and not enough: a
     test of its own, red first, two nodes, the peer's replaced object goes.
-  - **The CONTROL epoch (proposed from the code, 2026-12-26; not built).** `RegisterReachability::control_epoch` answers none, so
-    without an owner no CONTROL is ever swept. The sweep removes an object only in a later epoch than the one it was first seen
+  - **The CONTROL epoch (written 2026-12-26, `a21adc470` on feature/space-references; not compiled or run).** Before it
+    `RegisterReachability::control_epoch` answered none, so without an owner no CONTROL was ever swept. The sweep removes an object only in a later epoch than the one it was first seen
     unreferenced in, and an epoch that moved only with the heads would keep a quiet space's garbage for ever. So the spaces' epoch moves
     when the stamp moves and also when a retry window has passed, on the node's time source. What a running commit staged is
     kept by its age (a put renews it, and removal asks for the whole grace) until holds arrive, which keep it by name. That
     rests on a put of an object already in a pack renewing its age, which is unchecked: test it first, red if it does not.
-    Where an owner has an epoch, the owner's stands, as now.
+    Where an owner has an epoch, the owner's stands, as now. As built: the epoch exists while any register or declared space is
+    open and the node gave a time source (the pass's); the window is `CollectorOptions::retry_window`; with no space open there is none.
   - **What the stamp counts, and what an unsaid value does (from the code, 2026-12-26).** The stamp, `registers_behind`, the count of
     open spaces and `by_claims` go by the heads' flag alone (`values_say_references` on every usable head), which costs no walk: they are asked
     before every delete and from any thread. A value that cannot say all is found by the provider, on the collector's
@@ -92,6 +93,9 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
     would remove, after the grace, any CONTROL no claim here names: an undeclared space's, or a host's own put. So with no
     owner CONTROL too is removed only where a claim on it was released here. Forced test, red first: with a declared space open,
     CONTROL put by a host with no claim, and an undeclared space's, both stay past the grace.
+    Written with the epoch: `CollectorOptions::control_sweepable`, asked where the sweep asks for claims and again at the deletion.
+    The test fails before the epoch only because nothing is collected, so the guard is proven by a third tree: the epoch
+    without the guard, where the host's own object and the undeclared space's must go.
 - **A value may say that it cannot name everything.** `TreeRecordShape` gains, last, `bool says_all = true` (2026-12-26, in place of
   `TreeValues::says_all(value)`: Dagda holds only the untyped shape, and the answer must come from the stored bytes). Turning
   the head on is refused, naming the first such key. After it is on, a commit that writes such a value is refused; one that
