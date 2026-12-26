@@ -62,7 +62,7 @@ the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts
   `Control::put` and `Tickets::wait`'s blocking form wait on no peer past the caller's time. `runbound.sh` now has the step `redadmit` (2 ran, 2 failed expected) before the green. Told to LDC.
 
 Owed there: the runs, which confirm the asynchronous write and read too.
-**The header's fourth revision, written** (feature/cluster-contract `c53bff393`; local, NOT compiled; the changed calls and the eight host answers sent to LDC at about 23:35Z).
+**The header's fourth revision, written** (feature/cluster-contract `f1b33f706`, on build node C for `hdr.sh`; feature/bounded-calls holds the header without its last commit, to be brought over; local, NOT compiled; the changed calls and the eight host answers sent to LDC at about 23:35Z).
 Still owed: one syntax-only compile on a claimed Pi (g++ -std=c++20 -Wall); `ClassedObjects` and its tests are moved to the one deadline on feature/bounded-calls (red `4c5791da3`, the header's two commits brought over as
 `bf01a29e6` and `b452c4785`, code `777fe8e94`; `runbound.sh`'s step `redclassed`, 1 ran and 1 failed expected), not compiled;
 the three questions are answered by LDC: a wait for the spread by object ids is not added yet (it asks every host; added only if one besides Ath needs it); "is this writer finished" is not added; "a member came into reach" is Dannan's `Nodes::watch` (`joined`, `left`, `changed`; a break shorter than `dead_after` is not told, and `joined` says nothing of any space). "Back and caught up" is ours: `Heads::watch_caught_up`, served since contract 5, told only when it changes. Checking it showed that the agreed `arrived`, `not_behind`, `holders_reached` and `may_decide` were missing from the header: added (`SpaceStanding`, `SpaceStandings`, `VersionedRead::standing`), feature/cluster-contract, not compiled; none of the four is built, and the other read answers are still to carry them. The changed calls go to the hosts from LDC's own text, Ilmarinen now, the others when they resume.
@@ -1852,6 +1852,10 @@ the watch must be told when `behind` changes. The store port's three answers are
 Asked of Dannan: name the removes that found nothing (on a node behind, the entry may still arrive and stand); say what `spread` is
 when nothing changed (proposed 0 of 0); accept a majority as the spread sought, so a member down costs no change its whole
 deadline; bound a value at 64 KiB (`RegisterMap::value_max_bytes`); say that the watch may be told when `behind` alone changes.
+
+### Where a node stands in a space is told space by space (Dagda, 2026-12-26)
+`arrived`, `not_behind`, `holders_reached`, `caught_up` and `may_decide`, as the design's section 5 has them, are the header's `SpaceStanding`. Why: a
+member back in reach is not thereby caught up, and a host that finds nothing must tell "ask again" from "not found".
 
 ### The administrators' adapter is in the one release; collection is continuous (through LDC, 2026-12-26)
 "Include them" (the maintainer): Dannan's admin kit, page base and `UserStore` are in the one release, so the adapter (entry 135)
