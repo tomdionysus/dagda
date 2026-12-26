@@ -25,6 +25,24 @@ unreferenced. If it did, turning this on would delete the live forge's packs, wh
 - Ids inside an object's bytes are not seen. A value must name directly every object it keeps alive, so a pack
   entry names the pack index **and** the pack's extents, not just the index whose bytes list them.
 
+## The shape (2026-12-26, Dagda's proposal; no code yet)
+
+Only additions, so a codec that names no CONTROL object compiles and behaves as it does now.
+
+- `TreeReferences` and `TreeRecordShape` each gain, last, `std::vector<ObjectId> control`: the CONTROL objects the value
+  names, beside `data`. `TreeRecords` gains `child_control(record)`, returning no id unless overridden, beside
+  `child_data(record)`. A spill's records say theirs through `spill_shape`, whose answer is a `TreeRecordShape`.
+- Two lists, not one list of ids with kinds: an id named as the wrong kind would otherwise be looked for in the wrong store,
+  and the two are counted, claimed and collected apart already.
+- The space's own tree nodes are never named by a value; the tree adds them itself.
+- The space's options gain one flag, `values_say_references`, false unless given, recorded in the head. Opened with another
+  setting, the space is refused by name. An existing space is turned on by one decided or merged commit that changes the
+  record, once every member runs a build that knows it; it is never turned off again, since a value written while it was
+  off may name what it did not say. **Before it is turned on, every value already in the space must be one whose codec says
+  its references**: the check reads the values as they decode now, not what was reported when they were written.
+- `references()` and `shape()` must agree for the same value; a commit whose value says one and whose leaf reads as the
+  other is refused, so that a codec's mistake is found at the write and not by the collector.
+
 ## Forced tests (red before, green after)
 
 1. An undeclared space holding claimed DATA and CONTROL; the collector runs past `garbage_grace`; every byte survives.
@@ -32,6 +50,9 @@ unreferenced. If it did, turning this on would delete the live forge's packs, wh
    node, and kept until then (a reader of the old head within the grace reads it).
 3. A declared space opened elsewhere as undeclared is refused, saying what the head records.
 4. Two heads standing in a declared space: what either names stays.
+5. A declared space's value names a CONTROL object, inline, in a child record and in a spill: it survives the grace; the
+   value stops naming it and it goes. With the CONTROL list ignored, the first half fails.
+6. A codec whose `references()` and `shape()` differ over a CONTROL id: the commit is refused, naming the key.
 
 ## Dependants (swept 2026-12-13, read only)
 

@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 20:00Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 20:10Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -135,19 +135,14 @@ announcement waits for fresh yeses.
    - *5c, the server: written, tests first, not compiled* (feature/object-classes: red `05c582281`, two cases,
      `StoreRepair.TheServerKeepsAndSaysAnObjectsClasses` and `.ClassesCountTowardsAFetchsExtent`; green `04ca98875`; origin). What a
      fetch of many says of classes counts towards its extent.
-   - *5c, the store: designed from the code; the red tests are written, the code is next.* Lines are build/wt-classes's `distributed_store.cpp`.
-     - `ObjectBuffer` gains `ledger::PutClasses classes`: `read_local` (156) sets it from `copy_classes(id)` before it
-       reads; `take_object_reply` (129) decodes the tail (silent: `copied` of the stored kind's); a buffer from the cache says nothing.
-     - `WriteOptions` gains the class's name (`classed_objects.cpp` `write` sets it); the launch in `write` (1294, 1297,
-       1319) and `put_here_by` (1695) say `written(name)`.
-     - `put_on` (1702) takes a `PutClasses`; nothing said becomes `copy_classes(id)`, never silence on the wire, which
-       a receiver reads as an unclassed write. Callers: 2251, 2335, 3155 give the buffer's; 4019 must read by `read_impl`, not `get`, to
-       have them; both `replicate_all` (4759, 4781, 4788) are a host's unclassed write: `written("")`.
-     - `enqueue_local_copy` (3674, 3699) and `LocalCopy` carry them to 3766; also `make_local`'s `keep` (4917), repair's fetch of
-       one (5719), its fetch of many (5214, the view's own, silent: the stored kind's) and `send_now` (5559, the buffer's or `copy_classes`).
-     - The cache: `PersistentBlockCache::put(id, data, classed)` makes its `classed` file first; `names_classes()` reads it. `classed` is said by
-       `local_writer_loop` and `hydrate` for a copy that says a class, and by `cache_local` once this process made a classed write or when the
-       copy held here says one. A copy that says a class and is to be promoted is stored at once with its classes, cached or not.
+   - *5c, the store: written (`28531b944`, feature/object-classes, origin), not run.* The merged tree with feature/cluster-merges is
+     clean (`244d8e6c5`); its 13 changed files are being compiled on build node D (claim `objects5c`, 1 core; `/root/dagda-5c`, ends with `obj.exit`).
+     - A read does not ask for classes, being user access; whoever passes a copy on asks then, by `DistributedStore::said_or_known`.
+     - The cache: `PersistentBlockCache::put(id, data, classed)` makes its `classed` file first; `names_classes()` is never unset in a
+       process, since bytes read from the cache open before may still be on their way to the store.
+     - To run, on build node C's tree after `run45`: red one `feceeb993` (4 cases: three of `StoreMessages`, `StoreStoragePool.ACopySentSaysItsClasses`),
+       red two `8f7f72a9f` (8: two of the server, six of the store), green `244d8e6c5` (those 12, two of `StorePersistentCache`, then the whole
+       of those five suites). These are tree ids in this repository; `build/scratch/red5c.sh` makes the red ones again.
      - One rule for every copy whose classes nobody said, a promotion included: what the ledgers record of it; else unknown if the cache
        is `classed`; else `copy_classes(id)`.
      - Red tests written, not compiled or run (`7b28d3f87`, origin): `ContextClassedObjects.AWriteRecordsItsClassAtEveryCopy`,
@@ -164,6 +159,7 @@ announcement waits for fresh yeses.
    goes "ahead of 0.2.0"); the adapter; the rest of step 7; then 8 to 12. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
    4g's entries 89 to 119 are read (2026-12-26). When the base is on a Dannan carrying `dannan/cluster/reason.h`, replace the
    look-alike `Refusal` and `Absence` by `using`.
+   - **The declaration's shape is in that file, "The shape"** (2026-12-26, Dagda's; sent to Ilmarinen for its view before the code).
    - **Step 7 carries the head spaces' declaration** (`2026-12-13-space-reachability.md`): nothing of it is written on any
      branch. A hole in it (Ilmarinen, 2026-12-26; confirmed by reading): `TreeReferences`, `TreeRecordShape` and
      `TreeRecords::child_data` (`heads/tree.h:211-251`) say DATA ids only, so a value cannot say which CONTROL objects it
