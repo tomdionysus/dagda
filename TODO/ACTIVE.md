@@ -100,7 +100,12 @@ Then (c), the sooner window: **the put again time is written; the question and t
 - *The question:* a new message pair, the ids in one batch, asked outside the epoch with a deadline, of everyone in "Who is asked before a sooner removal".
   A member answers with the members it counts and, for each id, that nothing there keeps it: no claim, no hold, no put again within the grace, and not named by its
   own inventory, which must be current and include its held heads. An inventory behind its heads is no answer.
-- *The removal:* the same checks as now (epoch, claim stripe, known generation), with the window in place of the grace. A node deletes its own copy only.
+- *The removal*, in `Collector::control_gc_step` (nothing written): an object not yet past the grace, but past `retry_window` in the sightings, released
+  here and with no put again within the grace, is a candidate, 32 a pass at most (`control_budget`). After the sweep's loop the candidates are asked about once,
+  outside the epoch; each one confirmed goes through the same removal as now (epoch, generation, claim stripe, `remove_if_older_than`) with
+  `retry_window` in place of the grace. Two new `CollectorOptions`, in the style of `control_sweepable`: whether an object may go sooner here, and which of a list nothing
+  in the cluster keeps; neither set, nothing changes. Unit cases in `ledger_collector_test.cpp` first (its fixture is not read yet), then the message pair after
+  the pattern of `95f8fc821`. A repair push that renews a copy's age only delays it by the window. A node deletes its own copy only.
 - *Tests, red first:* all answered, it goes after the window; one member silent, kept; one names a member not asked, kept; never named, 30 days; put
   again on another member, kept on a node the put did not reach; test 7, a reader's hold on another member; 11 a to d; a reader past the window is told
   "gone, read again" (which call answers that today is not read yet).
@@ -1721,6 +1726,11 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### When a CONTROL object was put again is kept as a time, and nothing clears it (Dagda, 2026-12-26)
+It lives in the object's claims record, so it goes with it and no list grows. Why a time and not a flag the next claim clears: a late claim
+of an unrelated commit would clear the flag while the host is still staging. The cost: content put twice and then replaced waits the whole grace from its
+last put. CONTROL only, since only CONTROL goes sooner.
 
 ### A commit keeps a share of its caller's hold (Dagda, 2026-12-26)
 The hold is an argument of the mutation, kept by the job that runs it, and not left to what the caller's own function captures. Why: a
