@@ -75,6 +75,16 @@ void HeldLedger::record(const ObjectId& id, bool held) {
   _queued.push_back({id, held ? std::optional<Bytes>(held_value) : std::nullopt});
 }
 
+void HeldLedger::record_written(const ObjectId& id, const std::string&) { record(id, true); }
+
+void HeldLedger::learn(const ObjectId&, const HeldClasses&) {}
+
+std::optional<HeldClasses> HeldLedger::classes(const ObjectId& id) const {
+  const auto here = held(id);
+  if (!here || !*here) return std::nullopt;
+  return HeldClasses{.unknown = false, .stored_kind = true, .names = {}};
+}
+
 void HeldLedger::drop_queued() {
   Lock lock(_queue_mutex);
   _queued.clear();
