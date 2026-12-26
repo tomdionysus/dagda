@@ -95,7 +95,10 @@ DATA already asks with the object marked and CONTROL asks just before the epoch 
 Tests, in `ledger_collector_test.cpp`: red on today's code, an object both lists lack, past its grace, goes in the pass that built the second, one for DATA and one for CONTROL, with
 `NodeMaintenance.WithACommitBeforeEveryPass...` beside them. The three races keep the object, so they pass on today's code by nature: they are proven red on a broken tree with the gate opened
 and nothing else (`previous` ignored, no generation check, claims taken once), as `broken7c` was. Seams: the public steps (a claim added between `inventory_step` and `control_step`), and
-`held_here`, asked before the generation check, for the head that moves. To raise with LDC: an owner's tombstones still wait for a pass that built nothing, so constant commits keep them.
+`held_here`, asked before the generation check, for the head that moves. **Tombstones too (LDC, 2026-12-26 23:56Z, under the same ruling):** a tombstone goes only if both lists hold it as past its grace and nothing has moved since the build; a
+forced race beside it, red first: "a late write of the tombstoned key arrives between the two lists, and the key must not come back to life". At the collector that is: a retirement goes in a rebuilding
+pass only if both lists hold the same one (id, stamp and token) past its grace, or both call it stale; a batch only if both hold it matured; nothing at all if `known_generation` has passed the build.
+Stamping an unstamped one takes nothing away, so it is done. Whether the key itself stays dead is the owner's merge: for register spaces that is step 6's delete rule, so step 6 carries the same race.
 **Read for it, and settled (2026-12-26 23:55Z; still nothing written; work in build/wt-spacerefs, clean at `58e8d0aad`):**
 - `PassFacts` gains one flag (a complete earlier inventory to compare with), false by default, so `contract_gates_test.cpp`'s tables over every input stand; new gate cases go beside them.
 - `Collector::inventory_step` takes the ledger's inventory as `previous` before it publishes, only if complete. The union is an `IdLookup` over both; both handles live in the `InventoryStep`. DATA's
@@ -106,6 +109,7 @@ and nothing else (`previous` ignored, no generation check, claims taken once), a
   each go in the third pass, past the grace. The second pass only sees them (`data_seen` holds 1).
 - The races, each for both classes: (1) the second list names the object: kept, its wait begun again; and only the first names it: kept, no sighting taken in that pass; (2) a hook in `held_here` moves
   `provider.known` on: kept, and gone in the next pass once the list has caught up; (3) the hook retains a claim at the first question: the second, under the mark, finds it.
+- Macha's trace files are never edited (`SOURCE.txt`: "a difference is a finding"): the ruling's differences are stated in `maintenance_steps_test.cpp`'s comparison, line by line, and named to LDC.
 - **A changed expectation, by the maintainer's ruling:** Macha's recorded traces (`dagda/test/data/maintenance-traces/*.txt`) hold `control-gate-in-rebuilding-pass shut` for every rebuild; those with a
   complete list before them may open. Read who compares them (`maintenance_steps_test.cpp` or beside it), change only the lines the ruling reaches, name each in the commit and tell LDC.
 - Comments that say "never used destructively in the pass that built it" to reword: `contract/reachability.h:85`, `contract/horizon.h`, `contract/gates.h`, `ledger/collector.{h,cpp}`, `node.cpp`, L17 in
