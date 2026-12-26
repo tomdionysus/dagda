@@ -76,8 +76,16 @@ Twelve red cases, in `run7e.sh`, made and on build node C with its six trees (ch
 (`parent_passed`). (b) a commit's hold until it can no longer land, and an object loose, packed or not reached (8, 11d). Proposed, not
 written: from its claim on, a commit is safe by the claim, whose dot no head covers yet; the gap is before it, from the host's put to
 the claim. So the host's hold is shared: the mutation keeps a share of it from the call until it has landed or can no longer land,
-and the caller dropping its own handle on a timeout ends nothing. Next to read: how `mutate`/`mutate_delta` queue past the caller's
-deadline, and how a host's put reaches the store; (c) a member's answer counting its holds, with the
+and the caller dropping its own handle on a timeout ends nothing. Read 2026-12-26 (nothing run):
+- `Context::Heads::commit` queues one job on the spaces' thread (`run_on_spaces`), and the job runs `Space::mutate` to its end whatever
+  the caller's deadline did. So a share of the hold kept in that job lives exactly until the commit landed or can no longer land;
+  a job never begun (answered late, or the stop) drops it. `Space` itself needs no change.
+- `ledger::Hold` stays single owner: only the host adds ids, the job holds a `shared_ptr` and touches none. The host's noun joins it
+  with the `HeadHold` of the head it was opened on; that noun is an argument of `mutate`/`mutate_delta`, not left to the factory's captures.
+- Age: a put, loose or packed, restarts it (`LocalStore::touch`, `remove_if_older_than`), so the whole grace after a put again is
+  already so for both. The sooner window of (c) must compare that age with when the claim ended: put again since, the whole grace.
+- To check when writing: that a put of bytes already held does touch the packed copy (`put_impl`), and the node the put did not reach.
+Then (c) a member's answer counting its holds, with the
 sooner window; (d) the host's noun in the header's fourth revision. (b) to (d) need a run script of their own.
 **Step 7, the declaration: written, not compiled or run** (same branch, local). `57b800a3b` is the red commit (the fields, the fixtures,
 nine cases `HeadsDeclaration.*`), `86e4ec6da` the code: `HeadFields::values_say_references`, the option in `SpaceSpec`,
