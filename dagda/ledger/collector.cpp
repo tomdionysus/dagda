@@ -351,6 +351,20 @@ size_t Collector::control_gc_step(const contract::IdLookup& live, std::chrono::m
            (_options.control_sweepable && !_options.control_sweepable(id));
   };
   size_t removed = 0;
+  // Past every check of time and epoch: the claims and holds once more, under the mark that keeps a
+  // claim arriving before the unlink from finding it present (Macha's claim_deletion, catalogue.cpp:2650).
+  const auto remove = [&](const ObjectId& id, std::chrono::milliseconds untouched) {
+    const auto deletion = _data.claim_locks().deletion(id, [&] { return held(id); });
+    if (deletion.claimed()) return;
+    if (_options.before_control_removal) _options.before_control_removal(id);
+    if (!_control.remove_if_older_than(id, untouched)) return;
+    _unreferenced_epoch.erase(id);
+    if (sightings) sightings->forget(id);
+    ++removed;
+    if (_options.control_removed) _options.control_removed(id);
+  };
+  // Due sooner than the grace, once every member says nothing there keeps it.
+  std::vector<ObjectId> candidates;
   bool exhausted = false;
   for (size_t operations = 0; operations < budget && !exhausted; ++operations) {
     const auto id = _control.next_object(_control_cursor, exhausted);
@@ -367,6 +381,9 @@ size_t Collector::control_gc_step(const contract::IdLookup& live, std::chrono::m
     }
     const bool waited = !sightings || sightings->matured(*id, now_unix_ms, grace);
 
+    const bool sooner = !waited && _options.control_sooner && _options.control_unkept && sightings->matured(*id, now_unix_ms, _options.retry_window) &&
+                        _options.control_sooner(*id);
+
     // A content-addressed object may be reused by the current publication;
     // put() touches it, so any object touched since the epoch began stays.
     if (!_control.older_than(*id, staged_since_epoch)) {
@@ -376,26 +393,32 @@ size_t Collector::control_gc_step(const contract::IdLookup& live, std::chrono::m
 
     // A head accepted since `live` was taken may name this object before its claim is
     // here. Asked outside the epoch, which the owner may hold its own lock for.
-    if (waited && generation && _provider.known_generation() > *generation) break;
+    if ((waited || sooner) && generation && _provider.known_generation() > *generation) break;
 
     // Held in its epoch, so GC never races a new one and deletes what it
     // staged.
     (void)_provider.within_control_epoch(epoch->sequence, [&] {
       auto [seen, inserted] = _unreferenced_epoch.emplace(*id, epoch->sequence);
       if (inserted || seen->second == epoch->sequence) return;
-      if (!waited) return;
-      // The check marks the object, as a DATA delete's does: a claim arriving before
-      // the unlink finds it not present (Macha's claim_deletion, catalogue.cpp:2650).
-      const auto deletion = _data.claim_locks().deletion(*id, [&] { return held(*id); });
-      if (deletion.claimed()) return;
-      if (_options.before_control_removal) _options.before_control_removal(*id);
-      if (_control.remove_if_older_than(*id, grace)) {
-        _unreferenced_epoch.erase(seen);
-        if (sightings) sightings->forget(*id);
-        ++removed;
-        if (_options.control_removed) _options.control_removed(*id);
-      }
+      if (waited)
+        remove(*id, grace);
+      else if (sooner)
+        candidates.push_back(*id);
     });
+  }
+  if (!candidates.empty()) {
+    std::vector<ObjectId> unkept;
+    try {
+      unkept = _options.control_unkept(candidates);
+    } catch (const std::exception& error) {
+      _services.logger.debug(std::string("cannot ask the members about unreferenced CONTROL objects: ") + error.what());
+    }
+    for (const auto& id : candidates) {
+      if (std::find(unkept.begin(), unkept.end(), id) == unkept.end()) continue;
+      // Asked for a while: what was accepted since may name it.
+      if (generation && _provider.known_generation() > *generation) break;
+      (void)_provider.within_control_epoch(epoch->sequence, [&] { remove(id, _options.retry_window); });
+    }
   }
   if (exhausted && sightings) sightings->pass_complete();
   if (exhausted && removed) (void)_control.compact_packs();
