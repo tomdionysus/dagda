@@ -78,10 +78,13 @@ RegisterWriters refer(const Space& space, const RegisterMap& map, const SpaceVie
   return writers;
 }
 
-// What one view of a declared space refers to, by its tree alone: each node (CONTROL), and what its
-// values name of either kind. Throws when a node cannot be read.
+// What one view of a declared space refers to: what its head names beside the tree, each node of the
+// tree (CONTROL), and what the values name, of either kind. Throws when a node cannot be read.
 void refer(const Space& space, const SpaceView& view, const TreeNodeStore& nodes, const std::function<void()>& pause, contract::Reachability& out) {
-  const auto root = space.fields(view).root;
+  const auto fields = space.fields(view);
+  out.data.insert(out.data.end(), fields.named_data.begin(), fields.named_data.end());
+  out.control.insert(out.control.end(), fields.named_control.begin(), fields.named_control.end());
+  const auto& root = fields.root;
   if (!root) return;
   std::vector<ObjectId> held;
   space.spec().tree->collect_nodes(*root, nodes, held, pause);

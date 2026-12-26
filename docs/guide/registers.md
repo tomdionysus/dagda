@@ -49,7 +49,8 @@ in a `later_write_wins` space where that commit is neither the head nor joined b
 that commit as the head. One look for authors goes through 32 commits, the heads among them. Where merges join more,
 those past the 32 prove nothing, the objects stay all the same, and Status names the spaces in
 `dagda.gc.merges_past_bound`, empty when there are none. A space of the host's own that declares its values say all
-they reference (`HeadFields::values_say_references`) feeds the collector in the same way, by its tree. A commit that
+they reference (`HeadFields::values_say_references`) feeds the collector in the same way, by its tree and by what its head names
+beside it, which the owner's codec must list in full (`HeadFields::named_data`, `named_control`). A commit that
 would write a value which cannot say all is refused there, but a merge may bring one from a node that had not yet
 heard of the declaration. While it stands, no claim of that space is released, and Status names the space and the
 value's key in `dagda.gc.values_unsaid`; write the value again and collection goes on. With no owner registered, the DATA
