@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 18:35Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 18:30Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -54,6 +54,9 @@ announcement waits for fresh yeses. Dagda holds no claim on the Pis; it is in li
    look-alike `Refusal` and `Absence` by `using`.
 6. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
    "founded and empty" differs from "not founded".
+   Nor how a host tells a put refused by a removal (`conflict` set, `found->tombstone`) from a stale condition, and that
+   a removal not yet received here is seen only after the merge, by a watch and `get_register` (told to LDC for
+   AthenaSIP, 2026-12-26).
 7. **Repair still to do** (Macha's ask, 2026-12-26; for 0.9.0, after the critical path; LDC has no objection).
    `RepairDiagnostics` has only counts since start, so slow repair looks like stuck repair. Wanted: objects and bytes
    still to send or fetch as the latest walk found them, less what landed since, with when that walk ended and whether a
