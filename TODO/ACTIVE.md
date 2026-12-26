@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:19Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:21Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -66,23 +66,26 @@ announcement waits for fresh yeses.
      repair's `settled_by_holdings` and `push_some`), and one advert, `extents_advert`. So an object of a class with another
      count is brought to the store's count by the first repair pass. No holder records an object's class, and neither the
      loose nor the pack record has a spare field (`local_format.h`).
-   - *Proposed.* (a) A holder's class marks: a sealed journal in the node's state, as `ledger/owed_copies.h` is kept, durable
-     before the copy is acknowledged, dropped with the object. No mark means the class its stored kind has (DATA or
-     CONTROL), so a domain with only those classes writes nothing more. An object under two classes has both marks: it
-     is wanted at the greater count, on the holders of either. (b) The puts and the fetch replies carry the
-     classes after the principal; a node about to pull asks a holder for the classes first (a message of its own, as
-     `dagda/object_claims`), or it would pull a copy of a class with fewer copies than the store's. (c) Each site above
-     asks for the count and capability of the object, not of the store. (d) A mark naming a class the domain has not, or a
-     damaged journal, is unknown class: copied as wanted, never removed.
-   - *Checked (2026-12-26).* Repair removes a surplus copy in one place, `DistributedStore::finish_push`: enough keepers,
-     this node not one of them, and no claim here. That drop is refused while the object's class is unknown. A sealed
-     journal that is damaged is cut at the first bad frame, so later marks vanish: "no mark" may mean the stored kind's
-     class only while no cut has happened. The cut is recorded durably first (`SealedJournal::replay`'s `before_cut`), and from
-     then an unmarked object is of unknown class until a holder or a new write names it.
-   - *Still to check:* what a host's `replication` means once classes are given; Dagda 0.5.0's tolerance of a new file
-     under the state's `ledger/`; the cost of a mark's sync for each small object (batch it with the store's own sync).
-   - *Order:* the class journal alone with its tests (branch `feature/object-classes`, off feature/read-answers), then
-     the wire, then placement and repair.
+   - *Checked (2026-12-26, in the code).* Repair removes a surplus copy in one place, `DistributedStore::finish_push`: enough
+     keepers, this node not one of them, no claim here. The held ledger (`ledger/held_ledger.h`) is a trie of the DATA
+     objects a node holds, whose value is always 1: it is synced with the put, loses the object with its removal, and
+     its value already travels (`trie_diff.h`: a `TrieDifference` is also an id both hold with other values).
+   - *Proposed: the class is the held ledger's value* (it replaces an earlier idea, a sealed journal of marks: that needs
+     its own sync for each small object, keeps every id in memory, and a cut at a damaged frame loses marks unseen).
+     (a) Value 1 is "the class of its stored kind", as every object now has; another value names the class or classes
+     it was written under; a third is "class unknown". (b) The ledger is rebuilt from the disk when lost, and the disk does
+     not know classes, so a durable marker beside `seeded` is written before the first classed record: with it, a
+     rebuilt or re-found object is recorded unknown; without it, 1. (c) The puts and fetch replies carry the classes after
+     the principal. (d) A diff where both sides hold the object with other values is not a missing copy: the holders take
+     the union, and a known class replaces unknown. (e) Placement, repair, owed copies and capacity ask for the count
+     and capability of the object. Two classes: the greater count. (f) Unknown class, or a class the domain has not:
+     copied as wanted, never removed (`finish_push` refuses the drop).
+   - *Still to check:* how the survey (`store/availability.*`) reads an id both sides hold with other values; every place
+     `local_store.cpp` records in the ledger (the put, the seed, the check against the disk); CONTROL objects, which that
+     ledger does not cover; what a host's `replication` means once classes are given; that Dagda 0.5.0 opens a state
+     with the marker and other values (the revert rule).
+   - *Order:* the ledger's value and marker with their tests (branch `feature/object-classes`, worktree
+     build/wt-classes, off feature/read-answers at `56f722dd9`, nothing on it yet), then the wire, then placement and repair.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
      a pull asks before it moves bytes.
@@ -1450,9 +1453,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
-- **An object's class is recorded beside the store, not in its record (2026-12-26, Dagda's, proposed; no code yet).** The disk
-  records have no spare field and the move to layout v20 is its own step after the founding, so the class goes in
-  a node-state journal, and an object with no mark has the class of its stored kind.
+- **An object's class is the held ledger's value, not a field of its disk record (2026-12-26, Dagda's, proposed; no code yet).**
+  The disk records have no spare field and the move to layout v20 is its own step after the founding. The held ledger has a
+  value for each object, is synced with the put and is what repair compares between nodes, so nothing new is synced
+  or sent; a journal of marks was considered and dropped for those reasons.
 - **A final "not found" takes two rounds and every member's own claims (2026-12-26, Dagda's, from the code).** One round
   of "absent" is fooled by a copy that moves between members during the read, and by an answer older than a reader that
   joined a fetch in flight. "Named" means a claim on any member that was heard, not only this node's, because the header
