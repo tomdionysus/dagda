@@ -244,6 +244,12 @@ Fixed:
   strand, so they could not deadlock, but ThreadSanitizer reports the inversion in a host's own run (found by a consumer
   on 0.8.6). The notice now posts what needs the hold. Nothing a caller sees changes
   (`HeadsCaughtUp.ATrackerLeftIdleByAnAnswerAfterItsSpaceNoticeKeepsOneLockOrder`).
+- **The SimNodes fixture fails what used to hang** (`docs/guide/simulation.md`). A simulated call to a node that is down,
+  or that stops before it answers, fails within a second or so of the world's time, as a refused or reset connection
+  does; it was held to the call's own deadline. And a world stepped on another thread than the one that made the
+  `SimStore` throws `std::logic_error` naming the mistake; it stood still until `run_paced`'s bound with no cause given
+  (found by a consumer; `SimStore.AWorldSteppedOffItsOwnThreadSaysSo`). A `SimStore` closed or destroyed on another
+  thread throws too, which from its destructor ends the process: make, step and destroy it on one thread.
 - **A fresh caught-up call is not held by an ask begun before it.** With the table kept (a watch, or keep-both's
   sweep), an ask of a peer sent into a cut was still in flight when the cut healed, and a fresh call made then waited
   for it to time out (`caught_up_call`, 2.5 s) and then for the retry backoff, so it named the healed peer unheard.

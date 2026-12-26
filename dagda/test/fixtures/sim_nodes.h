@@ -20,6 +20,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -49,8 +50,9 @@ namespace dagda::test {
 /// at once; only the move to the next event waits for real time to catch up.
 ///
 /// Runs on the test's thread, the one that steps the world, and checks `done` there between
-/// steps. Returns whether `done` held before `bound` of real time passed (checked once more at the
-/// bound). Waits up to `bound` of real time.
+/// steps. Called on another thread than the one that made the SimStore, it throws std::logic_error
+/// at the first thing a node posts to the world (post_to_world). Returns whether `done` held before
+/// `bound` of real time passed (checked once more at the bound). Waits up to `bound` of real time.
 template <class Done>
 bool run_paced(dannan::test::sim::World& world, Done&& done, std::chrono::milliseconds bound = std::chrono::seconds(60)) {
   const auto began = std::chrono::steady_clock::now();
@@ -67,6 +69,26 @@ bool run_paced(dannan::test::sim::World& world, Done&& done, std::chrono::millis
       std::this_thread::yield();
     }
   }
+}
+
+/// Throws std::logic_error, naming the mistake, unless called on `world_thread`: the thread that made
+/// the fixture, and the only one that may step the world.
+inline void require_world_thread(std::thread::id world_thread) {
+  if (std::this_thread::get_id() != world_thread)
+    throw std::logic_error(
+        "the simulated world was stepped on another thread than the one that made the SimStore: make the fixture, step the world and call run_paced on one "
+        "thread");
+}
+
+/// Posts `work` to the world's io, to run inside a step on `world_thread`. Stepped on another thread,
+/// `work` is not run and the step throws (require_world_thread), out of run_paced to the test.
+/// Callable from any thread; does not wait.
+template <class Work>
+void post_to_world(boost::asio::io_context& io, std::thread::id world_thread, Work work) {
+  boost::asio::post(io, [world_thread, work = std::move(work)]() mutable {
+    require_world_thread(world_thread);
+    work();
+  });
 }
 
 /// A simulated node's transport, bound to the world's thread. The world is single-threaded: its
@@ -88,14 +110,23 @@ bool run_paced(dannan::test::sim::World& world, Done&& done, std::chrono::millis
 /// reply arrives whole here, so no progress is simply no reply. A watch the call leaves to its
 /// message type or the node's settings is not applied, nor is its stall notice. To be removed when
 /// Dagda moves to a Dannan whose simulated transport keeps the watch itself (asked for in 0.15.0).
+///
+/// A call to a node that is down, or that stops before it answers, fails here too, whether or not the
+/// node has come back since: a real connection is refused or reset, where the simulated transport
+/// drops the message and leaves its caller to the call's own deadline (half an hour for a copy). It is
+/// looked for each `peer_gone_every` of the world's time. A call lost to a block, a partition or a
+/// random drop is left to its watch, as before.
 class WorldBoundTransport final : public dannan::net::Transport, public std::enable_shared_from_this<WorldBoundTransport> {
  public:
-  /// `inner` is the world's transport for the node; `world` the world; `time` the world's time, the
+  /// How often a call still unanswered looks whether the node it went to is gone: the simulated
+  /// nodes' connect timeout.
+  static constexpr std::chrono::milliseconds peer_gone_every{1000};
+
+  /// `inner` is the world's transport for the node; `network` the world's network, whose time is the
   /// clock a posted call's fresh handle reads its idleness on; `world_thread` the thread that steps
-  /// it. Made by std::make_shared.
-  WorldBoundTransport(std::shared_ptr<dannan::net::Transport> inner, dannan::test::sim::World& world, const dannan::contract::TimeSource* time,
-                      std::thread::id world_thread)
-      : _inner(std::move(inner)), _world(world), _time(time), _io(world.io), _world_thread(world_thread) {}
+  /// the world. Made by std::make_shared.
+  WorldBoundTransport(std::shared_ptr<dannan::net::Transport> inner, dannan::test::sim::SimNetwork& network, std::thread::id world_thread)
+      : _inner(std::move(inner)), _network(network), _world(network.world()), _time(network.time()), _io(_world.io), _world_thread(world_thread) {}
 
   /// Straight through.
   void listen() override { _inner->listen(); }
@@ -116,11 +147,14 @@ class WorldBoundTransport final : public dannan::net::Transport, public std::ena
                                                 dannan::sched::FrameType frame, boost::asio::any_io_executor executor, dannan::net::Client::Done done,
                                                 dannan::net::CallWatch watch = {}) override {
     if (on_world()) {
-      auto watched = watch_call(std::move(done), executor, watch);
+      auto to = _network.index_of(peer.id);
+      if (!to) to = _network.index_of(peer.port);
+      auto watched = watch_call(std::move(done), executor, watch, to);
       return _inner->call(peer, type, std::move(payload), frame, std::move(executor), std::move(watched), watch);
     }
-    boost::asio::post(_io, [self = shared_from_this(), peer, type, payload = std::move(payload), frame, executor = std::move(executor), done = std::move(done),
-                            watch]() mutable { (void)self->call(peer, type, std::move(payload), frame, std::move(executor), std::move(done), watch); });
+    post_to_world(_io, _world_thread,
+                  [self = shared_from_this(), peer, type, payload = std::move(payload), frame, executor = std::move(executor), done = std::move(done),
+                   watch]() mutable { (void)self->call(peer, type, std::move(payload), frame, std::move(executor), std::move(done), watch); });
     return std::make_shared<dannan::net::CallHandle>(_time);
   }
   /// The call to an endpoint, as the other.
@@ -128,37 +162,38 @@ class WorldBoundTransport final : public dannan::net::Transport, public std::ena
                                                 dannan::sched::FrameType frame, boost::asio::any_io_executor executor, dannan::net::Client::Done done,
                                                 dannan::net::CallWatch watch = {}) override {
     if (on_world()) {
-      auto watched = watch_call(std::move(done), executor, watch);
+      auto watched = watch_call(std::move(done), executor, watch, _network.index_of(endpoint.port));
       return _inner->call(endpoint, type, std::move(payload), frame, std::move(executor), std::move(watched), watch);
     }
-    boost::asio::post(_io,
-                      [self = shared_from_this(), endpoint, type, payload = std::move(payload), frame, executor = std::move(executor), done = std::move(done),
-                       watch]() mutable { (void)self->call(endpoint, type, std::move(payload), frame, std::move(executor), std::move(done), watch); });
+    post_to_world(_io, _world_thread,
+                  [self = shared_from_this(), endpoint, type, payload = std::move(payload), frame, executor = std::move(executor), done = std::move(done),
+                   watch]() mutable { (void)self->call(endpoint, type, std::move(payload), frame, std::move(executor), std::move(done), watch); });
     return std::make_shared<dannan::net::CallHandle>(_time);
   }
   /// The send: at once on the world's thread; posted from any other, answering true.
   bool send(const dannan::identity::NodeId& peer, dannan::net::Lane lane, const dannan::net::Message& message, dannan::sched::FrameType frame,
             bool best_effort = false) override {
     if (on_world()) return _inner->send(peer, lane, message, frame, best_effort);
-    boost::asio::post(_io, [inner = _inner, peer, lane, message, frame, best_effort] { (void)inner->send(peer, lane, message, frame, best_effort); });
+    post_to_world(_io, _world_thread,
+                  [inner = _inner, peer, lane, message, frame, best_effort] { (void)inner->send(peer, lane, message, frame, best_effort); });
     return true;
   }
   /// The broadcast: at once on the world's thread; posted from any other, answering 0.
   size_t broadcast(const dannan::net::Message& message) override {
     if (on_world()) return _inner->broadcast(message);
-    boost::asio::post(_io, [inner = _inner, message] { (void)inner->broadcast(message); });
+    post_to_world(_io, _world_thread, [inner = _inner, message] { (void)inner->broadcast(message); });
     return 0;
   }
   /// As broadcast().
   size_t broadcast_best_effort(const dannan::net::Message& message, dannan::sched::FrameType frame) override {
     if (on_world()) return _inner->broadcast_best_effort(message, frame);
-    boost::asio::post(_io, [inner = _inner, message, frame] { (void)inner->broadcast_best_effort(message, frame); });
+    post_to_world(_io, _world_thread, [inner = _inner, message, frame] { (void)inner->broadcast_best_effort(message, frame); });
     return 0;
   }
   /// As broadcast().
   size_t broadcast_notify(const dannan::net::Message& message, dannan::sched::FrameType frame) override {
     if (on_world()) return _inner->broadcast_notify(message, frame);
-    boost::asio::post(_io, [inner = _inner, message, frame] { (void)inner->broadcast_notify(message, frame); });
+    post_to_world(_io, _world_thread, [inner = _inner, message, frame] { (void)inner->broadcast_notify(message, frame); });
     return 0;
   }
 
@@ -167,7 +202,7 @@ class WorldBoundTransport final : public dannan::net::Transport, public std::ena
   /// On the world's thread: at once there, posted from any other.
   void close_route(const dannan::identity::NodeId& peer, dannan::net::Lane lane, const std::string& why) override {
     if (on_world()) return _inner->close_route(peer, lane, why);
-    boost::asio::post(_io, [inner = _inner, peer, lane, why] { inner->close_route(peer, lane, why); });
+    post_to_world(_io, _world_thread, [inner = _inner, peer, lane, why] { inner->close_route(peer, lane, why); });
   }
   /// Straight through.
   void note_peer(const dannan::membership::NodeRecord& peer) override { _inner->note_peer(peer); }
@@ -195,33 +230,48 @@ class WorldBoundTransport final : public dannan::net::Transport, public std::ena
 
  private:
   bool on_world() const noexcept { return std::this_thread::get_id() == _world_thread; }
-  // On the world's thread: `done`, told once, by the answer or by the watch, whichever is first.
-  dannan::net::Client::Done watch_call(dannan::net::Client::Done done, const boost::asio::any_io_executor& executor, const dannan::net::CallWatch& watch) {
-    const auto limit = watch.no_progress.value_or(std::chrono::milliseconds(0));
-    if (limit.count() <= 0) return done;
-    struct Watched {
-      std::atomic<bool> finished{false};
-      dannan::net::Client::Done done;  // taken by whichever sets `finished`
-    };
+  // A call placed and not yet answered: `done` is told once, by whichever sets `finished`.
+  struct Watched {
+    std::atomic<bool> finished{false};
+    dannan::net::Client::Done done;
+  };
+  // On the world's thread: `done`, told once, by the answer, by the watch or by the end of the node
+  // at `to`, whichever is first.
+  dannan::net::Client::Done watch_call(dannan::net::Client::Done done, const boost::asio::any_io_executor& executor, const dannan::net::CallWatch& watch,
+                                       std::optional<size_t> to) {
     auto call = std::make_shared<Watched>();
     call->done = std::move(done);
-    _world.after(static_cast<uint64_t>(limit.count()), [weak = weak_from_this(), call, executor, limit] {
-      // A node stopped meanwhile: what the call completes into may be gone.
-      const auto self = weak.lock();
-      if (!self || !self->_calling || call->finished.exchange(true)) return;
-      boost::asio::post(executor, [done = std::move(call->done), limit] {
-        done(dannan::net::CallOutcome{std::nullopt, "RPC made no progress for " + std::to_string(limit.count()) + " ms; cancelled for retry", {}});
+    if (const auto limit = watch.no_progress.value_or(std::chrono::milliseconds(0)); limit.count() > 0)
+      _world.after(static_cast<uint64_t>(limit.count()), [weak = weak_from_this(), call, executor, limit] {
+        // A node stopped meanwhile: what the call completes into may be gone.
+        if (const auto self = weak.lock()) self->fail(call, executor, "RPC made no progress for " + std::to_string(limit.count()) + " ms; cancelled for retry");
       });
-    });
+    // The transport the node has now: a node started again has another.
+    const std::shared_ptr<const void> peer = to ? _network.at(*to) : nullptr;
+    fail_once_gone(call, executor, peer);
     return [call](dannan::net::CallOutcome outcome) {
       if (call->finished.exchange(true)) return;
       const auto told = std::move(call->done);
       told(std::move(outcome));
     };
   }
+  void fail_once_gone(const std::shared_ptr<Watched>& call, const boost::asio::any_io_executor& executor, std::weak_ptr<const void> peer) {
+    _world.after(static_cast<uint64_t>(peer_gone_every.count()), [weak = weak_from_this(), call, executor, peer = std::move(peer)] {
+      const auto self = weak.lock();
+      if (!self || call->finished) return;
+      if (peer.expired()) return self->fail(call, executor, "the peer's connection closed");
+      self->fail_once_gone(call, executor, peer);
+    });
+  }
+  void fail(const std::shared_ptr<Watched>& call, const boost::asio::any_io_executor& executor, std::string why) {
+    if (!_calling || call->finished.exchange(true)) return;
+    boost::asio::post(executor,
+                      [done = std::move(call->done), why = std::move(why)]() mutable { done(dannan::net::CallOutcome{std::nullopt, std::move(why), {}}); });
+  }
 
   const std::shared_ptr<dannan::net::Transport> _inner;
   std::atomic<bool> _calling{true};
+  dannan::test::sim::SimNetwork& _network;
   dannan::test::sim::World& _world;
   const dannan::contract::TimeSource* const _time;
   boost::asio::io_context& _io;
@@ -241,7 +291,7 @@ inline dannan::net::DeferringHandler answered_on_world(dannan::net::DeferringHan
     auto held = std::make_shared<dannan::net::Answer>(std::move(answer));
     auto bound = dannan::net::Answer::to(dannan::net::Reply([held, &io, world_thread](dannan::net::Message reply) {
       if (std::this_thread::get_id() == world_thread) return (*held)(std::move(reply));
-      boost::asio::post(io, [held, reply = std::move(reply)]() mutable { (*held)(std::move(reply)); });
+      post_to_world(io, world_thread, [held, reply = std::move(reply)]() mutable { (*held)(std::move(reply)); });
     }));
     Handled handled = Handled::unrecognised();
     try {
@@ -306,7 +356,9 @@ struct SimStoreOptions {
 /// Use the asynchronous forms with an executor of the world's io and step the world with
 /// run_paced until they complete.
 ///
-/// Not thread-safe: the test's thread makes it, steps the world and calls it.
+/// Not thread-safe: the test's thread makes it, steps the world, calls it and destroys it. A world
+/// stepped, or a store closed, on another thread throws std::logic_error saying so; from the
+/// fixture's destructor that ends the process.
 class SimStore {
  public:
   /// What each store is opened with.
@@ -453,17 +505,17 @@ class SimStore {
           if (std::this_thread::get_id() == thread) return schedule(after, std::move(task));
           auto booking = std::make_shared<Booking>();
           booking->task = std::move(task);
-          boost::asio::post(io, [schedule, after, booking] {
+          post_to_world(io, thread, [schedule, after, booking] {
             std::lock_guard lock(booking->mutex);
             if (booking->task) booking->cancel = schedule(after, std::exchange(booking->task, nullptr));
           });
           return [booking] { booking->take_back(); };
         };
-      const auto* time = nodes.network().time();
       if (auto transport = config.transport)
-        config.transport = [&world, time, thread, transport](dannan::net::TransportHooks hooks) -> std::shared_ptr<dannan::net::Transport> {
+        config.transport = [&world, &network = nodes.network(), thread,
+                            transport](dannan::net::TransportHooks hooks) -> std::shared_ptr<dannan::net::Transport> {
           hooks.serve = answered_on_world(std::move(hooks.serve), world.io, thread);
-          return std::make_shared<WorldBoundTransport>(transport(std::move(hooks)), world, time, thread);
+          return std::make_shared<WorldBoundTransport>(transport(std::move(hooks)), network, thread);
         };
     }
 
@@ -501,9 +553,11 @@ class SimStore {
 
     // A store's stop joins its own threads, and one of them may be waiting on a call only the
     // world can answer. So the stop runs on a thread of its own while this one, the world's,
-    // keeps stepping (paced, as run_paced does) until it ends.
+    // keeps stepping (paced, as run_paced does) until it ends. Checked before that thread starts: a
+    // step that threw would leave it waiting.
     void close(size_t i) {
       if (i >= stores.size() || !stores[i]) return;
+      require_world_thread(world_thread);
       std::atomic<bool> stopped{false};
       std::thread stopper([&] {
         stores[i]->stop();

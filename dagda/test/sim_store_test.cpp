@@ -22,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -144,6 +145,31 @@ TEST(SimStore, ARegisterWrittenOnOneNodeIsReadOnTheOthers) {
   ASSERT_TRUE(written);
   ASSERT_TRUE(written->mutation.finished) << written->mutation.why;
   for (size_t i = 0; i < 3; ++i) EXPECT_TRUE(reads(world, stores, i, space, "k", bytes("v"))) << "node " << i << " never read it";
+}
+
+// The world is one thread's: the one that made the fixture. Stepped on another, what the nodes post
+// to the world would touch it from there, or post itself again for ever; it says so by name instead.
+TEST(SimStore, AWorldSteppedOffItsOwnThreadSaysSo) {
+  World world(12);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+
+  auto stepped = std::async(std::launch::async, [&]() -> std::string {
+    try {
+      (void)test::run_paced(world, [] { return false; }, std::chrono::seconds(5));
+    } catch (const std::logic_error& error) {
+      return error.what();
+    }
+    return "nothing was said";
+  });
+  EXPECT_NE(stepped.get().find("stepped on another thread"), std::string::npos);
+
+  // Its own thread steps it on as before.
+  EXPECT_FALSE(test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50)));
 }
 
 // RegisterOptions::majority: a commit that finished outlives the node that made it, cut off at once;
@@ -1072,6 +1098,40 @@ TEST(SimStore, ACallTheNetworkLostEndsAtItsNoProgressWatch) {
     EXPECT_GE(world.now_ms() - began, 500u);
     EXPECT_LT(world.now_ms() - began, 5000u) << "held past its watch, towards its 30 s deadline";
   }
+}
+
+// A call to a node that is down fails, though the node comes back before the call's deadline, as a real
+// connection is refused or reset. Left to its deadline, a copy sent as its peer stopped held the
+// sender's one thread for owed work for minutes, and nothing else that was owed was paid.
+TEST(SimStore, ACallToANodeThatIsDownFailsThoughTheNodeComesBack) {
+  World world(21);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto roster = nodes.node(0).context().nodes().active();
+  const auto peer = std::find_if(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(1); });
+  ASSERT_TRUE(peer != roster.end());
+
+  nodes.stop(1);
+  std::optional<dannan::net::CallOutcome> ended;
+  constexpr dannan::net::MessageType unhandled{60000};
+  (void)nodes.node(0).context().routes().call(*peer, unhandled, {}, dannan::sched::FrameType::control, std::chrono::minutes(5), world.io.get_executor(),
+                                              [&](dannan::net::CallOutcome outcome) { ended = std::move(outcome); });
+  // Past the longest delay, so the call has arrived where nobody is.
+  const auto sent = world.now_ms();
+  ASSERT_TRUE(test::run_paced(world, [&] { return world.now_ms() > sent + 50; }));
+  ASSERT_FALSE(ended) << "ended before the node was back: " << ended->failure;
+  nodes.start(1);
+  EXPECT_TRUE(test::run_paced(world, [&] { return ended.has_value(); }, std::chrono::seconds(10))) << "still unanswered with the node back";
+  if (ended) {
+    EXPECT_FALSE(ended->reply);
+    EXPECT_NE(ended->failure.find("connection closed"), std::string::npos) << ended->failure;
+  }
+  // The call's outcome is this case's: no node is left to give it.
+  nodes.stop(0);
 }
 
 // A split held long enough for maintenance's failed runs to double their backoff (30, 60, 120 s)
@@ -2621,6 +2681,8 @@ TEST(SimStore, ACopyRepairPlacesOnANewMemberIsClaimedThere) {
     auto repaired = std::async(std::launch::async, [&] { (void)stores.node(2).run_maintenance_once(); });
     ASSERT_TRUE(test::run_paced(world, [&] { return repaired.wait_for(std::chrono::seconds(0)) == std::future_status::ready; })) << "a pass never ended";
     repaired.get();
+    // A pass starts a copy and does not wait for it, and moves the world on by hardly a millisecond.
+    (void)test::run_paced(world, [&] { return stores.api(0).objects().has(written.id); }, std::chrono::seconds(1));
   }
   ASSERT_TRUE(stores.api(0).objects().has(written.id)) << "no copy was ever placed on the new member";
   EXPECT_TRUE(test::run_paced(world, [&] { return stores.api(0).claims().retained(contract::RetentionClass::data, written.id); }))
@@ -3232,10 +3294,15 @@ TEST(SimStore, ACopyPlacedByANodeStoppedBeforeItsClaimIsClaimedAfterTheRestart) 
 TEST(SimStore, ACopyRepairPullsOntoANewMemberIsClaimedThere) {
   ClaimsOwed c(85, {}, 0, false);
   const auto ids = c.named_before_node_0_joins(3);
+  // A node fetches what the spaces open on it name, so the new member opens the space and has its head first.
+  const auto space = open_registers(c.world, c.stores, 0);
+  ASSERT_TRUE(reads(c.world, c.stores, 0, space, "k", bytes("names them"))) << "the new member never had the space's head";
+  ASSERT_EQ(c.held_on(0, ids), 0u) << "a copy came before any repair";
   for (int pass = 0; pass < 20 && c.held_on(0, ids) < ids.size(); ++pass) {
     auto repaired = std::async(std::launch::async, [&] { (void)c.stores.node(0).run_maintenance_once(); });
     ASSERT_TRUE(c.until([&] { return repaired.wait_for(std::chrono::seconds(0)) == std::future_status::ready; })) << "a pass never ended";
     repaired.get();
+    (void)c.until([&] { return c.held_on(0, ids) == ids.size(); }, std::chrono::seconds(1));
   }
   ASSERT_EQ(c.held_on(0, ids), ids.size()) << "the new member fetched no copies";
   EXPECT_EQ(c.stores.node(1).store().repair_diagnostics().copies_pushed + c.stores.node(2).store().repair_diagnostics().copies_pushed, 0u)
