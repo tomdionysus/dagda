@@ -455,6 +455,73 @@ TEST(NodeDeclaredSpaces, AReplacedHeadIsNotHeld) {
   a.stop();
 }
 
+// Forced test 11e: what a merge brings that no commit here put. While the merge is made, a peer's own merge of
+// the same two heads arrives with a change that lets the object go, and every wait runs out. The merge is published
+// all the same, beside the peer's, and what it names is here until a later merge drops it.
+TEST(NodeDeclaredSpaces, WhatAMergeBringsStaysThoughItsHeadIsReplacedMeanwhile) {
+  Bed bed;
+  auto options = bed.options();
+  options.exchange.write_copies = 1;
+  options.exchange.view_ttl = 0ms;
+  auto& a = bed.cluster.add("a", std::move(options));
+  a.start();
+  const auto merge = std::make_shared<test::NeutralMerge>();
+  const auto space = open_space(a, test::reconciling_spec(space_name, merge));
+  auto* opened = a.dagda_node().spaces()->find(space);
+  ASSERT_TRUE(declare(a, space));
+  const auto write = [&](const std::string& key) {
+    const auto change = test::stamped_mutation([key](test::NeutralEditing& editing) {
+      auto item = test::make_group(1);
+      item.refs.clear();
+      editing.delta.upsert_keys[key] = item;
+    });
+    const auto evidence = a.api().heads().mutate_delta(space, change, call_deadline);
+    EXPECT_TRUE(evidence.finished) << evidence.why;
+  };
+  const auto accept = [&](const heads::Record& record) {
+    EXPECT_TRUE(opened->replica().store_commit(record));
+    EXPECT_TRUE(opened->accept(heads::Acceptance{record.generation, record.hash, 1, {a.id()}}));
+  };
+  const auto brought = data_object(a, 60);
+  const auto base = opened->replica().committed();
+  write("mine");
+  const auto mine = opened->replica().committed();
+
+  // The peer's head, the only one to name the object, which nothing on this node ever claimed.
+  auto nodes = heads::ControlTreeNodeStore::for_commit(a.control(), a.store());
+  const auto peer = dannan::identity::NodeId::random();
+  auto named = test::make_group(2);
+  named.refs = {ref_to(brought)};
+  const auto theirs = test::neutral_branch(base, test::neutral_head_from(base.payload), heads::Dot{peer, 1}, {{"k", named}}, {}, nodes);
+  accept(theirs.record);
+  ASSERT_EQ(opened->usable_heads().size(), 2u) << "no merge to make, so nothing is tested";
+
+  int merges = 0;
+  std::optional<bool> here_once_published;
+  merge->before = [&] {
+    if (++merges == 2) here_once_published = a.data().has(brought);
+    if (merges != 1) return;
+    auto let_go = test::make_group(2);
+    let_go.refs.clear();
+    auto later = test::neutral_branch(mine, test::neutral_head_from(mine.payload), heads::Dot{peer, 2}, {{"k", let_go}}, {}, nodes);
+    later.head.merge_parents = {theirs.record.hash};
+    accept(test::record_after(mine, test::neutral_payload(later.head)));
+    // One head, so that the sweep has no merge of its own to wait for.
+    EXPECT_EQ(opened->usable_heads().size(), 1u);
+    collect(a, bed.wall);
+  };
+  ASSERT_TRUE(a.api().heads().read(space, HeadRead::converged, call_deadline).finished);
+  EXPECT_EQ(merges, 2) << "the merge in hand was not published beside the peer's";
+  EXPECT_TRUE(here_once_published.value_or(false)) << "collected under the merge that brings it";
+  ASSERT_EQ(opened->usable_heads().size(), 1u);
+
+  // Nothing is held past the merge: a commit covers its claim, and the object goes.
+  write("after");
+  collect(a, bed.wall);
+  EXPECT_FALSE(a.data().has(brought));
+  a.stop();
+}
+
 // Notes which of the CONTROL objects it is asked to claim no operation holds.
 class HeldAtClaim final : public heads::ClaimBarrier {
  public:
