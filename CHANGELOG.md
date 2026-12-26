@@ -168,6 +168,14 @@ Changed:
 
 Added:
 
+- **A space of the host's own can feed the collector.** A space whose codec answers `values_say_references` says that
+  its values name every object they use, DATA and CONTROL. The claims its commits made on objects no value names any
+  more are then released, as a register space's are, and no owner need be registered. A value that cannot say all it
+  references is refused at the commit; where a merge brings one, nothing that space claimed is released until the
+  value is written again, and Status names it in `dagda.gc.values_unsaid` as `<space>:<key>`
+  (docs/guide/registers.md).
+- **With no owner, CONTROL released here is swept.** It was never swept without one. An object no claim was released
+  for stays, as with DATA.
 - **A lease answer says how it settled, and names what it proposed** (contract version 9). `lease::Acquisition`
   and `lease::Release` carry `settled`, a `lease::Settled`: `finished`; `may_land`, when the answer came first
   and the claim may yet land; `short_of_majority`, when it was offered and no majority was seen to hold it;

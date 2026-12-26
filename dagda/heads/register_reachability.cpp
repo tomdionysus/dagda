@@ -188,6 +188,14 @@ std::vector<std::string> RegisterReachability::merges_past_bound() const {
   return names;
 }
 
+std::vector<std::string> RegisterReachability::values_unsaid() const {
+  std::vector<std::string> named;
+  for (const auto& [id, key] : _unsaid)
+    if (const auto* space = _spaces->find(id)) named.push_back(space->spec().name + ":" + key);
+  std::sort(named.begin(), named.end());
+  return named;
+}
+
 size_t RegisterReachability::open_spaces() const { return open_register_spaces(_registers, _spaces); }
 
 std::set<NodeId> RegisterReachability::listed_elsewhere() const {
@@ -202,14 +210,15 @@ std::set<NodeId> RegisterReachability::listed_elsewhere() const {
   return out;
 }
 
-bool RegisterReachability::says_all(const Space& space, const HeadIdentity& head, const TreeNodeStore& nodes, const std::function<void()>& pause) {
-  const auto kept = _says_all.find(head.hash);
-  if (kept != _says_all.end()) return kept->second;
-  const auto root = space.fields(space.view_of(head)).root;
-  const bool all = !root || !space.spec().tree->first_unsaid(std::nullopt, *root, nodes, pause);
-  if (_says_all.size() >= heads_judged_kept) _says_all.clear();
-  _says_all.emplace(head.hash, all);
-  return all;
+std::optional<std::string> RegisterReachability::unsaid_key(const Space& space, const HeadIdentity& head, const TreeNodeStore& nodes,
+                                                            const std::function<void()>& pause) {
+  const auto kept = _judged.find(head.hash);
+  if (kept != _judged.end()) return kept->second;
+  std::optional<std::string> key;
+  if (const auto root = space.fields(space.view_of(head)).root) key = space.spec().tree->first_unsaid(std::nullopt, *root, nodes, pause);
+  if (_judged.size() >= heads_judged_kept) _judged.clear();
+  _judged.emplace(head.hash, key);
+  return key;
 }
 
 void RegisterReachability::prove(const Open& entry, Space& space, const std::function<void()>& pause) {
@@ -333,6 +342,7 @@ void RegisterReachability::recall(const std::vector<Open>& spaces) {
   std::erase_if(_told, [&](const auto& told) { return !_recalled.contains(told.first); });
   std::erase_if(_unread, [&](const auto& id) { return !_recalled.contains(id); });
   std::erase_if(_past_bound, [&](const auto& id) { return !_recalled.contains(id); });
+  std::erase_if(_unsaid, [&](const auto& unsaid) { return !_recalled.contains(unsaid.first); });
 }
 
 void RegisterReachability::remember(const std::vector<Open>& spaces) {
@@ -511,6 +521,7 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
     }
     try {
       const auto nodes = space->reader();
+      std::optional<std::string> unsaid;
       for (const auto& at : held.heads) {
         const auto view = space->view_of(at);
         bool says = true;
@@ -519,13 +530,19 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
           _known_nodes.insert(writers.all.begin(), writers.all.end());
         } else {
           refer(*space, view, *nodes, {}, out);
-          says = says_all(*space, at, *nodes, {});
+          const auto key = unsaid_key(*space, at, *nodes, {});
+          says = !key;
+          if (key && (!unsaid || *key < *unsaid)) unsaid = key;
         }
         // A sole head gives its clock; with several the space abstains: every author any of
         // them lists is clocked at zero, so no claim it wrote is released. So does a head holding a
         // value that cannot say all it references, which a merge may bring.
         for (const auto& [author, sequence] : space->fields(view).clock) lower(author, held.heads.size() == 1 && says ? sequence : 0);
       }
+      if (unsaid)
+        _unsaid[held.id] = *unsaid;
+      else
+        _unsaid.erase(held.id);
     } catch (const contract::MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {

@@ -92,6 +92,11 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   /// commits again. Empty with none. Waits on nothing.
   std::vector<std::string> merges_past_bound() const;
 
+  /// The declared spaces a head of which held a value that cannot say all it references when their release was last
+  /// read, each as <name>:<key> with the first such key, in order: no claim of such a space is released until the
+  /// value is written again. Empty with none. Waits on nothing.
+  std::vector<std::string> values_unsaid() const;
+
   /// A digest of each open space's id, current generation and revision, and usable heads: it
   /// moves whenever a head is accepted or goes, whatever their generations. Zero with none open.
   uint64_t generation() override;
@@ -143,8 +148,8 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   std::vector<Open> open() const;
   // The authors listed by the open spaces that are neither a register space nor declared. Throws when a head cannot be read.
   std::set<NodeId> listed_elsewhere() const;
-  // Whether every value under `head` says all it references: read once for a head, then kept.
-  bool says_all(const Space& space, const HeadIdentity& head, const TreeNodeStore& nodes, const std::function<void()>& pause);
+  // The first key under `head` whose value cannot say all it references, none when all do: read once for a head, then kept.
+  std::optional<std::string> unsaid_key(const Space& space, const HeadIdentity& head, const TreeNodeStore& nodes, const std::function<void()>& pause);
   // Takes as a space's own the author of each commit that proves it is no node's id: of the space's usable
   // heads, and of those a merge among them joined. A commit that could not be read leaves the space in `_unread`.
   void prove(const Open& entry, Space& space, const std::function<void()>& pause);
@@ -172,8 +177,10 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   std::set<SpaceId> _past_bound;
   // The open spaces whose kept proofs are in the two sets above.
   std::set<SpaceId> _recalled;
-  // Of the declared heads judged, whether their values say all.
-  std::map<Hash256, bool> _says_all;
+  // Of the declared heads judged, the first key whose value cannot say all; none when all do.
+  std::map<Hash256, std::optional<std::string>> _judged;
+  // The declared spaces with such a value as their release was last read, and its key.
+  std::map<SpaceId, std::string> _unsaid;
   // The release heads answered, the newest last; a few are kept.
   std::vector<Release> _releases;
   std::optional<uint64_t> _last_stamp;

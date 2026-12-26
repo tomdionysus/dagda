@@ -48,9 +48,13 @@ in a `later_write_wins` space where that commit is neither the head nor joined b
 `keep_both` space where no register of the author's stands. They go once the author commits again and this node reads
 that commit as the head. One look for authors goes through 32 commits, the heads among them. Where merges join more,
 those past the 32 prove nothing, the objects stay all the same, and Status names the spaces in
-`dagda.gc.merges_past_bound`, empty when there are none. With no owner registered, the DATA
-sweep frees only an object claimed on this node whose claims are all released, never one this
-node never claimed, and no CONTROL is swept. With an owner, the tree nodes of a head the space
+`dagda.gc.merges_past_bound`, empty when there are none. A space of the host's own that declares its values say all
+they reference (`HeadFields::values_say_references`) feeds the collector in the same way, by its tree. A commit that
+would write a value which cannot say all is refused there, but a merge may bring one from a node that had not yet
+heard of the declaration. While it stands, no claim of that space is released, and Status names the space and the
+value's key in `dagda.gc.values_unsaid`; write the value again and collection goes on. With no owner registered, the DATA
+and CONTROL sweeps free only an object claimed on this node whose claims are all released, never one this
+node never claimed. With an owner, the tree nodes of a head the space
 has superseded go once the grace has run, so a read of an old head (`get_at`) may find its
 nodes gone. A node starts with no register spaces after a restart, and a node that
 only stores may never open one. With no register space open and no owner registered, the claims on this node decide
