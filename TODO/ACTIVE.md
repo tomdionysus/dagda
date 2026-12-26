@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:45Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:55Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -23,8 +23,11 @@ announcement waits for fresh yeses.
   `green5b.tar` (`f2d30698d`: all); then the whole suite once. Logs `<tree>-build.log`, `<tree>-run.log`,
   `green5b-suite.log`. Check the count of cases, and which new ones pass by nature in red. Release `step4` at the end,
   also on failure.
-- **The forge refuses Dagda's pushes** since about 19:05Z (its own storage; LDC told). Origin has all; the forge lacks
-  `feature/write-level` and the plan's commits since. Push again later, never forced.
+- **Push nothing to the forge until LDC sends "FORGE MENDED"** (the maintainer's order, relayed 2026-12-26; its own
+  control stores are full, and Ilmarinen's patch is being tested). Origin has every branch. Then: push every held branch and tag to both
+  remotes, never forced; check each with `ls-remote` on both; answer in this console with CLEAR as the first word and
+  one line naming the refs. A branch holding unreleased security fixes whose GitHub repository is public goes to the
+  forge only, and LDC is told.
 - **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `9be0d0af2`
   (`da2dbe748` and one line of docs), origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
 - **The merge list: `feature/cluster-merges` `f2d30698d`** (origin; build/wt-merges): own-reads, claim-stripes,
@@ -33,13 +36,12 @@ announcement waits for fresh yeses.
   `Agreement::Call` and `Schedule`. Mended to the shape of Dannan's own fixture (`6dfaebf2a`); no case changed. No
   suite has run on it.
 - `feature/cluster-contract` `1f0584be5` (origin and forge): the base plus the header's third revision (`d3f71d763`).
-  Not built against Dannan's `feature/contract-2`.
+  Not built against Dannan's contract 2, whose headers are on Dannan's develop since 19:50Z (its suite 3282 of 3282 on the branch).
 - `build/wt-read-0.5.0` and `build/wt-read-0.6.1` are detached worktrees of the two tags, for reading; remove at the end
   of the found-over work.
 
 **Next, in order.**
-1. Push `feature/write-level` to the forge: refused since about 19:05Z ("cluster could not store the pack", its
-   own storage); origin has it. Never forced.
+1. On "FORGE MENDED": the pushes and the CLEAR, as above.
 2. The merge list's run (above): counts against 1827 plus the merged branches' cases, the base carried forward to it; tell
    LDC, and Ath through LDC how a host learns of each own-reads exception.
 3. Code for the header's late data and entry versions comes with step 9 and step 6.
@@ -130,6 +132,12 @@ announcement waits for fresh yeses.
      - A classed write records the class it resolved to by its name, the domain's first class too. "The stored kind's" means
        only an unclassed write, whose class is the one `ClassOfKind` gives at a founding: in a domain whose first class
        is not that one, the two would differ.
+   - *Next in 5c, nothing of it written:* the server's red tests go beside `StoreRepair.TheServerRefusesInMachasCodes`
+     (`store_repair_test.cpp`, its `Cluster` fixture and raw calls); then `get_object`, `get_objects` (the tail's size is charged
+     to the extent) and `handle_put`; not `put_control_object`. Then the store: `take_object_reply` wants
+     exactly `size` bytes left and must take the tail; `ObjectBuffer` must carry the classes to `LocalCopy`, `make_local`'s
+     `keep` and repair. Undecided: what a copy from the cache says (candidate: unknown if this node ever named a
+     class, else the stored kind's). `copy_classes` should ask `names_classes()` first.
    - *Then:* placement and repair.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
@@ -145,6 +153,12 @@ announcement waits for fresh yeses.
      names. They must before any space may declare: a CONTROL object named only by a value would be taken for
      unreferenced. Red first: a declared space's value names a CONTROL object, it survives the grace; the value stops
      naming it, it goes. The kind is said for inline, child-sequence and spilled references alike.
+   - **0.7.0 has no way for a host to drop CONTROL objects** (read at the tag; told to LDC and Ilmarinen, 2026-12-26).
+     `Objects::remove` is DATA only; the collector removes CONTROL only with a host's reachability provider, which does not
+     have Dagda's own tree nodes added for it. Relief without a delete: a higher `NodeOptions::control.limit`, a live
+     change, so the maintainer's yes. The forge has 12,570 dead index objects, 3.87 of 4.27 GB, on one node.
+   - **To settle before step 7 ships:** what it finds unreferenced waits the grace, 30 days by default, so it would not
+     free the forge at once. Ilmarinen is asked whether that is too long.
 7. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
    "founded and empty" differs from "not founded".
    Nor how a host tells a put refused by a removal (`conflict` set, `found->tombstone`) from a stale condition, and that
@@ -162,9 +176,10 @@ announcement waits for fresh yeses.
 9. **"Opened with no store" is readable at any later start** (Kvasir's condition on 4g's entry 127, 2026-12-26). The mark
    is durable in Dannan's formation record; Dagda's part is to show it per space and per domain from a read, not only by
    the `set_reformed` notice. `context_v10.h` has no field for it: add one in the header's fourth revision, served with
-   step 11. Dannan's shape, written and NOT yet built (it will say when it passes): `LossMark::made_with_no_store`, a
-   bool, last field, kept in the set's record until a newer mark replaces it; and `Evidence::loss`, a `LossMark`, last
-   field, on every decided answer.
+   step 11. Dannan's shape is on its develop (`dannan/cluster/registers.h`,
+   `dannan/cluster/reason.h`), its suite passed: `LossMark::made_with_no_store`, kept in the set's record until a newer
+   mark replaces it, and `Evidence::loss` on a decided answer. **So the header's fourth revision can go on**; tell Dannan
+   if it needs another shape (open until the plan's step 7).
 
 **Open questions (none blocks the work in hand).** With the maintainer through LDC, not ruled: what "strict" means
 for a read; that merged data needs no founding; that one place decides whether a node may vote. Carried from before
