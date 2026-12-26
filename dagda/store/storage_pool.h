@@ -360,8 +360,10 @@ class DAGDA_EXPORT StoragePool final : public contract::ObjectStore {
 
  private:
   // The puts, `writable` (empty, or `data` itself) sealed in place when given.
-  bool put_impl(const ObjectId& id, std::span<const uint8_t> data, std::span<uint8_t> writable);
-  std::optional<DurabilityTicket> put_deferred_impl(const ObjectId& id, std::span<const uint8_t> data, std::span<uint8_t> writable);
+  // A class name too long throws before a backend sees it: it is no backend's fault.
+  bool put_impl(const ObjectId& id, std::span<const uint8_t> data, std::span<uint8_t> writable, const ledger::PutClasses& classes);
+  std::optional<DurabilityTicket> put_deferred_impl(const ObjectId& id, std::span<const uint8_t> data, std::span<uint8_t> writable,
+                                                    const ledger::PutClasses& classes);
   // A read that did not finish says nothing about the object: it stays, and is
   // counted (storage.read_failures).
   void note_read_failure(const ObjectId& id, const std::filesystem::path& path, const std::exception& error) const;

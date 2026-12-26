@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -66,6 +67,9 @@ void check_name(const std::string& name) {
   if (name.size() > HeldLedger::max_class_name) throw std::invalid_argument("an object class's name of " + std::to_string(name.size()) + " bytes");
 }
 
+// Whether recording these takes a record that is not held_value.
+bool names_class(const HeldClasses& classes) { return classes.unknown || !classes.names.empty(); }
+
 // `more` added to `classes`, within the names a record keeps.
 void add_classes(HeldClasses& classes, const HeldClasses& more) {
   classes.stored_kind |= more.stored_kind;
@@ -83,7 +87,8 @@ HeldLedger::HeldLedger(std::filesystem::path dir, std::shared_ptr<const domain::
                        dannan::status::ScopedLogger logger, dannan::storage::FileSystem& files)
     : _dir(std::move(dir)), _files(files), _trie(std::make_unique<ObjectTrie>(_dir, std::move(key), options, std::move(logger), _files)) {
   _seeded.store(std::filesystem::exists(_dir / "seeded"), std::memory_order_release);
-  _classed.store(std::filesystem::exists(_dir / "classed"), std::memory_order_release);
+  _classed_at_open = std::filesystem::exists(_dir / "classed");
+  _classed.store(_classed_at_open, std::memory_order_release);
   if (std::ifstream in(_dir / "verify-next"); in) {
     unsigned next = 0;
     if (in >> next && next <= 0xffff) _verify_next = static_cast<uint16_t>(next);
@@ -129,26 +134,32 @@ std::vector<ObjectId> HeldLedger::held_with_prefix(uint16_t prefix) const {
 
 void HeldLedger::record(const ObjectId& id, bool held) {
   Lock lock(_queue_mutex);
-  _queued.push_back({id, held ? Queued::Kind::found : Queued::Kind::removed, {}});
+  _queued.push_back({id, held ? Queued::Kind::found : Queued::Kind::removed, {}, false});
 }
 
-void HeldLedger::record_written(const ObjectId& id, const std::string& object_class) {
-  check_name(object_class);
-  auto classes = object_class.empty() ? stored_kind_only : HeldClasses{.unknown = false, .stored_kind = false, .names = {object_class}};
-  Lock lock(_queue_mutex);
-  _queued.push_back({id, Queued::Kind::written, std::move(classes)});
-}
+void HeldLedger::record_written(const ObjectId& id, const std::string& object_class) { record_put(id, PutClasses::written(object_class), false); }
 
 void HeldLedger::record_put(const ObjectId& id, const PutClasses& classes, bool anew) {
-  (void)classes;
-  (void)anew;
-  record(id, true);
+  check(classes);
+  if (classes.said == PutClasses::Said::nothing) return record(id, true);
+  const bool copied = classes.said == PutClasses::Said::holder;
+  // A holder that names no class at all knows none.
+  const auto& said = copied && classes.classes == HeldClasses{} ? not_known : classes.classes;
+  Lock lock(_queue_mutex);
+  _queued.push_back({id, copied ? Queued::Kind::copied : Queued::Kind::written, said, anew});
+  _queued_class |= names_class(said);
+}
+
+void HeldLedger::check(const PutClasses& classes) {
+  if (classes.said == PutClasses::Said::nothing) return;
+  for (const auto& name : classes.classes.names) check_name(name);
 }
 
 void HeldLedger::learn(const ObjectId& id, const HeldClasses& classes) {
   for (const auto& name : classes.names) check_name(name);
   Lock lock(_queue_mutex);
-  _queued.push_back({id, Queued::Kind::learned, classes});
+  _queued.push_back({id, Queued::Kind::learned, classes, false});
+  _queued_class |= names_class(classes);
 }
 
 std::optional<HeldClasses> HeldLedger::classes(const ObjectId& id) const {
@@ -164,56 +175,79 @@ std::optional<HeldClasses> HeldLedger::classes(const ObjectId& id) const {
 
 void HeldLedger::drop_queued() {
   Lock lock(_queue_mutex);
-  _queued.clear();
+  std::set<ObjectId> said;
+  for (const auto& change : _queued)
+    if (change.classes != HeldClasses{}) said.insert(change.id);
+  std::erase_if(_queued, [&](const Queued& change) { return !said.contains(change.id); });
 }
 
 void HeldLedger::flush() {
   Lock flushing(_flush_mutex);
-  // Unseeded, nothing reads the record: changes stay queued for the seed.
-  if (!seeded()) return;
-  install_queued();
+  // Unseeded, nothing reads the record: changes stay queued for the seed. A crash
+  // loses them, so that a class was named is made durable now.
+  if (!seeded()) {
+    if (_classed.load(std::memory_order_acquire)) return;
+    {
+      Lock lock(_queue_mutex);
+      if (!_queued_class) return;
+    }
+    dannan::identity::durable_replace_file(_dir / "classed", "1\n", _files);
+    _classed.store(true, std::memory_order_release);
+    return;
+  }
+  install_queued(false);
 }
 
-void HeldLedger::install_queued() {
+void HeldLedger::install_queued(bool seeding) {
   std::vector<Queued> queued;
   {
     Lock lock(_queue_mutex);
     queued.swap(_queued);
+    _queued_class = false;
   }
   if (queued.empty()) return;
   // In order for each id.
   std::stable_sort(queued.begin(), queued.end(), [](const Queued& a, const Queued& b) { return a.id < b.id; });
   const bool classed = _classed.load(std::memory_order_acquire);
+  // An object with no record may have been of any class once one was named; a seed's own were
+  // found on the disk before this ledger named any.
+  const bool any_class = seeding ? _classed_at_open : classed;
   // Where no class was ever named, and none is here, every held object's record is the same, and
-  // the one it has need not be read.
-  const bool by_record = classed || std::any_of(queued.begin(), queued.end(),
-                                                [](const Queued& change) { return change.classes != HeldClasses{} && change.classes != stored_kind_only; });
+  // the one it has need not be read, but to find that there is nothing to write.
+  const bool by_record = classed || std::any_of(queued.begin(), queued.end(), [](const Queued& change) { return names_class(change.classes); });
   std::vector<ObjectTrie::Change> unique;
   unique.reserve(queued.size());
   bool names_a_class = false;
   for (auto it = queued.begin(); it != queued.end();) {
     const auto& id = it->id;
     std::optional<Bytes> before;
-    if (by_record) {
+    const auto last = std::find_if(it, queued.end(), [&](const Queued& change) { return change.id != id; });
+    // Whether a change says more than the classes of an object held already.
+    const bool installs =
+        std::any_of(it, last, [](const Queued& change) { return change.kind == Queued::Kind::removed || change.kind == Queued::Kind::found || change.anew; });
+    if (by_record || !installs) {
       Lock lock(_trie_mutex);
       before = _trie->get(id);
     }
     std::optional<HeldClasses> now;
     if (before) now = decode_classes(*before);
-    bool said_held_or_not = false;
-    for (; it != queued.end() && it->id == id; ++it) {
-      said_held_or_not |= it->kind != Queued::Kind::learned;
+    for (; it != last; ++it) {
+      // It was not held: a record of it is the seed's, whose walk found the put's own file.
+      if (it->anew) now.reset();
       switch (it->kind) {
         case Queued::Kind::removed:
           now.reset();
           break;
         case Queued::Kind::found:
-          if (!now) now = classed ? not_known : stored_kind_only;
+          if (!now) now = any_class ? not_known : stored_kind_only;
           break;
         case Queued::Kind::written:
           if (!now) now.emplace();
           add_classes(*now, it->classes);
           break;
+        case Queued::Kind::copied:
+          if (!now) now = HeldClasses{.unknown = it->classes.unknown, .stored_kind = false, .names = {}};
+          [[fallthrough]];
         case Queued::Kind::learned:
           if (!now) break;
           if (!it->classes.unknown) now->unknown = false;
@@ -222,7 +256,7 @@ void HeldLedger::install_queued() {
       }
     }
     auto after = now ? std::optional(encode_classes(*now)) : std::nullopt;
-    if (!said_held_or_not && after == before) continue;
+    if (!installs && after == before) continue;
     names_a_class |= after && *after != held_value;
     unique.push_back({id, std::move(after)});
   }
@@ -247,7 +281,7 @@ void HeldLedger::seed(const std::function<std::vector<ObjectId>()>& snapshot) {
   const auto present = snapshot();
   std::vector<ObjectTrie::Record> records;
   records.reserve(present.size());
-  const auto value = _classed.load(std::memory_order_acquire) ? encode_classes(not_known) : held_value;
+  const auto value = _classed_at_open ? encode_classes(not_known) : held_value;
   for (const auto& id : present) records.emplace_back(id, value);
   {
     Lock lock(_trie_mutex);
@@ -261,7 +295,7 @@ void HeldLedger::seed(const std::function<std::vector<ObjectId>()>& snapshot) {
     // before the marker seeds again, so what was queued is never lost; a reader
     // that finds it seeded finds every change a returned write made.
     Lock flushing(_flush_mutex);
-    install_queued();
+    install_queued(true);
     dannan::identity::durable_replace_file(_dir / "seeded", "1\n", _files);
     _seeded.store(true, std::memory_order_release);
   }
