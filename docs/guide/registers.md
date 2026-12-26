@@ -372,8 +372,18 @@ a head it does not hold answers unfinished, saying so.
 
 A head that is read is not kept for the reader. Once the space has moved on, this node may let go of
 the head in the middle of a load that takes several pages, and the next page then answers
-unfinished because the head is not held. Drop what was loaded, take the head as it is now, and load the
+unfinished with `read_again` set, and a `why` that says so. Drop what was loaded, take the head as it is now, and load the
 whole from there. Never go on at another head with the pages already read.
+
+`read_again` is in every result of a read that takes a head: `get_at`, `get_register_at`, `list_at` and `changed` here, and
+`lookup`, `list` and `changed` of `Context::heads()`. It is set when the head, or a node of its tree, could not be had and that head
+has been replaced on this node. It is never an answer that a key is absent. Dagda does not read again by itself, because only
+the host knows what it had loaded from the older head. When a read at the current head says it, read the space converged
+(`HeadRead::converged`) first. Without `read_again`, an unfinished read is as it was: a node missing under the
+head that stands is a loss, and a head newer than this node's has yet to arrive.
+
+A reader that cannot start over takes a hold first (@ref registers_holds). An object got by its id names no head, so a
+`Context::control()` read that finds nothing cannot say which it is: read again the value that named it.
 
 @snippet registers.cpp moves
 

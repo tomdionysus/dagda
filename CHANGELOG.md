@@ -22,6 +22,12 @@ alone: a 0.10.0 node and an earlier one refuse each other at the handshake, each
 
 ## 0.9.0 (not released)
 
+- **A read at a head let go says so: "gone, read again".** `HeadLookup`, `HeadListing`, `HeadChanges`, `RegisterRead`,
+  `RegisterList` and `RegisterChanges` have a `read_again`, set when the read could not finish because its head was
+  replaced here and what it named may be collected. A host that reads at a named head takes the head as it is now and
+  reads from the start. `heads::TreeNodeUnavailable`, a `DecodeError`, is what a tree's walk throws for a node that is
+  not there. `docs/guide/registers.md`, "Reading at a named head".
+
 **The move to 0.9.0 is one way and stops the whole cluster.** The domain key wrap is wrap/2 only (below), with no
 wrap/1 path, and Dannan 0.15.0's custody is v2 after `dannan-custody upgrade`: a node on 0.8.x cannot read what 0.9.0
 wraps, so every node moves together and none goes back. 0.9.0 carries the durable acceptor store, the post-quantum key
