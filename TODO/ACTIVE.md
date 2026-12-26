@@ -49,6 +49,10 @@ announcement waits for fresh yeses. Dagda holds no claim on the Pis; it is in li
    look-alike `Refusal` and `Absence` by `using`.
 6. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
    "founded and empty" differs from "not founded".
+7. **Repair still to do** (Macha's ask, 2026-12-26; told planned for 0.9.0, after the critical path, unless LDC objects).
+   `RepairDiagnostics` has only counts since start, so slow repair looks like stuck repair. Wanted: objects and bytes
+   still to send or fetch as the latest walk found them, less what landed since, with when that walk ended and whether a
+   whole one has; what no peer can supply stays in `pull_unsourceable`. Tests first.
 
 **Open questions (none blocks the work in hand).** With the maintainer through LDC, not ruled: what "strict" means
 for a read; that merged data needs no founding; that one place decides whether a node may vote. Carried from before
@@ -1394,6 +1398,12 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+- **Administrators go in a new register space where the old one has other options (2026-12-26, answered to LDC for
+  Manannan, for all five takers).** A space's tombstone policy and `tombstone_wins` are fixed at its founding: another
+  form is refused at open, empty or not, and the reform moves only the concurrent-write rule. Expiring entries are
+  allowed under `TombstonePolicy::never`. An administrator carried over takes an id derived from the old record, put
+  expecting the key absent, so two nodes make one and a removal stands.
 
 - **No answer from a member is neither "holds it" nor "lacks it" (2026-12-26).** The owed pass and prompt replication
   send it nothing and ask again; a refusal counts as no answer. A write's own ticket is the exception, by design: it
