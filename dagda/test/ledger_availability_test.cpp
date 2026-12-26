@@ -392,7 +392,9 @@ TEST_F(LedgerAvailability, TheSurveyLearnsWhatAPeerSaysOfClasses) {
   for (size_t i = 0; i < cases.size(); ++i) {
     SCOPED_TRACE(cases[i].what);
     EXPECT_EQ(here_learnt.contains(ids[i]), cases[i].learns);
-    if (here_learnt.contains(ids[i])) EXPECT_EQ(here_learnt.at(ids[i]), cases[i].theirs);
+    if (here_learnt.contains(ids[i])) {
+      EXPECT_EQ(here_learnt.at(ids[i]), cases[i].theirs);
+    }
     EXPECT_EQ(there_learnt.contains(ids[i]), cases[i].teaches);
     EXPECT_EQ(mine.at(ids[i]), peers_next.at(ids[i]));
     EXPECT_EQ(mine.at(ids[i]), HeldLedger::value_of(HeldLedger::join(cases[i].mine, cases[i].theirs)));
