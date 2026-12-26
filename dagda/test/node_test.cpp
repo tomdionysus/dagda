@@ -72,9 +72,9 @@ const std::vector<std::string> opens{"open message-types", "open state-layout", 
 // Step 7b: the maintenance thread stops first. Admission is opened and not listed here: it
 // refuses from the start of the stop, but stays until the node is destroyed, because a host
 // may still hold a DataAdmission that gives back into it.
-const std::vector<std::string> stops{"stop maintenance",       "stop storage-server",   "stop repair",         "stop availability", "stop heads",
-                                     "stop distributed-store", "stop reference-counts", "stop claims",         "stop cache",        "stop control-store",
-                                     "stop storage-pool",      "stop wrap-keys",        "stop node-local-key", "stop state-layout"};
+const std::vector<std::string> stops{"stop maintenance",   "stop space-founding",    "stop storage-server",   "stop repair",         "stop availability",
+                                     "stop heads",         "stop distributed-store", "stop reference-counts", "stop claims",         "stop cache",
+                                     "stop control-store", "stop storage-pool",      "stop wrap-keys",        "stop node-local-key", "stop state-layout"};
 
 std::string refusal_of(ClusterNode& node) {
   try {
