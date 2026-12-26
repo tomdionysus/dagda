@@ -747,9 +747,33 @@ dannan::sched::WorkContext bounded(Node& node, std::chrono::milliseconds deadlin
 
 }  // namespace
 
+HoldOpened Context::Heads::hold(const heads::SpaceId& space, const heads::SpaceView& view) {
+  HoldOpened out;
+  if (!NodeAlive::run(_node, [&] {
+        if (!_node.spaces()) {
+          out.why = heads_off;
+          return;
+        }
+        const auto* found = _node.spaces()->find(space);
+        if (!found) {
+          out.why = space_not_open;
+          return;
+        }
+        auto head = found->hold(view);
+        if (!head) {
+          out.why = "that head stands here no longer: read again";
+          return;
+        }
+        out.hold = std::make_shared<heads::OperationHold>(std::move(*head), _node.shared_holds());
+      }))
+    out.why = node_stopping;
+  return out;
+}
+
 void Context::Heads::commit(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline,
                             boost::asio::any_io_executor executor, Committed done, std::optional<heads::ExternalIdentity> identity, size_t retries,
-                            dannan::sched::WorkContext work, bool supplied) {
+                            dannan::sched::WorkContext work, std::shared_ptr<const heads::OperationHold> hold, bool supplied) {
+  (void)hold;
   check_deadline(deadline);
   MutationEvidence late;
   late.why = "the deadline passed with the mutation still running; it may yet land, and its identity, if it has one, will tell";
@@ -783,29 +807,31 @@ void Context::Heads::commit(const heads::SpaceId& space, heads::MutationFactory 
 
 void Context::Heads::mutate(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline,
                             boost::asio::any_io_executor executor, Committed done, std::optional<heads::ExternalIdentity> identity, size_t retries,
-                            dannan::sched::WorkContext work) {
-  commit(space, std::move(mutation), deadline, std::move(executor), std::move(done), identity, retries, work, false);
+                            dannan::sched::WorkContext work, std::shared_ptr<const heads::OperationHold> hold) {
+  commit(space, std::move(mutation), deadline, std::move(executor), std::move(done), identity, retries, work, std::move(hold), false);
 }
 
 MutationEvidence Context::Heads::mutate(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline,
-                                        std::optional<heads::ExternalIdentity> identity, size_t retries, dannan::sched::WorkContext work) {
+                                        std::optional<heads::ExternalIdentity> identity, size_t retries, dannan::sched::WorkContext work,
+                                        std::shared_ptr<const heads::OperationHold> hold) {
   check_deadline(deadline);
   return await<MutationEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, Committed done) {
-    mutate(space, std::move(mutation), deadline, std::move(executor), std::move(done), identity, retries, work);
+    mutate(space, std::move(mutation), deadline, std::move(executor), std::move(done), identity, retries, work, std::move(hold));
   });
 }
 
 void Context::Heads::mutate_delta(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline,
                                   boost::asio::any_io_executor executor, Committed done, std::optional<heads::ExternalIdentity> identity, size_t retries,
-                                  dannan::sched::WorkContext work) {
-  commit(space, std::move(mutation), deadline, std::move(executor), std::move(done), identity, retries, work, true);
+                                  dannan::sched::WorkContext work, std::shared_ptr<const heads::OperationHold> hold) {
+  commit(space, std::move(mutation), deadline, std::move(executor), std::move(done), identity, retries, work, std::move(hold), true);
 }
 
 MutationEvidence Context::Heads::mutate_delta(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline,
-                                              std::optional<heads::ExternalIdentity> identity, size_t retries, dannan::sched::WorkContext work) {
+                                              std::optional<heads::ExternalIdentity> identity, size_t retries, dannan::sched::WorkContext work,
+                                              std::shared_ptr<const heads::OperationHold> hold) {
   check_deadline(deadline);
   return await<MutationEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, Committed done) {
-    mutate_delta(space, std::move(mutation), deadline, std::move(executor), std::move(done), identity, retries, work);
+    mutate_delta(space, std::move(mutation), deadline, std::move(executor), std::move(done), identity, retries, work, std::move(hold));
   });
 }
 

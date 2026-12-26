@@ -26,6 +26,7 @@
 #include "dagda/domain/domain.h"
 #include "dagda/export.h"
 #include "dagda/heads/caught_up.h"
+#include "dagda/heads/operation_hold.h"
 #include "dagda/heads/register_map.h"
 #include "dagda/heads/register_spaces.h"
 #include "dagda/heads/space.h"
@@ -180,6 +181,12 @@ struct DAGDA_EXPORT HeadReadEvidence {
   bool stopped = false;                  ///< A long walk was told to stop (contract::MaintenanceStopping).
   std::optional<heads::SpaceView> view;  ///< What it found; empty for nothing.
   std::string why;                       ///< Why it could not, or that the deadline passed.
+};
+
+/// What asking for a hold came to (Context::Heads::hold).
+struct DAGDA_EXPORT HoldOpened {
+  std::shared_ptr<heads::OperationHold> hold;  ///< The hold; none when it was refused.
+  std::string why;                             ///< What refused it; empty with a hold.
 };
 
 /// How a mutation settled, for a host deciding what to do next without reading MutationEvidence::why.
@@ -768,29 +775,37 @@ class DAGDA_EXPORT Context {
     HeadReadEvidence read(const heads::SpaceId& space, HeadRead how, std::chrono::milliseconds deadline,
                           dannan::sched::WorkContext work = dannan::sched::WorkContext{});
 
+    /// Holds, for a running reader or writer, all that the head `view` is of names, and whatever is added to
+    /// the hold, until its last share goes (heads::OperationHold). None, `why` saying so, where that head
+    /// stands here no longer: what it names may be going, so read again. Also none for a space not open here,
+    /// a node with heads off, or one stopping. Waits on nothing.
+    HoldOpened hold(const heads::SpaceId& space, const heads::SpaceView& view);
+
     /// Commits on this node what `mutation` makes of the state, the delta being what the
     /// codec's encode_delta makes of the two states, retrying up to `retries` times
     /// (heads::Space::mutate), and completes on `executor`. `identity`, when given, names
     /// the mutation so a caller whose deadline passed can tell whether it landed. Throws
-    /// std::invalid_argument for a deadline that is not positive.
+    /// std::invalid_argument for a deadline that is not positive. A share of `hold` is kept until the
+    /// commit has landed or can no longer land, whatever its caller does meanwhile and whenever it is
+    /// answered: what the caller held is there for a commit that lands after its deadline.
     /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void mutate(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                 Committed done, std::optional<heads::ExternalIdentity> identity = {}, size_t retries = heads::Space::default_retries,
-                dannan::sched::WorkContext work = dannan::sched::WorkContext{});
+                dannan::sched::WorkContext work = dannan::sched::WorkContext{}, std::shared_ptr<const heads::OperationHold> hold = {});
     /// The same, waited for on this thread.
     MutationEvidence mutate(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline,
                             std::optional<heads::ExternalIdentity> identity = {}, size_t retries = heads::Space::default_retries,
-                            dannan::sched::WorkContext work = dannan::sched::WorkContext{});
+                            dannan::sched::WorkContext work = dannan::sched::WorkContext{}, std::shared_ptr<const heads::OperationHold> hold = {});
     /// As mutate(), with the change the caller's mutation declares rather than one the
     /// codec derives (heads::Space::mutate_delta).
     /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void mutate_delta(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                       Committed done, std::optional<heads::ExternalIdentity> identity = {}, size_t retries = heads::Space::default_retries,
-                      dannan::sched::WorkContext work = dannan::sched::WorkContext{});
+                      dannan::sched::WorkContext work = dannan::sched::WorkContext{}, std::shared_ptr<const heads::OperationHold> hold = {});
     /// The same, waited for on this thread.
     MutationEvidence mutate_delta(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline,
                                   std::optional<heads::ExternalIdentity> identity = {}, size_t retries = heads::Space::default_retries,
-                                  dannan::sched::WorkContext work = dannan::sched::WorkContext{});
+                                  dannan::sched::WorkContext work = dannan::sched::WorkContext{}, std::shared_ptr<const heads::OperationHold> hold = {});
 
     /// The space's heads as this node holds them, and how it stands with the peers, on the
     /// calling thread. heads_waits.
@@ -978,7 +993,8 @@ class DAGDA_EXPORT Context {
     // saying so, for a node not open or a space not open here.
     bool with_space(const heads::SpaceId& space, std::string& why, const std::function<void(heads::Space&)>& use) const;
     void commit(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
-                Committed done, std::optional<heads::ExternalIdentity> identity, size_t retries, dannan::sched::WorkContext work, bool supplied);
+                Committed done, std::optional<heads::ExternalIdentity> identity, size_t retries, dannan::sched::WorkContext work,
+                std::shared_ptr<const heads::OperationHold> hold, bool supplied);
     Node& _node;
   };
 

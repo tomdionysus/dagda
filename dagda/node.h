@@ -541,6 +541,8 @@ class DAGDA_EXPORT Node {
   ledger::RetentionLedger& ledger() noexcept { return *_ledger; }
   /// What this node's running operations hold, which its sweeps keep.
   ledger::Holds& holds() noexcept { return *_holds; }
+  /// The same, for a host's hold, whose end may come after this node's.
+  std::shared_ptr<ledger::Holds> shared_holds() noexcept { return _holds; }
   /// The reference counts.
   ledger::ReferenceCounts& references() noexcept { return *_references; }
   /// The distributed store.
@@ -898,7 +900,8 @@ class DAGDA_EXPORT Node {
   std::unique_ptr<heads::OwnFiles> _own_files;
   std::unique_ptr<store::StoragePool> _data;
   // Over the pool's claim stripes: gone before it, and after everything that holds.
-  std::unique_ptr<ledger::Holds> _holds;
+  // Shared with the hosts' holds, which may end after this node; only an add uses the stripes.
+  std::shared_ptr<ledger::Holds> _holds;
   std::unique_ptr<store::DataResourceArbiter> _credit;
   std::unique_ptr<store::IoReserve> _io;
   std::unique_ptr<dannan::status::ActivityClocks> _activity;

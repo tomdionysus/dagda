@@ -15,6 +15,8 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <future>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -24,8 +26,10 @@
 #include "dagda/context.h"
 #include "dagda/heads/control_node_store.h"
 #include "dagda/heads/messages.h"
+#include "dagda/heads/operation_hold.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
+#include "dagda/ledger/collector.h"
 #include "dagda/ledger/holds.h"
 #include "dagda/node.h"
 #include "dagda/test/fixtures/cluster.h"
@@ -148,6 +152,18 @@ void collect(ClusterNode& node, dannan::test::SteppedWall& wall) {
   for (int step = 0; step < 4; ++step) {
     wall.advance(24h * 11);
     sweep(node);
+  }
+}
+
+// The same by the collector alone, for a test that stops a commit half way: a whole pass truncates the
+// spaces' histories too, which waits for that commit.
+void collect_beside_a_commit(ClusterNode& node, dannan::test::SteppedWall& wall) {
+  ledger::PassDue due;
+  due.garbage_due = true;
+  due.gc_due = true;
+  for (int step = 0; step < 5; ++step) {
+    if (step) wall.advance(24h * 11);
+    for (int pass = 0; pass < 2; ++pass) (void)node.dagda_node().collector().pass(due);
   }
 }
 
@@ -519,6 +535,122 @@ TEST(NodeDeclaredSpaces, WhatAMergeBringsStaysThoughItsHeadIsReplacedMeanwhile) 
   write("after");
   collect(a, bed.wall);
   EXPECT_FALSE(a.data().has(brought));
+  a.stop();
+}
+
+// A DATA and a CONTROL object a value named and names no longer, put again since.
+struct PutAgain {
+  store::ObjectId data{};
+  store::ObjectId control{};
+  std::vector<store::ObjectId> ids() const { return {data, control}; }
+  std::vector<test::NeutralRef> refs() const { return {ref_to(data), ref_to(control, true)}; }
+  bool here(ClusterNode& node) const { return node.data().has(data) && node.control().has(control); }
+  bool gone(ClusterNode& node) const { return !node.data().has(data) && !node.control().has(control); }
+};
+
+PutAgain put_again(ClusterNode& node, const heads::SpaceId& space, const std::string& key, uint64_t n) {
+  PutAgain out{data_object(node, n), control_object(node, n + 1)};
+  EXPECT_TRUE(put(node, space, key, out.refs()));
+  EXPECT_TRUE(put(node, space, key, {}));
+  EXPECT_EQ(data_object(node, n), out.data);
+  EXPECT_EQ(control_object(node, n + 1), out.control);
+  return out;
+}
+
+std::shared_ptr<heads::OperationHold> hold_on(ClusterNode& node, const heads::SpaceId& space) {
+  const auto view = node.api().heads().current(space).view;
+  if (!view) return nullptr;
+  auto opened = node.api().heads().hold(space, *view);
+  EXPECT_TRUE(opened.hold) << opened.why;
+  return opened.hold;
+}
+
+// Forced test 8: a writer puts bytes stored already, whose value was replaced, and every wait passes
+// before it commits. Under a hold they are there for the commit; the same without one are not.
+TEST(NodeDeclaredSpaces, WhatAWriterHoldsIsThereForItsCommit) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  const auto held = put_again(a, space, "held", 70);
+  const auto loose = put_again(a, space, "loose", 72);
+  auto hold = hold_on(a, space);
+  ASSERT_TRUE(hold);
+  EXPECT_TRUE(hold->add(held.ids()).empty());
+  collect(a, bed.wall);
+  EXPECT_TRUE(held.here(a)) << "collected under a writer's hold";
+  EXPECT_TRUE(loose.gone(a)) << "no wait passed, so nothing is tested";
+
+  const auto change = test::neutral_mutation([&](test::NeutralEditing& editing) {
+    auto item = test::make_group(1);
+    item.refs = held.refs();
+    editing.delta.upsert_keys["again"] = item;
+  });
+  EXPECT_TRUE(a.api().heads().mutate_delta(space, change, call_deadline, {}, heads::Space::default_retries, {}, hold).finished);
+  hold.reset();
+  collect(a, bed.wall);
+  EXPECT_TRUE(held.here(a)) << "a value names both";
+  ASSERT_TRUE(put(a, space, "again", {}));
+  collect(a, bed.wall);
+  EXPECT_TRUE(held.gone(a)) << "held after the operation ended";
+  a.stop();
+}
+
+// Forced test 8, the late commit: its caller is answered at the deadline and drops its hold, every wait
+// passes, and only then the commit lands. All it names is there, and nothing is held after it.
+TEST(NodeDeclaredSpaces, ACommitPastItsDeadlineKeepsItsCallersHold) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  const auto held = put_again(a, space, "k", 74);
+  const auto before = a.api().heads().current(space).view;
+  ASSERT_TRUE(before);
+
+  std::promise<void> begun;
+  std::promise<void> open;
+  // However the test ends, the commit is let go before the node stops.
+  struct Opener {
+    std::promise<void>& gate;
+    bool opened = false;
+    void now() {
+      if (!std::exchange(opened, true)) gate.set_value();
+    }
+    ~Opener() { now(); }
+  } opener{open};
+  std::promise<MutationEvidence> answered;
+  {
+    auto hold = hold_on(a, space);
+    ASSERT_TRUE(hold);
+    EXPECT_TRUE(hold->add(held.ids()).empty());
+    const auto change = test::neutral_mutation(
+        [refs = held.refs(), &begun, gate = open.get_future().share(), first = std::make_shared<std::atomic_bool>(true)](test::NeutralEditing& editing) {
+          if (first->exchange(false)) begun.set_value();
+          gate.wait();
+          auto item = test::make_group(1);
+          item.refs = refs;
+          editing.delta.upsert_keys["late"] = item;
+        });
+    a.api().heads().mutate_delta(
+        space, change, 2000ms, a.context().time().executor(), [&answered](MutationEvidence evidence) { answered.set_value(std::move(evidence)); }, {},
+        heads::Space::default_retries, {}, hold);
+  }
+  ASSERT_EQ(begun.get_future().wait_for(call_deadline), std::future_status::ready);
+  auto answer = answered.get_future();
+  ASSERT_EQ(answer.wait_for(call_deadline), std::future_status::ready);
+  EXPECT_EQ(answer.get().settled, MutationSettled::may_land);
+  collect_beside_a_commit(a, bed.wall);
+  EXPECT_TRUE(held.here(a)) << "collected under a commit that may yet land";
+
+  opener.now();
+  ASSERT_TRUE(test::wait_until([&] {
+    const auto view = a.api().heads().current(space).view;
+    return view && view->generation > before->generation;
+  })) << "the late commit never landed";
+  EXPECT_TRUE(held.here(a)) << "a head names an object that is gone";
+  EXPECT_TRUE(test::wait_until([&] { return a.dagda_node().holds().size() == 0; })) << "held after the commit ended";
   a.stop();
 }
 

@@ -549,7 +549,7 @@ void Node::open() {
   if (chain_failure) std::rethrow_exception(chain_failure);
 
   // What reads both.
-  _holds = std::make_unique<ledger::Holds>(_data->claim_locks());
+  _holds = std::make_shared<ledger::Holds>(_data->claim_locks());
   _ledger = std::make_unique<ledger::RetentionLedger>(*_claims, *_data, *_control, _context.time().source());
   ready(plane_retention);
   // Device-pressure admission; a zero target turns it off, as Macha's does.
