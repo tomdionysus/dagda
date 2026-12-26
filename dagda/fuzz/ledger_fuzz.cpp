@@ -43,7 +43,10 @@ const Registration retention_state(
       ledger::retention_format::ObjectState state;
       state.adds = {{sample_node(1), 3}, {sample_node(2), 4}};
       state.removed = {{sample_node(3), 1}};
-      return std::vector<Bytes>{ledger::retention_format::encode_state(state), ledger::retention_format::encode_state({})};
+      auto put_again = state;
+      put_again.put_again_ms = 5000;
+      return std::vector<Bytes>{ledger::retention_format::encode_state(state), ledger::retention_format::encode_state({}),
+                                ledger::retention_format::encode_state(put_again)};
     });
 
 const Registration trie_question(

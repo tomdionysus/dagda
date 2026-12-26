@@ -187,6 +187,7 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   std::vector<ObjectTrie::Change> add_changes_locked(RetentionClass, const RetentionDot&, std::vector<ObjectId>) const DANNAN_REQUIRES(_mutex);
   std::vector<ObjectTrie::Change> release_changes_locked(RetentionClass, const RetentionClock&, std::vector<ObjectId>) const DANNAN_REQUIRES(_mutex);
   std::vector<ObjectTrie::Change> prune_changes_locked(RetentionClass, std::vector<ObjectId>) const DANNAN_REQUIRES(_mutex);
+  std::vector<ObjectTrie::Change> put_again_changes_locked(RetentionClass, uint64_t unix_ms, std::vector<ObjectId>) const DANNAN_REQUIRES(_mutex);
   // Applies them to the trie in memory; how many there were.
   size_t install_locked(RetentionClass, const std::vector<ObjectTrie::Change>&) DANNAN_REQUIRES(_mutex);
   void checkpoint_locked() DANNAN_REQUIRES(_mutex);

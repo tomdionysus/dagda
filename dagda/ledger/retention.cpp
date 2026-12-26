@@ -77,6 +77,7 @@ Bytes encode_state(const ObjectState& state) {
       writer.u64(sequence);
     }
   }
+  if (state.put_again_ms) writer.u64(state.put_again_ms);
   auto record = writer.take();
   if (record.size() > ObjectTrie::value_max) throw std::runtime_error("too many retention clocks for one object");
   return record;
@@ -92,6 +93,10 @@ ObjectState decode_state(std::span<const uint8_t> bytes) {
       const auto sequence = reader.u64();
       if (origin == NodeId{} || !sequence || !side->emplace(origin, sequence).second) throw DecodeError("bad retention record clock");
     }
+  }
+  if (reader.remaining()) {
+    state.put_again_ms = reader.u64();
+    if (!state.put_again_ms) throw DecodeError("bad retention record put again time");
   }
   reader.finish();
   return state;
@@ -133,7 +138,15 @@ Bytes encode_prune(RetentionClass type, std::span<const ObjectId> ids) {
   return writer.take();
 }
 
-Bytes encode_put_again(RetentionClass, uint64_t, std::span<const ObjectId>) { return {}; }
+Bytes encode_put_again(RetentionClass type, uint64_t unix_ms, std::span<const ObjectId> ids) {
+  Writer writer;
+  writer.u8(op_put_again);
+  writer.u8(static_cast<uint8_t>(type));
+  writer.u64(unix_ms);
+  writer.u32(static_cast<uint32_t>(ids.size()));
+  for (const auto& id : ids) writer.fixed(id.bytes);
+  return writer.take();
+}
 
 }  // namespace retention_format
 
@@ -229,6 +242,20 @@ std::vector<ObjectTrie::Change> RetentionStore::prune_changes_locked(RetentionCl
   return changes;
 }
 
+std::vector<ObjectTrie::Change> RetentionStore::put_again_changes_locked(RetentionClass type, uint64_t unix_ms, std::vector<ObjectId> ids) const {
+  const auto& trie = *class_for(type).trie;
+  std::vector<ObjectTrie::Change> changes;
+  for (const auto& id : sorted_unique(std::move(ids))) {
+    const auto record = trie.get(id);
+    if (!record) continue;
+    auto object = retention_format::decode_state(*record);
+    if (object.put_again_ms >= unix_ms) continue;
+    object.put_again_ms = unix_ms;
+    changes.push_back({id, retention_format::encode_state(object)});
+  }
+  return changes;
+}
+
 void RetentionStore::checkpoint_locked() {
   _data.trie->checkpoint();
   _control.trie->checkpoint();
@@ -314,6 +341,10 @@ void RetentionStore::load_journal_locked() {
       (void)install_locked(type, release_changes_locked(type, observed, read_ids("release")));
     } else if (op == retention_format::op_prune) {
       (void)install_locked(type, prune_changes_locked(type, read_ids("prune")));
+    } else if (op == retention_format::op_put_again) {
+      const auto unix_ms = reader.u64();
+      if (!unix_ms) throw DecodeError("bad retention put again time");
+      (void)install_locked(type, put_again_changes_locked(type, unix_ms, read_ids("put again")));
     } else {
       throw DecodeError("unknown retention journal operation " + std::to_string(op));
     }
@@ -424,10 +455,19 @@ RetentionStore::Claims RetentionStore::claims(RetentionClass type, const ObjectI
   const auto record = class_for(type).trie->get(id);
   if (!record) return {};
   auto object = retention_format::decode_state(*record);
-  return {std::move(object.adds), std::move(object.removed)};
+  return {std::move(object.adds), std::move(object.removed), object.put_again_ms};
 }
 
-bool RetentionStore::put_again(RetentionClass, const ObjectId&, uint64_t) { return false; }
+bool RetentionStore::put_again(RetentionClass type, const ObjectId& id, uint64_t unix_ms) {
+  if (!unix_ms) throw std::invalid_argument("a put again needs a time");
+  Lock lock(_mutex);
+  const auto changes = put_again_changes_locked(type, unix_ms, {id});
+  if (changes.empty()) return false;
+  _journal.append(retention_format::encode_put_again(type, unix_ms, std::span<const ObjectId>(&id, 1)));
+  (void)install_locked(type, changes);
+  checkpoint_if_due_locked();
+  return true;
+}
 
 std::vector<ObjectId> RetentionStore::retained_ids(RetentionClass type) const {
   Lock lock(_mutex);
