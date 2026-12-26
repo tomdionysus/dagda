@@ -28,6 +28,7 @@
 #include "dagda/heads/exchange.h"
 #include "dagda/heads/node_pack.h"
 #include "dagda/heads/space.h"
+#include "dagda/ledger/holds.h"
 #include "dagda/store/distributed_store.h"
 #include "dagda/store/local_store.h"
 #include "dagda/store/persistent_cache.h"
@@ -134,6 +135,7 @@ class DAGDA_EXPORT Spaces {
     store::LocalStore& control;                                            ///< The CONTROL store tree nodes are kept in.
     store::DistributedStore& store;                                        ///< The node's store, for claims and fetches.
     const store::PersistentBlockCache& cache;                              ///< The cache a node is read through.
+    ledger::Holds& holds;                                                  ///< What the node's running operations hold: a commit's tree nodes.
     std::shared_ptr<const domain::StorageKey> content_key;                 ///< The domain's key, sealing a shared space.
     std::shared_ptr<const domain::StorageKey> local_key;                   ///< The node-local key, sealing a node-local space.
     domain::DomainId domain{};                                             ///< The domain every space's id is made in.

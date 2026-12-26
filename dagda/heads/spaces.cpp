@@ -38,6 +38,20 @@ class NodesWithin final : public TreeNodeStore {
   ControlTreeNodeStore _nodes;
 };
 
+// A commit's or a merge's nodes, each held from before it is asked for until this goes: after the
+// commit's claims and its acceptance, or with the attempt that failed.
+class HeldNodes final : public TreeNodeStore {
+ public:
+  HeldNodes(store::LocalStore& control, store::ControlObjectSource& source, ledger::Holds& holds)
+      : _hold(holds), _nodes(ControlTreeNodeStore::for_commit(control, source, &_hold)) {}
+  ObjectId put(std::span<const uint8_t> node) override { return _nodes.put(node); }
+  std::optional<Bytes> get(const ObjectId& id) const override { return _nodes.get(id); }
+
+ private:
+  ledger::Hold _hold;
+  ControlTreeNodeStore _nodes;
+};
+
 }  // namespace
 
 std::vector<ObjectId> StoreClaimBarrier::retain_data_here(const std::vector<ObjectId>& ids, const Dot& dot) {
@@ -223,7 +237,7 @@ Space& Spaces::open(SpaceSpec spec) {
 
   SpaceServices services;
   services.self = _services.context.identity().id();
-  services.commit_nodes = [&control, &source] { return std::make_unique<ControlTreeNodeStore>(ControlTreeNodeStore::for_commit(control, source)); };
+  services.commit_nodes = [&control, &source, &holds = _services.holds] { return std::make_unique<HeldNodes>(control, source, holds); };
   services.read_nodes = [&control, &source] { return std::make_unique<ControlTreeNodeStore>(ControlTreeNodeStore::for_reading(control, source)); };
   services.read_nodes_within = [&control, &store = _services.store,
                                 bound = _services.exchange.tree_node_call](std::function<std::chrono::milliseconds()> left) {

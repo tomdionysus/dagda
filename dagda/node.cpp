@@ -591,10 +591,26 @@ void Node::open() {
       front = [this](const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, const dannan::net::Message& request) {
         return _options.front(peer, frame, request);
       };
-    _spaces = std::make_unique<heads::Spaces>(heads::Spaces::Services{_context, *_control, *_store, *_cache, _key, _node_local, _options.domain.id,
-                                                                      _options.state, _options.wall, _options.files, std::move(exchange),
-                                                                      _options.garbage_grace, &pass_time(), std::move(front), [this] { wake_maintenance(); },
-                                                                      _metadata_event, _claims_event, _options.file_identity, !_options.maintenance.automatic});
+    _spaces = std::make_unique<heads::Spaces>(heads::Spaces::Services{_context,
+                                                                      *_control,
+                                                                      *_store,
+                                                                      *_cache,
+                                                                      *_holds,
+                                                                      _key,
+                                                                      _node_local,
+                                                                      _options.domain.id,
+                                                                      _options.state,
+                                                                      _options.wall,
+                                                                      _options.files,
+                                                                      std::move(exchange),
+                                                                      _options.garbage_grace,
+                                                                      &pass_time(),
+                                                                      std::move(front),
+                                                                      [this] { wake_maintenance(); },
+                                                                      _metadata_event,
+                                                                      _claims_event,
+                                                                      _options.file_identity,
+                                                                      !_options.maintenance.automatic});
     for (auto spec : _options.spaces) {
       const auto name = spec.name;
       try {
@@ -931,6 +947,7 @@ void Node::ensure_collector_locked() {
   ledger::CollectorOptions options;
   static_cast<ledger::CollectorBudgets&>(options) = _options.maintenance.collector;
   options.garbage_grace = _options.garbage_grace;
+  options.held_here = [holds = _holds.get()](const store::ObjectId& id) { return holds->held(id); };
   // With no owner, nothing says an object this node never claimed is not an owner's yet to
   // come: only what was claimed here and is now released goes.
   if (!_reachability->has_owner()) {
