@@ -100,8 +100,7 @@ Then (c), the sooner window: **the put again time is written; the question and t
 - *The question:* a new message pair, the ids in one batch, asked outside the epoch with a deadline, of everyone in "Who is asked before a sooner removal".
   A member answers with the members it counts and, for each id, that nothing there keeps it: no claim, no hold, no put again within the grace, and not named by its
   own inventory, which must be current and include its held heads. An inventory behind its heads is no answer.
-- *The removal* is written in `Collector::control_gc_step`, red `b752df0bb` (six cases in `ledger_collector_test.cpp`: expected red 4 of 6, since a failed
-  question and an object not due sooner keep it by nature only once asked; the count is to be read from the run), code `c980ffd67`. Not compiled or run. An object past `retry_window` but not the grace,
+- *The removal* is written in `Collector::control_gc_step`, red `b752df0bb` (six cases in `ledger_collector_test.cpp`: expected red 5 of 6: `AControlObjectNotDueSoonerIsNeverAskedAbout` passes by nature), code `c980ffd67`. Not compiled or run. An object past `retry_window` but not the grace,
   for which `CollectorOptions::control_sooner` answers yes, is a candidate; `control_unkept` is asked once a sweep, outside the epoch, and each id it gives back goes through the same
   removal as before (generation, epoch, claim stripe, `remove_if_older_than`) with `retry_window` in place of the grace. With either option unset nothing changes, and
   `node.cpp` sets neither yet. A repair push that renews a copy's age only delays it by the window. A node deletes its own copy only.
