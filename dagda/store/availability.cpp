@@ -213,6 +213,7 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     ledger::PeerHolds holds;
     holds.generation = inventory->generation();
     holds.complete = true;
+    holds.classes = std::make_shared<const std::vector<ledger::ObjectClasses>>(ledger::joined_classes(diffs));
     // Macha's lines (ledger/availability.cpp:101, service/availability_service.cpp:473-479
     // at 98b816d): each peer that could not finish, then each diff.
     for (size_t i = 0; i < hosts.size(); ++i)

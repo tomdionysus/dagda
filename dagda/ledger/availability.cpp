@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <exception>
 #include <iterator>
+#include <optional>
 
 namespace dagda::ledger {
 namespace {
@@ -37,11 +38,19 @@ class Recorded final : public TrieSource {
   Hash256 _root{};
 };
 
+HeldClasses of_stored_kind() { return {.unknown = false, .stored_kind = true, .names = {}}; }
+
+// What `said`, sorted by id, says of `id`; nullptr when it does not name it.
+const HeldClasses* find_classes(const std::vector<ObjectClasses>& said, const ObjectId& id) {
+  const auto at = std::lower_bound(said.begin(), said.end(), id, [](const ObjectClasses& item, const ObjectId& wanted) { return item.id < wanted; });
+  return at != said.end() && at->id == id ? &at->classes : nullptr;
+}
+
 using PeerLists = std::map<dannan::identity::NodeId, std::shared_ptr<const std::vector<ObjectId>>>;
 
 // Calls `each` with how many of the lists name an id, once for each id named: a merge of the
 // sorted lists, so nothing is kept per object.
-void each_count(const PeerLists& lists, const std::function<void()>& pause, const std::function<void(size_t)>& each) {
+void each_count(const PeerLists& lists, const std::function<void()>& pause, const std::function<void(const ObjectId&, size_t)>& each) {
   using Span = std::span<const ObjectId>;
   std::vector<Span> heads;
   for (const auto& [peer, ids] : lists)
@@ -61,37 +70,59 @@ void each_count(const PeerLists& lists, const std::function<void()>& pause, cons
       else
         std::push_heap(heads.begin(), heads.end(), later);
     }
-    each(count);
+    each(id, count);
   }
 }
 
 }  // namespace
 
 CopyCount count_copies(size_t objects, const PeerLacks& lacks, const PeerHolds& holds, size_t hosts, size_t replication, const std::function<void()>& pause) {
-  CopyCount out;
-  out.objects = objects;
-  const size_t wanted = std::min(replication, hosts + 1);
-  if (wanted < 2) return out;
-  const auto note = [&](size_t copies) {
-    out.below += copies < wanted ? 1 : 0;
-    out.last_copy += copies == 1 ? 1 : 0;
-  };
-  // Held here: this copy, and every peer's but those that lack it.
-  each_count(lacks.lacks, pause, [&](size_t lacking) { note(1 + hosts - std::min(hosts, lacking)); });
-  // Lacking here: the peers that hold it, and those that could not say.
-  const size_t silent = hosts - std::min(hosts, holds.holds.size());
-  each_count(holds.holds, pause, [&](size_t holding) { note(holding + silent); });
-  return out;
+  if (std::min(replication, hosts + 1) < 2) return {.objects = objects, .below = 0, .last_copy = 0};
+  return count_copies(objects, lacks, holds, hosts, [replication](const ObjectId&) { return replication; }, pause);
 }
 
 CopyCount count_copies(size_t objects, const PeerLacks& lacks, const PeerHolds& holds, size_t hosts, const std::function<size_t(const ObjectId&)>& wanted,
                        const std::function<void()>& pause) {
-  return count_copies(objects, lacks, holds, hosts, wanted(ObjectId{}), pause);
+  CopyCount out;
+  out.objects = objects;
+  const auto note = [&](const ObjectId& id, size_t copies) {
+    const size_t enough = std::min(wanted(id), hosts + 1);
+    if (enough < 2) return;
+    out.below += copies < enough ? 1 : 0;
+    out.last_copy += copies == 1 ? 1 : 0;
+  };
+  // Held here: this copy, and every peer's but those that lack it.
+  each_count(lacks.lacks, pause, [&](const ObjectId& id, size_t lacking) { note(id, 1 + hosts - std::min(hosts, lacking)); });
+  // Lacking here: the peers that hold it, and those that could not say.
+  const size_t silent = hosts - std::min(hosts, holds.holds.size());
+  each_count(holds.holds, pause, [&](const ObjectId& id, size_t holding) { note(id, holding + silent); });
+  return out;
 }
 
-HeldClasses PeerHolds::classes_of(const ObjectId&) const { return {.unknown = false, .stored_kind = true, .names = {}}; }
+HeldClasses PeerHolds::classes_of(const ObjectId& id) const {
+  if (const auto* said = find_classes(*classes, id)) return *said;
+  return of_stored_kind();
+}
 
-std::vector<ObjectClasses> joined_classes(std::span<const PeerDiff>) { return {}; }
+std::vector<ObjectClasses> joined_classes(std::span<const PeerDiff> peers) {
+  std::vector<ObjectId> named;
+  for (const auto& peer : peers)
+    for (const auto& item : peer.classes) named.push_back(item.id);
+  sort_unique(named);
+  std::vector<ObjectClasses> out;
+  out.reserve(named.size());
+  for (const auto& id : named) {
+    std::optional<HeldClasses> joined;
+    for (const auto& peer : peers) {
+      if (!std::binary_search(peer.holds.begin(), peer.holds.end(), id)) continue;
+      const auto* said = find_classes(peer.classes, id);
+      const auto says = said ? *said : of_stored_kind();
+      joined = joined ? HeldLedger::join(*joined, says) : says;
+    }
+    if (joined) out.push_back({id, std::move(*joined)});
+  }
+  return out;
+}
 
 bool AvailabilitySurvey::is_unavailable(const ObjectId& id) const { return std::binary_search(unavailable.begin(), unavailable.end(), id); }
 
@@ -120,6 +151,7 @@ AvailabilitySurvey survey_by_diff(const std::shared_ptr<const TrieUnion>& mine, 
     Recorded there(*sources[i]);
     std::vector<ObjectId> lacks;
     std::vector<ObjectId> holds;
+    std::vector<ObjectClasses> classes;
     try {
       const auto cost = diff_tries(
           here, there,
@@ -129,6 +161,8 @@ AvailabilitySurvey survey_by_diff(const std::shared_ptr<const TrieUnion>& mine, 
             } else if (!difference.left && difference.right) {
               // Referenced and lacking here, or the peer's own garbage: kept apart below.
               holds.push_back(difference.id);
+              if (std::binary_search(missing_here.begin(), missing_here.end(), difference.id))
+                if (auto said = HeldLedger::classes_of(*difference.right); said != of_stored_kind()) classes.push_back({difference.id, std::move(said)});
             } else if (learn && difference.left && difference.right) {
               const auto ours = HeldLedger::classes_of(*difference.left);
               const auto theirs = HeldLedger::classes_of(*difference.right);
@@ -154,6 +188,8 @@ AvailabilitySurvey survey_by_diff(const std::shared_ptr<const TrieUnion>& mine, 
     // is exactly the referenced ids this node lacks.
     std::sort(holds.begin(), holds.end());
     std::set_intersection(holds.begin(), holds.end(), missing_here.begin(), missing_here.end(), std::back_inserter(peers[i].holds));
+    std::sort(classes.begin(), classes.end(), [](const ObjectClasses& a, const ObjectClasses& b) { return a.id < b.id; });
+    peers[i].classes = std::move(classes);
   }
   sort_unique(held_elsewhere);
   std::set_difference(missing_here.begin(), missing_here.end(), held_elsewhere.begin(), held_elsewhere.end(),
