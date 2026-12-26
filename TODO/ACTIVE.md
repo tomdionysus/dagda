@@ -18,8 +18,8 @@ line, so nothing is paused. "Keep the wait": 0.9.0 still waits for Dannan's shar
 space was declared"; the claims stand, but prove a commit settled, not landed, and LDC accepted that wording; (3) step 7, each part red
 first; (4) the CONTROL compaction mend; (5) the rest of the line in the plan's order: 5 (e) and (f) with `run5cd.sh`, 6, the
 administrators' adapter, 8 to 12. Tell LDC where step 7 waits on Dannan's 4.7 model: nowhere known; only step 12 does.
-**Waited on:** Ilmarinen,
-which Dagda version first created the forge's shard spaces (before 0.5.1, claims may be under a node id).
+Ilmarinen answered: every forge space was made after the 0.5.1 author change (its records; the rehearsal on a copy checks the
+author records). Its condition, that work in flight never counts as settled, added forced test 11e: merges need a hold.
 The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 
 **Answered to Dannan (20:46Z):** step 7 needs neither the served list nor the founding that keeps older nodes out, and no code here

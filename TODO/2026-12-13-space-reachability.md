@@ -71,6 +71,12 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
     - *The rule (LDC accepted it instead of "landed", 2026-12-26):* else 30 days, only where the claim's dot is covered by the clock of every standing head, under an author
       proven the space's own. Settled is what safety needs: no unseen commit of that dot can still name the object. A host that
       stages again claims again under a new dot, or holds; at worst its commit is refused by name, never a dangling reference.
+    - *The gap in "settled": merges.* Commits are serial under the mutation lock, so a covered commit is over. A merge is not: see
+      forced test 11e. Claims older builds left are safe from it, as every node restarts into this build and no merge outlives its
+      process, except one a peer already took, which is then a head and must itself be covered. This build's merges need the hold.
+    - *The forge (Ilmarinen's records, not its stores):* its spaces were first made by a build holding the 0.5.1 author change, the
+      fourth node's when it joined on 2026-12-19/20. So no claim should be under a node id; the rehearsal on a copy checks every
+      space's author record before anything takes the short window.
   - DATA on other nodes is kept by the grace, not by the hold: the shorter wait is for CONTROL only, and only it asks the members.
 - `references()` and `shape()` must agree for the same value; a commit whose value says one and whose leaf reads as the
   other is refused, so that a codec's mistake is found at the write and not by the collector.
@@ -100,6 +106,9 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
     c. a space with a head that has not covered the claim keeps it;
     d. a host staging the object again after the claim gets a new claim or a hold, or its commit is refused by name; never a
        reference to an object that is gone.
+    e. a merge still being made counts as in flight: its claim's number is taken without the mutation lock (`exchange.cpp`
+       `reconcile`, a read's merge), so a commit at the next number can land and cover it before the merge is published. What the
+       merge introduces is held until it is published or given up, whatever the clock covers.
 
 ## Dependants (swept 2026-12-13, read only)
 
