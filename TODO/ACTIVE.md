@@ -45,6 +45,7 @@ no longer usable here and no newer than the committed one; six answers carry it 
 **Next:** `run7g.sh` (made, with its whole-tree tars, on build node C; needs `run7f.exit`; its header holds the counts expected of six red sets and the green) for all of (c); then (d) and test 12.
 **(c)'s docs are done:** `58e8d0aad` on feature/space-references folds the changelog's 0.10.0 section into 0.9.0 and mends upgrade.md, restore.md, objects.md and CONTRIBUTING.md.
 **For step 6 (layout v20):** `dagda/node.cpp`'s startup WARN and two expectations in `node_seams_test.cpp` still say "0.10.0"; change them there, with the changelog's and upgrade.md's v19 lines.
+**Queued since 23:54Z:** two cores on build node C only, for `runbound.sh` (one background wait; its end is the wake-up; then claim and start it with `bash`).
 **build node C's order, one claim of 2 cores each:** runbound (queued behind Dannan's lone-genesis run), run7a, run7b, run7c, run7d, run7e, run7f, run7g, run5cd (which must bring its own CMake lists).
 **Every public call bounded by its caller: a breach, in current work** (the maintainer through LDC, 2026-12-26: "That shouldn't be possible at all. All calls are bounded as per
 the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts the mend. On feature/bounded-calls, red then code:
@@ -95,6 +96,20 @@ Tests, in `ledger_collector_test.cpp`: red on today's code, an object both lists
 `NodeMaintenance.WithACommitBeforeEveryPass...` beside them. The three races keep the object, so they pass on today's code by nature: they are proven red on a broken tree with the gate opened
 and nothing else (`previous` ignored, no generation check, claims taken once), as `broken7c` was. Seams: the public steps (a claim added between `inventory_step` and `control_step`), and
 `held_here`, asked before the generation check, for the head that moves. To raise with LDC: an owner's tombstones still wait for a pass that built nothing, so constant commits keep them.
+**Read for it, and settled (2026-12-26 23:55Z; still nothing written; work in build/wt-spacerefs, clean at `58e8d0aad`):**
+- `PassFacts` gains one flag (a complete earlier inventory to compare with), false by default, so `contract_gates_test.cpp`'s tables over every input stand; new gate cases go beside them.
+- `Collector::inventory_step` takes the ledger's inventory as `previous` before it publishes, only if complete. The union is an `IdLookup` over both; both handles live in the `InventoryStep`. DATA's
+  protected ids take the unmatured retirements of both. The previous stays readable: a published snapshot is never changed while held.
+- `Node::gc_pass_locked` (node.cpp 1167-1200): a rebuilding pass that swept must count as a sweep. `_gates->rebuilt_inventory` then `_gates->swept()` run in that order, and "settled" now requires a pass
+  that built nothing. Read `maintenance_gates.h` first.
+- Red cases in `ledger_collector_test.cpp`, over a `GcBed` whose every pass comes after a commit (generation, known generation and CONTROL epoch each one on, steady and wall time stepped): DATA and CONTROL
+  each go in the third pass, past the grace. The second pass only sees them (`data_seen` holds 1).
+- The races, each for both classes: (1) the second list names the object: kept, its wait begun again; and only the first names it: kept, no sighting taken in that pass; (2) a hook in `held_here` moves
+  `provider.known` on: kept, and gone in the next pass once the list has caught up; (3) the hook retains a claim at the first question: the second, under the mark, finds it.
+- **A changed expectation, by the maintainer's ruling:** Macha's recorded traces (`dagda/test/data/maintenance-traces/*.txt`) hold `control-gate-in-rebuilding-pass shut` for every rebuild; those with a
+  complete list before them may open. Read who compares them (`maintenance_steps_test.cpp` or beside it), change only the lines the ruling reaches, name each in the commit and tell LDC.
+- Comments that say "never used destructively in the pass that built it" to reword: `contract/reachability.h:85`, `contract/horizon.h`, `contract/gates.h`, `ledger/collector.{h,cpp}`, `node.cpp`, L17 in
+  the requirements.
 **Step 7, holds: a commit's tree and the node's own sweeps written, not compiled or run** (feature/space-references, local; decision
 below, "How a hold is made"). Red `329e5fc84`, code `4d4af0b24`: `ledger/holds.{h,cpp}`, `CollectorOptions::held_here`, `for_commit`'s hold;
 five cases: `LedgerHolds.*` (2), `LedgerCollector.AHeldDataObject...` and `AHeldControlObject...`, `HeadsControlNodeStore.ACommitHoldsEachNode...`.
