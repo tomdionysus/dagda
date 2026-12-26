@@ -130,6 +130,18 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
     sessions and presence all carry lifetimes); later-write-wins with the 30-day window suits them. T13 is in step 6.
     Dannan took the corrected starts rule (store.h ed3c64ce: `Start::shown`, no promised length); Dagda's last word
     sent: a claim below the kept range convicts nobody, a member not yet heard counts as heard at the lowest start kept.
+    **Settled:** Dannan took all of it for 4g's sentence on a restore nobody announced (the gap left goes into
+    section 11 beside G2, named, not closed). Nothing for the store; no reply owed. 4g's sentences come to Dagda next.
+  - **State at 15:40Z, 2026-12-26 (resume here):** in the queue for 2 cores (background wait b1q19zkyy; build node C
+    reserved 16:31Z; confirm the grant with claims_list, never by the wait's exit). On the grant, in order: (1) the
+    header's syntax check and its commit (see the next item); (2) step 2's build of `feature/cluster-base` and the
+    suite once; (3) merge `feature/own-reads` (step 2a), then judge and merge down-node-calls, background-share,
+    claim-stripes, space-founding, the suite once at the end. While waiting: step 3's test is being designed
+    (not written): `ClassedObjects::write` at `WriteLevel::one_node` on a node cut off from its peers answers with
+    no refusal, `here` true, `short_of_spread` true, `spread_reached` 1 of the class's `spread`, the other copies
+    owed (4f 3.4: "a merged write always succeeds locally ... falling short is a report"); at `spread` it answers
+    at the deadline with the same report, never a refusal. Ground: `Durability::persisted` and `WriteEvidence`
+    (`store/distributed_store.h:70-173`). Owed to nobody at this moment: LDC has every answer; AthenaSIP is done.
   - **Macha's MA1 point 3 read and written** into Dagda's half ("Found-over: the revert, and what a released
     Dagda does with files it does not know"): 0.5.0 ignores unknown names at the top of the state directory and
     of a marked storage directory; it refuses a layout that is not v19. So the binding and mark files go at those
