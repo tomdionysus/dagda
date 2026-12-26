@@ -16,9 +16,8 @@ announcement waits for fresh yeses.
 **In progress.**
 - **Step 3, write level and evidence: DONE at `523e1b6bd`** (`feature/write-level`, `build/wt-writelevel`), 77 of 77
   named cases; the record is in `COMPLETED.md`. The whole suite is not run on it; it runs once with the merge list.
-- **One run waits for its cores: `/root/dagda-base/run45.sh` on build node C** (<lab address>; the <lab address> address timed out).
-  Queued as `step4` (2 cores, that machine only; reserved at 21:24Z, when Dannan's claim ends). On the grant:
-  `setsid nohup ./run45.sh`, wait for `run45.exit` ("red45 N; red5b N; green5b N; suite N", or where it stopped). Three
+- **Running on build node C since 19:40Z: `/root/dagda-base/run45.sh`** (<lab address>; claim `step4`, 2 cores, until 22:12Z). One
+  background wait reads its end; do not start it again. It was started by: `setsid nohup ./run45.sh`, wait for `run45.exit` ("red45 N; red5b N; green5b N; suite N", or where it stopped). Three
   trees, each built and its named cases run: `red45.tar` (`red-answers-classes` `e8fe55c3e`, build/wt-red45: the tests
   of steps 4 and 5a without their code), `red5b.tar` (`1bbc93f09`: those done, 5b's tests without its code),
   `green5b.tar` (`f2d30698d`: all); then the whole suite once. Logs `<tree>-build.log`, `<tree>-run.log`,
@@ -128,7 +127,9 @@ announcement waits for fresh yeses.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
      a pull asks before it moves bytes.
-6. Steps 6 to 12. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
+6. Steps 6 to 12, in this order: step 6, its administrators' adapter, **step 7 (the maintainer, 2026-12-26: the forge's
+   root fix goes "ahead of 0.2.0", so ahead of all that is not the critical path)**, then 8 to 12. Within step 7 the
+   declaration and the CONTROL references come first: Ilmarinen waits on them. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
    4g's entries 89 to 119 are read (2026-12-26). When the base is on a Dannan carrying `dannan/cluster/reason.h`, replace the
    look-alike `Refusal` and `Absence` by `using`.
    - **Step 7 carries the head spaces' declaration** (`2026-12-13-space-reachability.md`): nothing of it is written on any
@@ -142,6 +143,11 @@ announcement waits for fresh yeses.
    Nor how a host tells a put refused by a removal (`conflict` set, `found->tombstone`) from a stale condition, and that
    a removal not yet received here is seen only after the merge, by a watch and `get_register` (told to LDC for
    AthenaSIP, 2026-12-26).
+   **Seven host questions on contract 10** (Ath 4, Lugh 1, Mimir 2; copied to `build/scratch/to-dagda-1945.txt`; none
+   blocks): answer them with the header's fourth revision, from the design and the code, not from memory. An old handle after a
+   rebind; a wait for the spread of written objects by id; what a read with no copy in reach waits for; whether a writer is
+   finished, and its highest number; the late and out-of-bounds marks on each version of a key; the brought value's
+   ballot; the order of formations across two foundings.
 8. **Repair still to do** (Macha's ask, 2026-12-26; for 0.9.0, after the critical path; LDC has no objection).
    `RepairDiagnostics` has only counts since start, so slow repair looks like stuck repair. Wanted: objects and bytes
    still to send or fetch as the latest walk found them, less what landed since, with when that walk ended and whether a
@@ -1559,6 +1565,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   host says so (the same revision).** Reason: a host whose space is not a register map cannot choose key by key, and
   nothing may be merged blind.
 
+- **Removing an administrator or a token also writes an ordinary record that its setting is stopped** (4g's entry 135, 3.8;
+  LDC, 2026-12-26), in the same change, keyed by kind and name or hash, with no founding id; a node reads it before its
+  own setting grants anything. For Dagda's adapter: one commit carries both keys. It also withdraws the ask for a
+  removal marker on a key never written.
 - **The administrators' store adapter has five takers** (LDC, 2026-12-26: Lir, Kvasir, Mimir, Ilmarinen, Manannan), so
   it is built after step 6: one record per administrator under a random id, with room for a removal marker.
   Break-glass stays local to each node and outside it.
