@@ -40,10 +40,7 @@ class DAGDA_EXPORT OperationHold {
   /// Holds `ids` too: called before each is put or fetched, so none goes in between. Returns those a
   /// delete had marked already: put or fetch them again without asking whether they are here. Waits on the
   /// state device, as ledger::Hold::add does. Never once the node has stopped; ending the hold then is safe.
-  std::vector<ObjectId> add(std::span<const ObjectId> ids) {
-    (void)ids;
-    return {};
-  }
+  std::vector<ObjectId> add(std::span<const ObjectId> ids) { return _ids.add(ids); }
 
  private:
   HeadHold _head;
