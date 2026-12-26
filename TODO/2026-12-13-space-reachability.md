@@ -65,7 +65,17 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
     mutation on such a head meets the same refusal.
   - Red tests go in a new `dagda/test/heads_declaration_test.cpp` over `SpaceBed`: the neutral head's note "declared" is the flag, and the
     top bit of `NeutralItem::weight` marks an item that cannot say all.
-  - A register space says true by construction and keeps `RegisterReachability`; the new provider takes every other declared space.
+  - **One provider, not two** (settled from the code, 2026-12-26, in place of "the new provider takes every other declared space"):
+    `RegisterReachability` takes declared spaces beside the register spaces. The stamp, the release head, the lowest clock across spaces and
+    the kept author proofs are the same for both, and two providers would each have to withhold what the other lists. Only two
+    things differ: what a head names (a register map, or the space's tree by its shape) and what proves a peer's author. A space
+    counts as declared while every usable head says so and none holds a value that cannot say all; until then its authors stay
+    withheld, as every tree space's are today (`listed_elsewhere`).
+  - **A peer's author in a declared space.** A register names the node that wrote it, which proves the author is no node's id; a value
+    of an owner's own does not, so nothing in its commits proves a peer's author and the peer's garbage would wait for ever. Each member's
+    answer (the one asked before a sooner removal) also says which authors of the space are its own, from its author records; that is
+    kept with the proofs. Until the answer exists only this node's own claims are released, which is safe and not enough: a
+    test of its own, red first, two nodes, the peer's replaced object goes.
 - **A value may say that it cannot name everything.** `TreeRecordShape` gains, last, `bool says_all = true` (2026-12-26, in place of
   `TreeValues::says_all(value)`: Dagda holds only the untyped shape, and the answer must come from the stored bytes). Turning
   the head on is refused, naming the first such key. After it is on, a commit that writes such a value is refused; one that
