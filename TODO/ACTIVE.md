@@ -23,9 +23,8 @@ tag, bump or announcement still waits for fresh yeses.
   copied to `/root/dagda-base/src`; not yet compiled. The claim was released when the build stopped. **Dagda waits
   in the queue for 2 cores on build node C** (background task b1ajdh6ll, `claim-board wait build node C --only`; its
   exit 0 is not a grant: check `claims_list`). No test has run.
-- **A report to LDC is owed: two sends at about 16:15Z timed out, delivery unconfirmed** (the fault and its mend;
-  the header's new names; Dannan's taking of both sentences). Send it again with the next result; do not assume it
-  arrived.
+- LDC has the report (delivered about 16:55Z after two timed-out sends): the base's fault and mend, the header's
+  new names, the 4g check's three objections, Dannan's taking of both sentences. No reply yet.
 - The header's second revision is WRITTEN in `build/wt-contract` (`dagda/context_v10.h`, 114 lines added, formatted,
   NOT committed, never compiled): the ten items of this revision (item 8 is step 6's). New names: `LateKey`,
   `LateKeys`, `KeptAsWritten`, `HandoverSide`, `ObjectLocal`; `LateDataPort::keys` and `keep_as_written`;
@@ -45,6 +44,21 @@ tag, bump or announcement still waits for fresh yeses.
   `options(replication, write_copies, limit)` and `hold(type, gate)` are local to
   `store_distributed_store_test.cpp` (lines 57 and 67) and are copied, not shared; `on_strand` is local to
   `context_test.cpp` (77).
+- Step 3's test file, facts read and good to write from (nothing written yet):
+  `dagda/test/context_classed_objects_test.cpp`, namespace `dagda::v10`, anonymous; includes
+  `dagda/classed_objects.h`, `dagda/store/messages.h` (`store::message::put_object`),
+  `dagda/test/fixtures/cluster.h`, `dagda/test/fixtures/store.h` (`test::pattern(size, salt)`, `test::numbered(n)`,
+  `test::wait_until`), `dannan/test/fixtures/gate.h` (`Gate::enter_and_wait`, `wait_for_entries(n)`, `open`;
+  `GateOpener opener(gate)`). Built as `ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1,
+  classes, [n](const ObjectClass&) { return n; })`; "another domain" is `domain::node_local_domain(a.id())`, its
+  name `domain::to_string(id)`. The write's deadline is `how.options.deadline` (WriteOptions has one), a
+  non-positive one throws. The class's copies are not yet the store's replication (that is step 5): a test cluster
+  sets `options.store.replication` to the class's copies. To let one peer's put through and hold the rest, one
+  shared counter in the interpose on every peer (the first `put_object` passes, later ones wait at the gate).
+  `ReadResult`: `object` (ObjectData, `->bytes`), `source`, `answer` (`FetchAnswer::ok|not_found|try_later`), `end`,
+  `given_up`. `ReplicaEvidence`: `node`, `state` (`ReplicaState::acknowledged|pending|refused`), `in_set`, `why`.
+  `dagda/test/CMakeLists.txt` lists test files one a line in `add_executable(dagda_tests ...)` (add after
+  `context_after_stop_test.cpp`); the library's source list is in `dagda/CMakeLists.txt` (not yet read).
 - The header check's `tu.cpp` now names every new type and is on build node C beside the revised header
   (`/root/dagda-contract`; local copy `build/scratch/tu.cpp`).
 - Draft 4g: Dagda's check is DONE and SENT to Dannan (2026-12-26, about 16:50Z; the whole of it in
