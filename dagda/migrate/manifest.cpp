@@ -1335,8 +1335,13 @@ void Pass::read_ledgers(ManifestFile& file) {
       if (std::filesystem::exists(dir / marker, ec)) file.item(bytes_of(marker), read_file(dir / marker));
     category("held " + name + " markers", file.end());
   }
-  for (const auto* name : {"ledger-control", "ledger-data"})
-    read_trie(file, std::string("5\x01") + name, std::string("claims retention/") + name, SectionKind::claims, _state / "retention" / name);
+  // Those of claims that name their space are only in a state written since claims did.
+  for (const std::string name : {"ledger-control", "ledger-data"}) {
+    read_trie(file, "5\x01" + name, "claims retention/" + name, SectionKind::claims, _state / "retention" / name);
+    const auto named = name + "-named";
+    if (std::filesystem::exists(_state / "retention" / named, ec))
+      read_trie(file, "5\x01" + named, "claims retention/" + named, SectionKind::named_claims, _state / "retention" / named);
+  }
   read_claim_frames(file);
   read_trie(file,
             "6\x01"

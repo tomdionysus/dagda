@@ -42,6 +42,7 @@ std::string key_text(SectionKind kind, const Bytes& key) {
     case SectionKind::removed:
     case SectionKind::held:
     case SectionKind::claims:
+    case SectionKind::named_claims:
     case SectionKind::counts:
     case SectionKind::sightings:
       return hex(key);
@@ -85,19 +86,66 @@ std::string claim_text(const Bytes& value) {
   }
 }
 
-// What a claims journal frame says: its op, class, dot and how many ids.
+std::string kind_text(contract::ClaimKind kind) {
+  return kind == contract::ClaimKind::commit ? "commit" : kind == contract::ClaimKind::put ? "put" : "kind " + std::to_string(static_cast<int>(kind));
+}
+
+// The claims one named record keeps, each by its object, its space and its author.
+std::string named_claims_text(const Bytes& key, const Bytes& value) {
+  try {
+    ledger::ObjectId at;
+    if (key.size() != at.bytes.size()) throw dannan::net::DecodeError("a named claims key of the wrong size");
+    std::copy(key.begin(), key.end(), at.bytes.begin());
+    std::string out;
+    for (const auto& [id, claim] : ledger::retention_format::decode_named(at, value)) {
+      if (!out.empty()) out += "; ";
+      out += "object " + store::to_string(id) + " space " + hex(claim.space.bytes) + " " + kind_text(claim.kind) + " by " +
+             dannan::identity::to_string(claim.author) + " claimed " + std::to_string(claim.claimed) + " released " + std::to_string(claim.released);
+    }
+    return out;
+  } catch (const std::exception&) {
+    return "undecodable " + hex(value) + " at " + hex(key);
+  }
+}
+
+std::string op_text(uint8_t op) {
+  switch (op) {
+    case ledger::retention_format::op_add:
+      return "add";
+    case ledger::retention_format::op_release:
+      return "release";
+    case ledger::retention_format::op_prune:
+      return "prune";
+    case ledger::retention_format::op_put_again:
+      return "put again";
+    case ledger::retention_format::op_claim_named:
+      return "named claim";
+    case ledger::retention_format::op_release_named:
+      return "named release";
+    default:
+      return "operation " + std::to_string(op);
+  }
+}
+
+// What a claims journal frame says: its op, class, dot and how many bytes.
 std::string frame_text(const Bytes& value) {
   try {
     dannan::net::Reader reader(value);
     const auto op = reader.u8();
     const auto klass = reader.u8();
-    std::string out = std::string(op == ledger::retention_format::op_add       ? "add"
-                                  : op == ledger::retention_format::op_release ? "release"
-                                                                               : "prune") +
-                      " class " + std::to_string(klass);
+    std::string out = op_text(op) + " class " + std::to_string(klass);
     if (op == ledger::retention_format::op_add) {
       const auto origin = reader.fixed<16>();
       out += " dot " + hex(origin) + ":" + std::to_string(reader.u64());
+    } else if (op == ledger::retention_format::op_put_again) {
+      out += " at " + std::to_string(reader.u64());
+    } else if (op == ledger::retention_format::op_claim_named) {
+      const auto space = reader.fixed<32>();
+      const auto kind = static_cast<contract::ClaimKind>(reader.u8());
+      const auto author = reader.fixed<16>();
+      out += " space " + hex(space) + " " + kind_text(kind) + " dot " + hex(author) + ":" + std::to_string(reader.u64());
+    } else if (op == ledger::retention_format::op_release_named) {
+      out += " space " + hex(reader.fixed<32>());
     }
     return out + " (" + std::to_string(value.size()) + " bytes)";
   } catch (const std::exception&) {
@@ -324,6 +372,9 @@ class Comparison {
       case SectionKind::claims:
         difference(category, "claim on " + name + " is lost: " + claim_text(item.value));
         break;
+      case SectionKind::named_claims:
+        difference(category, "named claim is lost: " + named_claims_text(item.key, item.value));
+        break;
       case SectionKind::claim_frames:
         difference(category, name + " is lost: " + frame_text(item.value));
         break;
@@ -372,6 +423,9 @@ class Comparison {
         break;
       case SectionKind::claims:
         difference(category, "claim on " + name + " is new: " + claim_text(item.value));
+        break;
+      case SectionKind::named_claims:
+        difference(category, "named claim is new: " + named_claims_text(item.key, item.value));
         break;
       case SectionKind::claim_frames:
         difference(category, name + " is new: " + frame_text(item.value));
@@ -498,6 +552,10 @@ class Comparison {
         break;
       case SectionKind::claims:
         if (a.value != b.value) difference(category, "claim on " + name + " changed from " + claim_text(a.value) + " to " + claim_text(b.value));
+        break;
+      case SectionKind::named_claims:
+        if (a.value != b.value)
+          difference(category, "named claim changed from " + named_claims_text(a.key, a.value) + " to " + named_claims_text(b.key, b.value));
         break;
       case SectionKind::claim_frames:
         if (a.value != b.value) difference(category, name + " changed from " + frame_text(a.value) + " to " + frame_text(b.value));

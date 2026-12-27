@@ -33,6 +33,8 @@ Changed:
   ledger's own (`retention/ledger-data-named`, `retention/ledger-control-named`) and two more journal operations. The
   marker `retention/ledger` now says "2": an older ledger is brought up at its first open, its claims read as claims with
   no space, and an older Dagda does not read the result. A ledger with a trie missing is refused, never read as empty.
+  `dagda-migrate` moves, writes down and compares them with the rest. `--reverse` refuses by name, before its first
+  write, a state that holds such a claim or the time an object was put again: layout v18 has no place for either.
 - **The count of disks online is the count now.** A disk that failed stayed in `StoragePool::online_backends()` until the
   pool's next look at its disks, so the readiness report and what a node tells its peers of its store said it was still
   there. The count now moves with the disk.

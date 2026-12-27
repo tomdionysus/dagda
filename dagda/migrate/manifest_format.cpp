@@ -309,7 +309,7 @@ std::optional<Record> ManifestReader::next() {
         record.begin.order = reader.string();
         record.begin.display = reader.string();
         record.begin.kind = static_cast<SectionKind>(reader.u8());
-        if (record.begin.kind < SectionKind::loose || record.begin.kind > SectionKind::not_checked) throw DecodeError("a section of an unknown kind");
+        if (record.begin.kind < SectionKind::loose || record.begin.kind > SectionKind::named_claims) throw DecodeError("a section of an unknown kind");
         record.begin.not_checked = reader.string();
         break;
       case RecordType::item:

@@ -16,9 +16,11 @@
 #include <chrono>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
+#include <span>
 #include <sstream>
 
 #include "dagda/ledger/object_trie.h"
@@ -324,6 +326,8 @@ std::vector<std::filesystem::path> known_ledgers_dirs(const std::filesystem::pat
   holding(ledger / "referenced" / "nodes");
   holding(state / "retention" / "ledger-data");
   holding(state / "retention" / "ledger-control");
+  holding(state / "retention" / "ledger-data-named");
+  holding(state / "retention" / "ledger-control-named");
   if (std::filesystem::is_directory(ledger, ec)) {
     for (const auto& entry : std::filesystem::directory_iterator(ledger, ec))
       if (entry.is_directory() && entry.path().filename().string().starts_with("data-")) dirs.push_back(entry.path());
@@ -339,11 +343,54 @@ void check_retention(const std::filesystem::path& state, const domain::StorageKe
   if (ledger::retention_holds_unmoved_checkpoint(root))
     throw MigrationRefused("retention claims at " + root.string() +
                            " are in a checkpoint from before the claims ledger (claims.meta or claims.current), which Dagda does not read");
-  for (const auto* name : {"ledger-data", "ledger-control"}) {
+  for (const auto* name : {"ledger-data", "ledger-control", "ledger-data-named", "ledger-control-named"}) {
     const auto dir = root / name;
     if (!std::filesystem::exists(dir, ec)) continue;
     if (ledger::ObjectTrie::probe(dir, to).has_value() || ledger::ObjectTrie::probe(dir, from).has_value())
       throw MigrationRefused("retention claims at " + root.string() + " hold claims but no ledger marker; Dagda will not rebuild them empty");
+  }
+}
+
+// What layout v18 has no place for, refused while nothing has been written: its reader would not look
+// where the claims that name their space are, and would let their objects go; and it refuses the whole
+// ledger for an object's put again time. `keys` are those a ledger may be under part way back.
+void refuse_what_v18_cannot_hold(const std::filesystem::path& state, const std::vector<const domain::StorageKey*>& keys) {
+  const auto root = state / "retention";
+  const auto refuse = [&](const std::string& what) {
+    throw MigrationRefused("retention claims at " + root.string() + " hold " + what + ", which layout v18 has no place for: this state does not go back");
+  };
+  const std::string named = "claims that name their space";
+  const std::string put_again = "when an object was put again";
+  std::error_code ec;
+  const auto walk = [&](const char* name, const std::function<void(std::span<const uint8_t>)>& visit) {
+    const auto dir = root / name;
+    if (!std::filesystem::exists(dir, ec)) return;
+    for (const auto* key : keys) {
+      if (ledger::ObjectTrie::probe(dir, *key) != std::optional<bool>(true)) continue;
+      (void)ledger::ObjectTrie::read_only(dir, *key, [&](const ObjectId&, std::span<const uint8_t> value) { visit(value); });
+      return;
+    }
+  };
+  for (const auto* name : {"ledger-data-named", "ledger-control-named"}) walk(name, [&](std::span<const uint8_t>) { refuse(named); });
+  for (const auto* name : {"ledger-data", "ledger-control"})
+    walk(name, [&](std::span<const uint8_t> value) {
+      if (ledger::retention_format::decode_state(value).put_again_ms) refuse(put_again);
+    });
+  const auto journal = root / "claims.log";
+  if (!std::filesystem::exists(journal, ec)) return;
+  for (const auto* key : keys) {
+    if (ledger::SealedJournal::probe(journal, *key, ledger::retention_format::journal_aad, max_read_frame) != std::optional<bool>(true)) continue;
+    // What a visit throws ends the walk unsaid, so it notes what it met.
+    bool names = false;
+    bool again = false;
+    (void)ledger::SealedJournal::read_only(journal, *key, ledger::retention_format::journal_aad, max_read_frame, [&](std::span<const uint8_t> frame) {
+      const auto op = frame.empty() ? uint8_t{0} : frame[0];
+      names = names || op == ledger::retention_format::op_claim_named || op == ledger::retention_format::op_release_named;
+      again = again || op == ledger::retention_format::op_put_again;
+    });
+    if (names) refuse(named);
+    if (again) refuse(put_again);
+    return;
   }
 }
 
@@ -770,6 +817,8 @@ KnownLedgers known_ledgers(const std::filesystem::path& state) {
   keep(out.tries, ledger / "referenced" / "nodes");
   keep(out.tries, retention / "ledger-data");
   keep(out.tries, retention / "ledger-control");
+  keep(out.tries, retention / "ledger-data-named");
+  keep(out.tries, retention / "ledger-control-named");
   keep(out.journals, retention / "claims.log");
   keep(out.sightings, retention / "unreferenced-data.bin");
   keep(out.sightings, retention / "unreferenced-control.bin");
@@ -1374,6 +1423,7 @@ MigrationReport migrate_state_back(const std::filesystem::path& state, const std
     if (have_control) migrate_objects(control, *domain_key, deriver, v19, scratch, proved, probe);
     if (have_cache) migrate_objects(options.cache, *domain_key, deriver, v19, scratch, proved, probe);
     migrate_ledgers(state, node_local, domain_key, scratch, quiet);
+    refuse_what_v18_cannot_hold(state, {node_local.get(), domain_key.get()});
     quiet.cache = options.cache;
     quiet.space_name = options.space_name;
     migrate_heads_metadata(state, *domain_key, *node_local, quiet, scratch, true);

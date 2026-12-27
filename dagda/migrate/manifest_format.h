@@ -55,6 +55,7 @@ enum class SectionKind : uint8_t {
   other = 13,
   metadata = 14,
   not_checked = 15,
+  named_claims = 16,
 };
 
 // A sealed record's state, in the manifest: the layout that opened it, or why

@@ -163,6 +163,7 @@ by category:
 | retention marker | `retention/ledger` | `retention/ledger is lost` |
 | held | Every record of `ledger/control` and `ledger/data-*`, read as a store would with the journal applied; `seeded`, `verify-next` | `object <id> is no longer held` |
 | claims and dots | Every record of `retention/ledger-{data,control}`, decoded; every frame of `retention/claims.log`, whole | `claim on <id> changed from adds {...} removed {...} to ...`, `frame 3 is lost: add class 0 dot ...` |
+| claims that name their space | Every record of `retention/ledger-{data,control}-named`, where the state has them, decoded | `named claim is lost: object <id> space <hash> commit by <author> claimed 11 released 0` |
 | reference counts | Every count in `ledger/referenced/{extents,nodes}`; `state` (root and totals) | `count of <id> changed from 2 to 3` |
 | sightings | Every first sighting of each table, in the clear before and sealed after | `sighting of <id> changed from A to B` |
 | other files | Every other regular file under the state and each store, by size and SHA-256, so nothing is left out for not being known | `file availability/last-survey.bin has changed` |
@@ -270,7 +271,12 @@ instead of finished. From its first write to its last the state's marker says it
 is on its way back: the store and a forward run refuse it, since part of it is
 each layout, and running `--reverse` again finishes it. Only Macha's domain goes back. Objects and markers come
 back byte for byte as Macha wrote them; a ledger holds what it held, sealed under
-a fresh nonce. What Dagda wrote while the node ran v19 goes back with the rest.
+a fresh nonce. What Dagda wrote while the node ran v19 goes back with the rest,
+but for two things layout v18 has no place for: a claim that names its space,
+standing or released and remembered, and the time an object was put again. Macha
+would not see the first, and would collect what it keeps; for the second it would
+not open the ledger. A state that holds either is refused by name before the
+first write, and goes back only as the copy made before it moved forward.
 
 ## The metadata
 
