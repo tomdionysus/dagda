@@ -647,6 +647,11 @@ TEST_F(LedgerRetention, AnUnmovedLegacyCheckpointIsRefusedAndAMovedOneRemoved) {
 
   const auto state = t.path() / "moved";
   const auto root = state / "retention";
+  // The move left its two tries, from before claims named a space: a marker without them is refused.
+  {
+    const auto made = open_store(files(), state);
+  }
+  for (const char* later : {"ledger-data-named", "ledger-control-named", "claims.log"}) std::filesystem::remove_all(root / later);
   write_shard_checkpoint(root, data_ids, a);
   journal_after(root);
   std::ofstream(root / "ledger") << "1\n";
