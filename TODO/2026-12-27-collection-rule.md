@@ -431,7 +431,7 @@ member is still paid, passes before the code, since today's drain is plain, and 
 Decided while writing it: a number closed at one member does not end the pass, the other members are still given the claim before the debt turns plain; an offer that any peer answered `put_closed` owes all its copies plainly;
 a replica whose barrier is still to be asked for is not refused by a closed number, since its claim was made; a member's probe answers "lacks" for a closed number, and the put that follows is what names it closed.
 
-**The hold fills the claim (designed 19:35Z, nothing written; the next slice of stage 2).**
+**The hold fills the claim (designed 19:20Z, nothing written; the next slice of stage 2).**
 - `OperationHold::claim()` gives the whole `contract::PutClaim`: the space of its view, and `number()`. The store keeps taking the claim alone (`WriteOptions::claim`, `offer_control`'s last argument) and knows nothing of holds: the context is where the two meet.
 - `context.h` gains forms that take the writer's hold: `Objects::write` (both), `Control::put`, `Control::offer` (all but the deprecated one). Each adds the ids to the hold first, then takes the claim, then puts. The forms without a hold stay as they are at version 9 and are refused
   `no_space_named` at version 10, where `ClassedWrite::hold` and `grace_only` say the same two things (`context_v10.h`, fifth revision). A caller that gives a hold and a claim of its own is refused with `std::invalid_argument`.
