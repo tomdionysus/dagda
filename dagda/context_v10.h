@@ -19,9 +19,8 @@
 #include "dagda/context.h"
 
 // Version 10 of the contract, declared before it is served: what the cluster design
-// (draft 4f, 2026-12-26) asks of the store for its stable parts. Fourth revision: no
-// call without its caller's deadline, one deadline a call, and what a decided hand-over, a
-// loss and a write out of the clock's bound look like. A hosted system
+// (draft 4f, 2026-12-26) asks of the store for its stable parts. Fifth revision: a put
+// says which space it is for, or that it is kept for the grace only. A hosted system
 // writes its fakes against these declarations now; each noun is turned on by a step
 // of the build and reported as it lands, and context_version moves to 10 when the
 // last of them is served. Until then nothing here is implemented, and a name may
@@ -36,9 +35,15 @@
 // none are gone, so it does not serve a host built against an earlier version.
 //
 // A running reader or writer holds what it uses with Context::Heads::hold, on any space
-// opened here (DomainSpaces::open) as on one opened through the context. A writer adds each
-// object to its hold before it writes it, whichever noun writes it, and hands the hold to
-// the commit that names it.
+// opened here (DomainSpaces::open) as on one opened through the context.
+//
+// Every put is for a space. It is made under the writer's hold, which is one space's, and that
+// is how it names it: the put adds the object to the hold before it writes, and leaves on each
+// holder a claim of that space, which stands until the commit given the hold has reached that
+// holder or the hold is dropped without one. The writer hands the hold to the commit that names
+// what was put. A put with no hold is refused `no_space_named`; bytes no space is to name are
+// put with `grace_only`, which the evidence repeats. The writes and CONTROL puts of context.h
+// take the same two in version 10 and are refused alike.
 //
 // A refusal is by name. The names are the design's (section 5) and their one list is
 // Dannan's: `dannan::cluster::Reason`, `Refusal`, `Absence` and `Marks`, in
@@ -52,6 +57,10 @@
 // `read_again` in the results of context.h (RegisterRead and the others that carry it). It is no
 // fault and never "not found": the host reads again at the current head. A result here that
 // carries such a result carries its `read_again` too.
+namespace dagda::heads {
+class OperationHold;
+}  // namespace dagda::heads
+
 namespace dagda::v10 {
 
 /// The contract version these declarations become.
@@ -148,14 +157,26 @@ struct DAGDA_EXPORT ClassedWrite {
   /// At `spread`, the copies this write seeks; nought, the class's spread. Never above the class's
   /// copies: a greater count seeks them all. A majority of the copies is copies / 2 + 1.
   uint32_t spread = 0;
+  /// The writer's hold, from Context::Heads::hold on the space whose commit is to name the object: the
+  /// object is added to it before anything is written, and every holder keeps its copy for that space
+  /// until the commit given this hold reaches it, or the last share of the hold goes with no commit. One hold
+  /// serves every put of one commit. None, and not `grace_only`: refused `no_space_named`.
+  std::shared_ptr<heads::OperationHold> hold;
+  /// No space is to name the object: it is kept for the grace from its last put and may then go. Said on
+  /// purpose, never a default. With `hold` too, the write throws std::invalid_argument.
+  bool grace_only = false;
   WriteOptions options;  ///< Deadline, which must be positive, frame, cancellation and scope.
 };
 
 /// What a write reached, beside WriteEvidence.
 struct DAGDA_EXPORT SpreadEvidence {
-  Refusal refused;           ///< Set only when the write could not happen at all, never for a shortfall.
+  /// Set only when the write could not happen at all, never for a shortfall: `no_space_named` for one
+  /// with neither a hold nor `grace_only`.
+  Refusal refused;
   WriteEvidence write;       ///< Each node's part, as before.
   std::string object_class;  ///< The class it was written under.
+  /// Written with ClassedWrite::grace_only: nothing keeps these copies past the grace.
+  bool grace_only = false;
   /// The members that may hold the class when the write was made, in reach or not: the agreed list's,
   /// by the class's capability. One on a node that is its cluster's only member.
   uint32_t members = 0;
@@ -493,7 +514,9 @@ class DAGDA_EXPORT ClassedObjects {
  public:
   /// Destroying it cancels nothing in flight.
   virtual ~ClassedObjects() = default;
-  /// Writes an object of a class, by `how.options.deadline`. Never refused for a shortfall of copies. Thread-safe.
+  /// Writes an object of a class, by `how.options.deadline`, for the space `how.hold` is on or for the grace
+  /// only. Never refused for a shortfall of copies. Puts under one hold are begun one at a time, as its
+  /// single owner adds to it; otherwise thread-safe.
   virtual void write(const domain::DomainId& domain, store::Bytes data, ClassedWrite how, boost::asio::any_io_executor executor,
                      std::function<void(SpreadEvidence)> done) = 0;
   /// Reads an object: one of the four answers of ObjectRead. Waits on the members that may hold it, to
