@@ -36,6 +36,14 @@ Changed:
   `dagda-migrate` moves, writes down and compares them with the rest. `--reverse` refuses by name, before its first
   write, a state that holds such a claim, the time an object was put again, or put numbers: layout v18 has no place
   for them.
+- **What is put under a writer's hold is claimed for it, everywhere it is counted.** `Objects::write`, `Control::put` and
+  `Control::offer` have forms that take the hold of `Heads::hold`. The object is the hold's before the call returns, and
+  every holder counted in the evidence has claimed it, for the hold's space and number, before it stored the bytes. A
+  holder that has seen the number closed says so by name (`put_closed`): put again under a new hold. Where no number can
+  be given nothing is sent, and the evidence says why (`ControlOffer::why` for an offer). Taking the hold and its number
+  waits on the state device on the caller's thread, inside the deadline. A write that names both a hold and
+  `WriteOptions::claim` throws. One hold now serves several threads (`heads::OperationHold::add`). The forms without a
+  hold are as they were.
 - **The count of disks online is the count now.** A disk that failed stayed in `StoragePool::online_backends()` until the
   pool's next look at its disks, so the readiness report and what a node tells its peers of its store said it was still
   there. The count now moves with the disk.

@@ -53,7 +53,10 @@ class DAGDA_EXPORT OperationHold {
   /// Holds `ids` too: called before each is put or fetched, so none goes in between. Returns those a
   /// delete had marked already: put or fetch them again without asking whether they are here. Waits on the
   /// state device, as ledger::Hold::add does. Never once the node has stopped; ending the hold then is safe.
-  std::vector<ObjectId> add(std::span<const ObjectId> ids) DANNAN_EXCLUDES(_ids_mutex) { return _ids.add(ids); }
+  std::vector<ObjectId> add(std::span<const ObjectId> ids) DANNAN_EXCLUDES(_ids_mutex) {
+    dannan::contract::Lock lock(_ids_mutex);
+    return _ids.add(ids);
+  }
 
   /// The number every put under this hold is claimed under, the same for all of them; the first to ask
   /// opens it, and it closes when the last share goes. The first waits on the state device, and throws what

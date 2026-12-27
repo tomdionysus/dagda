@@ -153,7 +153,7 @@ HeldPut held_put(Node& node, heads::OperationHold& hold, std::span<const ObjectI
   HeldPut out;
   try {
     (void)hold.add(ids);
-    out.claim.emplace();
+    out.claim = hold.claim();
   } catch (const std::exception& e) {
     out.why = std::string("no put number could be given: ") + e.what();
     return out;
@@ -166,7 +166,9 @@ HeldPut held_put(Node& node, heads::OperationHold& hold, std::span<const ObjectI
   return out;
 }
 
-void check_no_claim(const WriteOptions& options) { (void)options; }
+void check_no_claim(const WriteOptions& options) {
+  if (options.claim) throw std::invalid_argument("a write under a hold is claimed by the hold: options.claim must be empty");
+}
 
 // Runs `job` on the spaces' thread and answers `done` with its result on `executor`,
 // never inline, or at `deadline` with `late`, whichever is first. Nothing starts for a
@@ -383,6 +385,7 @@ void Context::Objects::write(heads::OperationHold& hold, const ObjectId& id, sto
           refuse(executor, std::move(done), unsent_write(_node, id, ack_level, deferred, held.why));
           return;
         }
+        options.claim = held.claim;
         options.deadline = held.left;
         _node.store().write(id, std::move(data), std::move(options), executor, std::move(done));
       }))
@@ -395,6 +398,7 @@ WriteEvidence Context::Objects::write(heads::OperationHold& hold, const ObjectId
   return NodeAlive::answer(_node, lost_write(id, options.ack_level, options.deferred), [&] {
     const auto held = held_put(_node, hold, {&id, 1}, options.deadline);
     if (!held.claim) return unsent_write(_node, id, options.ack_level, options.deferred, held.why);
+    options.claim = held.claim;
     options.deadline = held.left;
     return _node.store().write(id, data, std::move(options));
   });
@@ -1571,8 +1575,7 @@ ControlPut Context::Control::put(heads::OperationHold& hold, const ObjectId& id,
       out.why = held.why;
       return out;
     }
-    (void)end;
-    switch (store::PutClaimed::stands) {
+    switch (store::claim_put(_node.data().claim_locks(), _node.claims(), contract::RetentionClass::control, id, *held.claim, time, end)) {
       case store::PutClaimed::stands:
         break;
       case store::PutClaimed::closed:
@@ -1635,7 +1638,7 @@ void Context::Control::offer(heads::OperationHold& hold, const std::vector<Objec
           refuse(executor, std::move(done), std::move(none));
           return;
         }
-        _node.store().offer_control(ids, held.left, executor, std::move(done));
+        _node.store().offer_control(ids, held.left, executor, std::move(done), held.claim);
       }))
     refuse(executor, std::move(done), stopping_answer<store::ControlOffer>());
 }
