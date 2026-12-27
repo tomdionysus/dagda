@@ -86,7 +86,10 @@ build node C, to start when `run45b.exit` is there (red 3 of 3, then green with 
 headers: `control` last in `TreeReferences` and `TreeRecordShape`, `TreeNodeChild::named`, the census counting both. A codec whose two
 answers differ on CONTROL is refused by `Tree::encode_record`, naming the key; a difference in DATA is not, as hosts may have one.
 Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
-**STOPPED 2026-12-27, about 00:15Z: the collection rule is designed again before anything more is written.** The maintainer through LDC, on
+**GO, 2026-12-27 (the maintainer through LDC, about 02:05Z): "Use the new design" and "Accept, shown to operator".** The collection rule may be written, in the landing order, every test red first:
+(1) the renewals (A1 to A3, B1); (2) claims that name their space, the holder's question, the put's claim (layout v20); (3) the rule (C, E, F), and in that same change the two-list compare
+of `9bdf17d1f`/`130444f82` and the node-wide stop go. `run7h.sh` tests the replaced rule and is not run. Nothing is compiled before runbound's result. What follows is how it got here.
+**Stopped 2026-12-27, about 00:15Z, and since ruled on: the collection rule was designed again before anything more was written.** The maintainer through LDC, on
 "Two lists agree": "discuss with it before it writes something crap". Nothing more goes on feature/space-references for the rule, test 12's
 collection is not built on `130444f82`, and `run7h.sh` is NOT run, until LDC and Dagda agree the design and the maintainer has it in plain words.
 Owed to LDC, as text: (a) answers to its five points and to its proposal that a write which finds its bytes held freshens them; (b) a design note (each guard and
@@ -96,7 +99,7 @@ pass among them); (c) what changes from `130444f82`. Other work goes on: bounded
 Draft 1 of all three is `2026-12-27-collection-rule.md`, sent to LDC 2026-12-27; its review is awaited. It finds that `130444f82` still frees nothing when
 a head moves in every pass, and that an earlier list from before a founding or a roster change counts today.
 Sent after it, 2026-12-27: a claim whose author is not proven a space's own is never released by the collector (clock zero), so the P0 closes only with
-step 6's space in the claim beside this rule; and tombstones reach only a host with its own provider. LDC accepted draft 1's direction with seven points; **draft 2 (the changed parts, in the same note) answers them; LDC accepted it with conditions at about 00:33Z (Decisions), and it waits on the maintainer**. `runbound.sh` is running on build node C since 00:27Z.
+step 6's space in the claim beside this rule; and tombstones reach only a host with its own provider. LDC accepted draft 1's direction with seven points; **draft 2 (the changed parts, in the same note) answers them; LDC accepted it with conditions at about 00:33Z, and the maintainer has ruled for it (Decisions)**. `runbound.sh` is running on build node C since 00:27Z.
 Meanwhile, in hand: 5 (e)'s store part (below, "Then (e) and (f)"); build node C's queue, `runbound.sh` first, the wait is running.
 **Held by that stop: test 12 and the sweep ruling, on feature/space-references. The two-list rule is written: red `9bdf17d1f`, code `130444f82`, neither compiled nor run. Its run is
 `run7h.sh` on build node C (after `run7g`; its trees are there: red7h, broken7ha to c, green7h), expected 13 of 13 red; broken-a 4, broken-b 3, broken-c 2 failed; green and its suites pass but for the lone-genesis case.
@@ -1852,8 +1855,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **A put names its space by the hold (2026-12-27, Dagda's, under LDC's ruling that a put naming no space is refused).** `heads::OperationHold` is already one space's,
   is taken before the put and goes to the commit, so a second handle for each object, and a space id that could disagree with the hold, are not needed. One hold serves every put of a commit.
 
-- **The collection rule's draft 2 is accepted by the coordinator (2026-12-27, about 00:33Z); it waits on the maintainer, and no
-  code is written until they answer.** A put naming no space is refused, scratch bytes by the named field `grace_only`; a space founded
+- **The collection rule is draft 2 (the maintainer through LDC, 2026-12-27): "Use the new design"; it replaces "Two lists agree".** And "Accept, shown to operator", of its three costs: an
+  absent member holds back the sooner way; the put claims of a writer that does not return stay until the rest have answered or it is retired; an unreadable space holds back only what was
+  used since its T. **Each is shown to the operator with since when and how many bytes.** The coordinator's conditions, accepted by both: a put naming no space is refused, scratch bytes by the named field `grace_only`; a space founded
   here does not hold the node (one founded over an existing store does, until its first complete list); the renewals' cost is
   measured; every draft 1 test stays. The conditions in full: the end of `TODO/2026-12-27-collection-rule.md`.
 

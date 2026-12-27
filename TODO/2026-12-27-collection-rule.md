@@ -1,6 +1,6 @@
 # The collection rule: what makes an object safe to remove
 
-Status: DRAFT 2, 2026-12-27 (the changed parts, at the end), for LDC's review; then to the maintainer in plain words. No code until both agree. It answers the
+Status: AGREED, 2026-12-27: draft 2 (the changed parts, at the end) with the coordinator's conditions, ruled for by the maintainer ("Use the new design"; its three costs, "Accept, shown to operator"). It answers the
 maintainer's "discuss with it before it writes something crap" on "Two lists agree". Everything under "Today" was read in the
 code of feature/space-references (`130444f82`); nothing here has been compiled, run or measured.
 
@@ -214,7 +214,7 @@ E4 a returning node not yet arrived. F1 to F5 the table. G1 a late write inside 
 
 # Draft 2 accepted by the coordinator, with conditions (2026-12-27, about 00:33Z)
 
-It goes to the maintainer in plain words. **No code until they answer.**
+The maintainer has ruled for it; it is being written in the landing order.
 
 1. A put that names no space is refused by name. A host that wants scratch bytes asks with a named field, `grace_only`,
    and the evidence echoes it. Goes in the header's next revision and on the changed-calls list.
