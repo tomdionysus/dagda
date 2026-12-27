@@ -437,6 +437,13 @@ a replica whose barrier is still to be asked for is not refused by a closed numb
   `no_space_named` at version 10, where `ClassedWrite::hold` and `grace_only` say the same two things (`context_v10.h`, fifth revision). A caller that gives a hold and a claim of its own is refused with `std::invalid_argument`.
 - An id `add` returns was marked by a delete already: it is put without asking whether it is here. `Control::put` makes this node's own claim before the bytes, durably, as `offer_control` does for a peer's.
 - A number that cannot be given (`open_put` throws: the state device, or a restored store) puts nothing: the write's evidence says why, and nothing is sent.
+- Settled 19:24Z, from the code:
+  - The forms take the hold by reference and keep no share: a finished call's callback that still had one would make `use_count()` 2, and the commit would not close the number. The caller keeps its hold until the put has answered.
+  - `OperationHold::add` becomes thread-safe (its set has no lock today), since one hold serves every put of a commit and a host puts several at once. Lock order: the hold's, then a claim stripe, then the `Holds` mutex.
+  - `SpaceView` has no space id: `Context::Heads::hold` hands its `space` to `OperationHold` at construction.
+  - The hold and the number are taken on the caller's thread, before an asynchronous form returns: the object is held from then. The form's end is fixed first, and what that took comes off the deadline. This adds a wait on the state device to the call itself, and the header says so.
+  - `WriteEvidence` has no reason of its own: a number that cannot be given shows as this node's replica, `refused`, with the reason, the write `lost` and settled.
+  - `Control::put` under a hold takes a deadline (it may wait for a delete) and answers held, or why not, with `put_closed` apart: a bare boolean cannot say to put again under a new hold. It still records the put again.
 - Tests, red first: a write under a hold stands claimed on every holder counted, this node included; two puts of one hold have one number, two holds have two; a CONTROL put and its offer likewise; the commit given the hold closes the number and the holders release; a hold dropped with no commit
   releases too; no number, no bytes anywhere; a form without a hold claims nothing, as today; after stop each form answers by name.
 
