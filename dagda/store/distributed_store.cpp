@@ -596,8 +596,23 @@ struct DistributedStore::SharedFetch {
 // a completion only carries it back in what landed.
 struct DistributedStore::RepairPlan {
   ObjectId id;
-  size_t target = 0;
+  // One set of its copies: the nodes that may hold one, and how many are wanted among them.
+  struct Set {
+    std::vector<NodeId> nodes;
+    size_t copies = 0;
+  };
+  std::vector<Set> sets;
   std::set<NodeId> keepers;
+  size_t kept(const Set& set) const {
+    return static_cast<size_t>(std::count_if(set.nodes.begin(), set.nodes.end(), [&](const NodeId& node) { return keepers.contains(node); }));
+  }
+  bool is_short() const {
+    return std::any_of(sets.begin(), sets.end(), [&](const Set& set) { return kept(set) < set.copies; });
+  }
+  // Every set has its copies. One no node is known for has none, and is not kept.
+  bool is_kept() const {
+    return !sets.empty() && std::all_of(sets.begin(), sets.end(), [&](const Set& set) { return set.copies > 0 && kept(set) >= set.copies; });
+  }
   // A peer could not say whether it holds a copy.
   bool undecided = false;
   // An owner declined the offer: its own repair is fetching the object, or
@@ -1051,6 +1066,16 @@ std::vector<NodeRecord> DistributedStore::ranked(const ObjectId& id, const ledge
   return in_order(sets, owners);
 }
 
+std::vector<PlacedSet> DistributedStore::placed(const ObjectId& id, const ledger::HeldClasses& classes) const {
+  std::vector<PlacedSet> sets;
+  if (_rule.plain())
+    sets.push_back({ranked(id, classes), _options.replication});
+  else
+    sets = sets_of(id, classes, hosting(_context.nodes().active()));
+  for (auto& set : sets) set.copies = std::min(set.copies, set.order.size());
+  return sets;
+}
+
 bool DistributedStore::WritePlacement::stands_in(const NodeId& other, const NodeId& node) const {
   if (sets.empty()) return true;
   for (size_t i = 0; i < owners; ++i)
@@ -1098,7 +1123,11 @@ DistributedStore::LogicalCapacity DistributedStore::logical_capacity() const {
     return LogicalCapacity{limit, std::min(limit, _data.used())};
   };
   if (nodes.empty()) return local();
-  const size_t replicas = std::max<size_t>(1, std::min<size_t>(_options.replication, nodes.size()));
+  const auto wants = _rule.of(ledger::HeldClasses{.unknown = false, .stored_kind = true, .names = {}}).sets.front();
+  if (!wants.capability.empty())
+    std::erase_if(nodes, [&](const NodeRecord& node) { return !_options.has_capability || !_options.has_capability(node, wants.capability); });
+  if (nodes.empty()) return {};
+  const size_t replicas = std::max<size_t>(1, std::min<size_t>(wants.copies, nodes.size()));
   const uint64_t total = dannan::placement::logical_capacity(nodes, replicas, capacity_advert);
   if (!total) return local();
   // The sum of every node's used over the replicas, exact without a 128-bit
@@ -5301,6 +5330,18 @@ void DistributedStore::settle_repair(RepairResult& result) {
   }
 }
 
+bool DistributedStore::surplus_goes(const RepairPlan& plan) const {
+  const auto held = _data.classes(plan.id);
+  if (!held || !_rule.of(*held).surplus_goes) return false;
+  // A class learnt since the object was planned may ask for copies nobody was offered.
+  if (_rule.plain()) return true;
+  const auto sets = placed(plan.id, *held);
+  return std::all_of(sets.begin(), sets.end(), [&](const PlacedSet& set) {
+    const auto kept = std::count_if(set.order.begin(), set.order.end(), [&](const NodeRecord& node) { return plan.keepers.contains(node.id); });
+    return set.copies > 0 && static_cast<size_t>(kept) >= set.copies;
+  });
+}
+
 void DistributedStore::finish_push(RepairPlan& plan, RepairResult& result) {
   auto& state = *_repair;
   if (plan.failed) {
@@ -5308,14 +5349,13 @@ void DistributedStore::finish_push(RepairPlan& plan, RepairResult& result) {
     if (std::find(state.redo.begin(), state.redo.end(), plan.id) == state.redo.end()) state.redo.push_back(plan.id);
     return;
   }
-  if ((plan.undecided || plan.deferred) && plan.keepers.size() < plan.target)
+  if ((plan.undecided || plan.deferred) && plan.is_short())
     state.retry_later(state.push_retries, plan.id, _time.now());
   else
     state.push_retries.erase(plan.id);
   // No owner known means nowhere it is kept, not every owner keeping
   // it: the copy stays until a host is known.
-  if (!plan.unreadable && plan.target > 0 && plan.keepers.size() >= plan.target && !plan.keepers.contains(_self) &&
-      !_claims.retained(contract::RetentionClass::data, plan.id)) {
+  if (!plan.unreadable && plan.is_kept() && !plan.keepers.contains(_self) && !_claims.retained(contract::RetentionClass::data, plan.id) && surplus_goes(plan)) {
     const uint64_t extent = std::max<uint64_t>(1, _options.extent_size);
     const auto admitted = admit_data(FrameType::speculative, extent, no_caller_deadline);
     if (admitted && _data.remove(plan.id)) {
@@ -5631,26 +5671,44 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
   // An object whose first owners all hold it, this node among them, needs
   // nothing and is passed without spending the scan budget.
   const auto settled_by_holdings = [&](const ObjectId& id) {
-    const auto nodes = ranked(id);
-    const size_t target = std::min(_options.replication, nodes.size());
-    size_t keepers = 0;
     bool kept_here = false;
-    for (const auto& peer : nodes) {
-      if (keepers >= target) break;
-      if (!has_room(peer)) continue;
-      bool present = false;
-      if (peer.id == _self) {
-        present = _data.has(id);
-        kept_here = present;
-      } else if (const auto known = known_present(peer.id, id)) {
-        present = *known;
-      } else {
-        return false;
+    for (const auto& set : placed(id, classes_here(id))) {
+      size_t keepers = 0;
+      for (const auto& peer : set.order) {
+        if (keepers >= set.copies) break;
+        if (!has_room(peer)) continue;
+        bool present = false;
+        if (peer.id == _self) {
+          present = _data.has(id);
+          kept_here = present;
+        } else if (const auto known = known_present(peer.id, id)) {
+          present = *known;
+        } else {
+          return false;
+        }
+        if (!present) return false;
+        ++keepers;
       }
-      if (!present) return false;
-      ++keepers;
+      if (keepers < set.copies) return false;
     }
-    return keepers >= target && kept_here;
+    return kept_here;
+  };
+  // Whether a peer's list of the survey names an object this node lacks, and what its holders say
+  // of its classes, which is known only then.
+  const auto held_by_peers = [&](const ObjectId& id) {
+    return lists.holds && lists.holds->generation == generation && std::any_of(lists.holds->holds.begin(), lists.holds->holds.end(), [&](const auto& listed) {
+             return std::binary_search(listed.second->begin(), listed.second->end(), id);
+           });
+  };
+  const auto said_by_holders = [&](const ObjectId& id) {
+    if (_rule.plain() || !held_by_peers(id)) return ledger::HeldClasses{.unknown = true};
+    return lists.holds->classes_of(id);
+  };
+  // Whether this node is to fetch an object it lacks. Where classes are declared, one no holder has
+  // named is left: it may be of a class this node cannot hold. A survey that names it lists it again.
+  const auto to_be_here = [&](const ObjectId& id) {
+    if (_rule.plain()) return should_own(id);
+    return held_by_peers(id) && should_own(id, said_by_holders(id));
   };
 
   // Whether the step stopped short of the queue's end for want of credit, room in the
@@ -5685,30 +5743,39 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       auto& plan = *planning;
       plan.id = ids[i];
       plan.retrying = retrying;
-      const auto nodes = ranked(plan.id);
-      plan.target = std::min(_options.replication, nodes.size());
       std::vector<NodeRecord> lacking;
-      for (const auto& peer : nodes) {
-        if (plan.keepers.size() + lacking.size() >= plan.target) break;
-        if (!has_room(peer)) continue;
-        bool present = false;
-        if (peer.id == _self) {
-          // Index presence: a corrupt local copy is found and removed by
-          // scrub and reads, after which repair sees it absent.
-          present = _data.has(plan.id);
-        } else if (const auto known = known_present(peer.id, plan.id)) {
-          present = *known;
-        } else {
-          // Neither a keeper nor sent a copy until a survey says.
-          plan.undecided = true;
-          continue;
+      for (const auto& set : placed(plan.id, classes_here(plan.id))) {
+        auto& planned_set = plan.sets.emplace_back();
+        planned_set.copies = set.copies;
+        for (const auto& peer : set.order) planned_set.nodes.push_back(peer.id);
+        size_t found = 0;
+        for (const auto& peer : set.order) {
+          if (found >= set.copies) break;
+          if (!has_room(peer)) continue;
+          // A copy another set has, or is about to be sent, is this one's too.
+          if (plan.keepers.contains(peer.id) || std::any_of(lacking.begin(), lacking.end(), [&](const NodeRecord& node) { return node.id == peer.id; })) {
+            ++found;
+            continue;
+          }
+          bool present = false;
+          if (peer.id == _self) {
+            // Index presence: a corrupt local copy is found and removed by
+            // scrub and reads, after which repair sees it absent.
+            present = _data.has(plan.id);
+          } else if (const auto known = known_present(peer.id, plan.id)) {
+            present = *known;
+          } else {
+            // Neither a keeper nor sent a copy until a survey says.
+            plan.undecided = true;
+            continue;
+          }
+          if (!present && peer.id == _self) continue;
+          ++found;
+          if (present)
+            plan.keepers.insert(peer.id);
+          else
+            lacking.push_back(peer);
         }
-        if (present) {
-          plan.keepers.insert(peer.id);
-          continue;
-        }
-        if (peer.id == _self) continue;
-        lacking.push_back(peer);
       }
       // Only what this step will send is offered, so a promise covers a copy about to
       // move, never one a paced holder will send steps later (stage 3's regression
@@ -5982,7 +6049,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
   // Stores the cache's copy of `id`, its extent held, in a job: its claims are asked of the
   // members first, which a silent one would hold this step for.
   const auto promote_cached = [&](const ObjectId& id) {
-    (void)submit([this, id, seq = state.started++, extent] {
+    (void)submit([this, id, seq = state.started++, extent, classes = _rule.plain() ? ledger::PutClasses{} : ledger::PutClasses::copied(said_by_holders(id))] {
       RepairLanded landed;
       landed.seq = seq;
       landed.id = id;
@@ -5991,7 +6058,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       if (adopt_claims(id, std::nullopt, claim_bound())) {
         if (const auto admitted = admit_data(FrameType::speculative, extent, no_caller_deadline)) {
           const auto cached = _cache.get(id);
-          landed.ok = cached && _data.put(id, *cached, said_or_known(id, {}));
+          landed.ok = cached && _data.put(id, *cached, said_or_known(id, classes));
         }
       }
       if (landed.ok) {
@@ -6029,7 +6096,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       const auto found = lists.holds->holds.find(peer);
       return found != lists.holds->holds.end() && std::binary_search(found->second->begin(), found->second->end(), id);
     };
-    for (const auto& owner : ranked(id))
+    for (const auto& owner : ranked(id, said_by_holders(id)))
       if (owner.id != _self && holds(owner.id))
         if (const auto* node = present_node(owner.id)) return node;
     for (const auto& [peer, ids] : lists.holds->holds)
@@ -6076,7 +6143,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     size_t at = 0;
     for (; at < again.size(); ++at) {
       const auto& id = again[at];
-      if (!should_own(id) || _data.has(id) || state.moving.contains(id)) continue;
+      if (!to_be_here(id) || _data.has(id) || state.moving.contains(id)) continue;
       auto fetch = _offers.begin_fetch(id, present);
       if (!fetch) {
         trace_repair("pull " + to_string(id) + " promised");
@@ -6120,7 +6187,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
         ++retry;
         continue;
       }
-      if (!should_own(id) || _data.has(id) || (lists.unavailable && lists.unavailable(id))) {
+      if (!to_be_here(id) || _data.has(id) || (lists.unavailable && lists.unavailable(id))) {
         retry = state.pull_retries.erase(retry);
         continue;
       }
@@ -6188,7 +6255,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
         state.queue_at = ++at;
         ++result.pull_examined;
       };
-      if (!should_own(id) || _data.has(id) || state.pull_retries.contains(id) || state.moving.contains(id)) {
+      if (!to_be_here(id) || _data.has(id) || state.pull_retries.contains(id) || state.moving.contains(id)) {
         pass();
         ++skipped;
         continue;

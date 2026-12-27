@@ -845,12 +845,17 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   ledger::HeldClasses classes_here(const ObjectId& id) const;
   /// `said` joined with the classes this node's own copy is recorded under. Waits as classes_here().
   ledger::HeldClasses classes_with(const ObjectId& id, const ledger::HeldClasses& said) const;
+  /// Where an object of `classes` belongs now: each set of its copies over the active nodes that
+  /// store DATA, `copies` no more than the set has nodes. Waits on nothing.
+  std::vector<PlacedSet> placed(const ObjectId& id, const ledger::HeldClasses& classes) const;
   /// Macha's statfs (FileSystem::logical_capacity, filesystem.cpp:2412 at f0597a4):
   /// over the active nodes that host extents, the water level at min(replication,
   /// nodes) replicas across failure domains (Dannan's placement::logical_capacity),
   /// and their advertised used over that many replicas, at most the total. With no
   /// hosting node known, or none with a capacity yet, this node's own pool, its used
-  /// at most its limit. Waits on nothing.
+  /// at most its limit. The copies, and the nodes counted, are those of an object written with
+  /// no class: classes keep different numbers of copies, and what is still to be written is of none
+  /// yet. Waits on nothing.
   struct LogicalCapacity {
     uint64_t total = 0;  ///< Bytes the cluster can hold at the replication level.
     uint64_t used = 0;   ///< Bytes it holds now, at most the total.
@@ -1213,6 +1218,9 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// A push whose copies have all landed, or none was sent: its retries and the local
   /// drop, or sent again when a copy did not arrive.
   void finish_push(RepairPlan& plan, RepairResult& result);
+  /// Whether this node's copy of a planned object may go: the classes it is recorded under now allow
+  /// it, and `plan`'s keepers fill every set they ask for.
+  bool surplus_goes(const RepairPlan& plan) const;
   void finish_repair_pass(RepairResult& result);
   void report_repair(RepairResult& result);
   void fetch_next(const std::shared_ptr<SharedFetch>& fetch);
