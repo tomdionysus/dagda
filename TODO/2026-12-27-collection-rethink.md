@@ -193,6 +193,7 @@ collected as usual (condition 3). Whether to offer this at all is question 1.
 21. Back and forward with facts missing: a released build commits on a 0.9.0 state, 0.9.0 opens it, and
     the space's garbage goes within the grace with no operator act.
 22. A remove answered "kept by claim" on an object held by named claims lists those and no shadow.
+23. A local copy that fails its check and is mended is never mended silently: a CONTROL object fetched again, a CONTROL or DATA put that replaces a bad loose copy. Each is one WARN line naming the object and one count (the coordinator, 27 December).
 
 ## Verified in the code
 
