@@ -336,3 +336,31 @@ that head by itself**, by the arrival walk or the first complete list, so the ho
 operator act (test 21). Then an older build opens every space at its true head. **Product code for this
 part may start once its red tests are written.** And "kept by claim" names the named claims, never the
 shadow (test 22); older builds still list it, so hosts are asked whether they copy that list.
+
+**How tests 3, 21 and 22 are to be written (read in the code 27 December, no test written yet).**
+
+- The file is `facts.meta` in the space's directory (`heads::space_directory(state, space)`, beside
+  `heads.meta`). It speaks of every standing head, each by its hash, since more than one may stand.
+- `closed_puts` is today inside the head's hash (`heads/record.cpp:68-81`) and after the payload in the
+  record and the history entry (`:117-138`, `:214-250`). Test 3's record half: a head whose commit closed
+  a put has the hash `record_hash(generation, previous, payload)` gives, and `encode_record` of it is
+  8 + 32 + 32 + 4 + payload bytes, nothing after it; the same for its history entry.
+- Outside the hash, a peer's word for a head's closed puts is no longer proven by the head: it travels
+  beside the head and is taken as an authors' answer is, only for heads known here
+  (`heads/exchange.cpp:742`). A merge still takes the greater per author.
+- "A released build committed here" is forced with no old binary: node stops, `facts.meta` is copied
+  aside; node starts, makes the commit under test, stops; the copy is put back (it now speaks of the
+  earlier head), or the file is removed (missing). The pattern is `NodeClosedPuts.
+  ANodeThatLostItsHeadsSaysNothingIsClosed` (node_declared_spaces_test.cpp:1342).
+- Test 21, both ways (stale, missing): a value replaced by the last commit goes within the grace after
+  the reopen, with no operator act; what the head still names stays; before the first complete list the
+  facts read "not known" and nothing of the space goes.
+- Test 22 stands beside `StoreRemove.AClaimThatNamesItsSpaceKeepsTheCopy` (store_remove_test.cpp:471):
+  the answer needs a field of its own for named claims, `RemovedObject::claims` staying for the claims that
+  name no space, and never holding the shadow. Its wire form is store_messages_test.cpp:593.
+- To restate when the code comes, each named to the coordinator: `HeadsRecord.TheHashBindsTheClosedPuts`,
+  `ARecordKeepsItsClosedPuts`, `AHistoryEntryKeepsItsClosedPuts`,
+  `AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse`; the two node cases that read the head's closed
+  puts read them from the facts instead.
+- Still to read: where a register space records its declaration (`53f51fd9`); the neutral test codec
+  keeps it as a note in the owner's own payload, so that may need no move.
