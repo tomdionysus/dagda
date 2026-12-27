@@ -493,8 +493,13 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
         message::BarrierProbeAnswer answer{epoch, {}};
         for (const auto& id : barrier.claim ? claimed : barrier.probe)
           if (auto ticket = _data.reassert_durable(id, barrier.ticket)) answer.present.emplace_back(id, *ticket);
-        _logger.info("object durability re-derived after epoch change present=" + std::to_string(answer.present.size()) + "/" +
-                     std::to_string(barrier.probe.size()) + " expected=" + expected + " current=" + current);
+        // An owed pass asks with no process's epoch, and may ask often.
+        const auto said = "object durability re-derived after epoch change present=" + std::to_string(answer.present.size()) + "/" +
+                          std::to_string(barrier.probe.size()) + " expected=" + expected + " current=" + current;
+        if (barrier.ticket.epoch == dannan::identity::NodeId{})
+          _logger.debug(said);
+        else
+          _logger.info(said);
         advertise();
         return reply(dannan::net::message::ok, message::encode_probe_answer(answer));
       }

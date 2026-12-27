@@ -1109,6 +1109,12 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// claim only of a copy put under that claim: nothing else keeps the object there for it.
   void note_acknowledged(const ObjectId& id, const dannan::identity::NodeId& node, const std::optional<contract::PutClaim>& claim = std::nullopt);
   void on_roster(const dannan::RosterChange& change);
+  /// The put's number is closed, there or here, so no copy on `node` can count for it any more: that
+  /// copy is refused, saying `why`, in every ticket for `id` under the claim. One that answered
+  /// already, or whose barrier is still to be asked for, is left as it is.
+  void note_put_closed(const ObjectId& id, const dannan::identity::NodeId& node, const contract::PutClaim& claim, const std::string& why);
+  /// Whether a release here had seen the put's number: no holder is to make its claim after that.
+  bool released_here(contract::RetentionClass object_class, const ObjectId& id, const contract::PutClaim& claim) const;
   void catch_up(const ObjectId& id, const dannan::membership::NodeRecord& node, const std::optional<contract::PutClaim>& claim);
   /// Asks for what the tickets' copies awaiting a barrier owe, one barrier a
   /// place (wait(), over many tickets).
@@ -1143,10 +1149,11 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void note_local_unreadable(const ObjectId& id);
 
   /// `classes`: what the copy says of itself (said_or_known()). `claim`: the claim the peer makes before
-  /// it stores the copy; this node itself takes none here and answers false.
+  /// it stores the copy; this node itself takes none here and answers false. `put_closed`, when given, is
+  /// set when the peer refused the claim because its number is closed there.
   bool put_on(const dannan::membership::NodeRecord& target, const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes,
               dannan::sched::FrameType frame, std::optional<std::chrono::milliseconds> within = std::nullopt,
-              const std::optional<contract::PutClaim>& claim = std::nullopt);
+              const std::optional<contract::PutClaim>& claim = std::nullopt, bool* put_closed = nullptr);
   /// What is recorded of a copy, or sent with it: what its source said, if it said anything; else what
   /// the ledgers here record; else of unknown class if this node ever cached or named one, or its
   /// stored kind's. Asked after the bytes are in hand. Waits as StoragePool::classes does.
@@ -1218,8 +1225,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void local_writer_loop(std::stop_token stop);
   void queue_prompt_replication(const ObjectId& id);
   void prompt_replication_loop(std::stop_token stop);
-  // Records that `id` owes copies and wakes the drain; a failed record is logged.
-  void note_owed(const ObjectId& id);
+  // Records that `id` owes copies, under the claim it was put with; a failed record is logged.
+  void note_owed(const ObjectId& id, const std::optional<contract::PutClaim>& claim);
   // Every node known that has not been retired. One that is known, away and no agreed member was
   // retired: a node joins the agreed roster when it is first heard of, and only a retirement or
   // an identity reset takes it out.
@@ -1240,11 +1247,20 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void wake_owed() DANNAN_EXCLUDES(_owed_mutex);
   // Copies the object to each present member of its set that lacks it. True when every
   // member holds it, or it is gone everywhere: the debt is paid. Never while the set is short of
-  // the copies kept and a member is unheard of (unheard_members).
-  bool settle_owed(const ObjectId& id);
+  // the copies kept and a member is unheard of (unheard_members). Under a claim each member makes it
+  // before it says what it holds, and one that does not answer is sent nothing. `closed`: the number was
+  // closed at a member or released here, so the claim is owed to nobody and the copies are owed plainly.
+  enum class Settled : uint8_t { owed, paid, closed };
+  Settled settle_owed(const ledger::DataDebt& debt);
+  // What a member says of a put's claim and the object: that the claim stands there and it holds the
+  // object, durably; that it is not known to hold it so; that the number is closed, which only this node
+  // says here, a peer saying it to the put; or nothing.
+  enum class ClaimedOn : uint8_t { silent, holds, lacks, closed };
+  ClaimedOn claimed_on(const dannan::membership::NodeRecord& target, const ObjectId& id, const contract::PutClaim& claim);
   // Records CONTROL debts; a failed record is logged, and the write it follows stands.
   void note_control_owed(const std::vector<ledger::ControlDebt>& debts);
-  // One pass over the CONTROL debts: the offers sent together to every node known, the claims
+  // One pass over the CONTROL debts: the offers sent together to every node known, those of each put
+  // under its claim and before the plain ones, which those of a closed number join; the claims
   // grouped by dot, writer and sought, each group claimed until its target holds it. The debts
   // whose object is no longer here come last (recover_lost_control).
   void settle_control_owed(const std::stop_token& stop);
@@ -1297,9 +1313,11 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   bool retain_on(const dannan::membership::NodeRecord& target, contract::RetentionClass object_class, const std::vector<ObjectId>& ids,
                  const contract::RetentionDot& dot, const message::WritePrincipal& writer, std::vector<ObjectId>* claimed = nullptr,
                  const std::function<std::chrono::milliseconds()>& remaining = {}, bool* silent = nullptr);
-  // `remaining`, when given, bounds every call it places, and none is placed once it is zero.
+  // `remaining`, when given, bounds every call it places, and none is placed once it is zero. Under a
+  // `claim` the peer makes it before it answers what it lacks, one that does not answer is sent nothing,
+  // and one where the number is closed sets `out.put_closed`.
   bool offer_control_on(const dannan::membership::NodeRecord& target, const std::vector<ObjectId>& ids, dannan::sched::FrameType frame, ControlOffer& out,
-                        const std::function<std::chrono::milliseconds()>& remaining = {});
+                        const std::function<std::chrono::milliseconds()>& remaining = {}, const std::optional<contract::PutClaim>& claim = std::nullopt);
   std::map<ObjectId, std::vector<dannan::membership::NodeRecord>> select_present_batched(
       const std::map<ObjectId, std::vector<dannan::membership::NodeRecord>>& candidates_by_object, size_t floor, ClaimBound& bound);
   std::map<dannan::identity::NodeId, std::map<ObjectId, bool>> batched_have_objects(
