@@ -334,7 +334,8 @@ halved the writers a clock can list, gave one structure two meanings and put a d
 same author: a ledger state holds both kinds, and a release carries both marks, the clock for commits and the closed puts for puts.
 - **One number for each hold, not for each put** (accepted by the coordinator). A hold is one operation's and serves every put of its commit; it takes its number at its first put. A hold that only reads takes none.
 - **`closed_puts` is a field of Dagda's own record**, beside the generation and the previous hash, not of the owner's head: author to the highest number at or below which every one is closed. The record's hash covers it. An
-  empty field is hashed as today, so a record written before it keeps its hash. It also goes in a history entry and in the message that carries a delta.
+  empty field is hashed as today, so a record written before it keeps its hash. It also goes in a history entry: whole beside a whole body, and beside a delta
+  only the entries raised over the primary parent, or every commit of a space with many writers would write the whole map again. Records are built in replica, exchange (merges), space and offline_restamp; each carries it.
 - **Dagda writes it, no owner does.** A commit's is its parent's with the author's own raised; a merge's is the greater value of each author over all it joins. `advance_clock`, `HeadFields`, the owner's codec, delta and merge do
   not change, so nothing goes on the changed-calls list for it.
 - **Bound:** only an author the head's clock lists has an entry, so it is never larger than the clock and takes none of its 65,536. R17 drops both in one record.
@@ -347,7 +348,7 @@ the same commit, or the naming one is its ancestor. So a holder that learns the 
 D's "ordinary claim first, then the put's goes" then needs no step of its own: a put claim on a named object simply stays until the object is not named.
 
 **4. Numbers are never used twice.** They are reserved in the author's file in blocks, so one durable write serves many holds; a restart begins past the reserved block and closes all below it.
-A new number is above what the standing head's clock shows. The tests that make a mutation leave its author (a head lacking an accepted mutation, a restored store) are asked before a number is given too. An author left has its puts closed for ever, by the
+A new number is above what the standing head's `closed_puts` shows for the author. The tests that make a mutation leave its author (a head lacking an accepted mutation, a restored store) are asked before a number is given too. An author left has its puts closed for ever, by the
 greatest number, once its last hold here has ended. A holder whose own head already covers the number of a put refuses the put by name, and the writer leaves the author and puts again. What is left: a restored
 store, cut off, putting to a holder that has not seen its earlier life. Those copies have the grace, being young, and the writer leaves the author when it meets the head.
 
@@ -362,7 +363,7 @@ owed copy sent while the hold is open carries it. `grace_only` carries none.
 
 Cost, to be stated in the docs: up to 24 bytes in the record for each author that has put objects. One long hold keeps later numbers of its author open: more is kept, never less, and it is shown.
 
-**Still to read before the code:** every place that builds, hashes or carries a record (`record_hash`'s callers in exchange, space, spaces and offline_restamp; the history entries in replica); how the claims journal is made durable beside a
+**Still to read before the code:** how the claims journal is made durable beside a
 deferred put's barrier; the put handler and the write path's evidence in `store/distributed_store.cpp`. **To settle with step 6:** a holder that still has claims of an author R17 dropped: no entry must not read as "never closed" for ever.
 
 **Tests, red first:** D1 to D4, L6, `NodeMaintenance.AReferenceACommitEndsLeavesAHolderWithoutTheSpace` (from `feature/claim-spaces`), and: two spaces naming one object, the end in one keeps it; a release for one
