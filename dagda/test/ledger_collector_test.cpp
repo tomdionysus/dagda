@@ -95,6 +95,8 @@ struct GcBed {
   std::unique_ptr<RetentionLedger> ledger;
   // What this node's running operations hold.
   std::unique_ptr<Holds> holds;
+  // Told each time a sweep asks whether an object is held here, before the answer.
+  std::function<void(const ObjectId&)> before_held;
   std::unique_ptr<UnreferencedSince> data_seen;
   std::unique_ptr<UnreferencedSince> control_seen;
   test::TestProvider provider;
@@ -128,7 +130,10 @@ struct GcBed {
     CollectorOptions options;
     options.garbage_grace = 1h;
     options.retry_window = 1s;
-    options.held_here = [this](const ObjectId& id) { return holds->held(id); };
+    options.held_here = [this](const ObjectId& id) {
+      if (before_held) before_held(id);
+      return holds->held(id);
+    };
     options.before_control_removal = [this](const ObjectId& id) {
       if (before_removal) before_removal(id);
     };
@@ -414,6 +419,234 @@ TEST(LedgerCollector, AnInventoryBehindOrIncompleteSweepsNothing) {
   EXPECT_TRUE(incomplete.rebuilt_inventory);
   EXPECT_FALSE(incomplete.data->permitted);
   EXPECT_EQ(gc.data_seen->size(), 0u);
+}
+
+// A state that changes before every pass, so every pass builds its own inventory: the maintainer's ruling of 2026-12-26, "Two
+// lists agree". The pass that built one may delete only what the inventory before it also found unreferenced.
+struct CommitBed : GcBed {
+  uint64_t epoch = 0;
+
+  CommitBed() {
+    provider.answer.complete = true;
+    provider.head = head_of(1);
+    provider.heads[head_of(1)] = complete_release({});
+  }
+  int64_t now_ns() { return static_cast<int64_t>(bed.wall.unix_ms()) * 1'000'000; }
+  // One pass, `later` after the last, a commit having landed just before it.
+  PassReport pass_after_commit(std::chrono::milliseconds later = 10ms) {
+    bed.time.advance(later);
+    bed.wall.advance(later);
+    provider.known = ++provider.current_generation;
+    provider.epoch = contract::ControlEpoch{++epoch, bed.time.now()};
+    bed.time.advance(5ms);
+    bed.wall.advance(5ms);
+    const auto report = pass();
+    EXPECT_TRUE(report.rebuilt_inventory);
+    return report;
+  }
+};
+
+class LedgerCollectorUnderCommits : public ::testing::TestWithParam<RetentionClass> {
+ protected:
+  CommitBed gc;
+
+  ObjectId put() {
+    if (GetParam() == data) return gc.put_old(1);
+    const auto bytes = pattern(4096 + 47);
+    const auto id = store::object_id(bytes);
+    EXPECT_TRUE(gc.control_store->put(id, bytes));
+    return id;
+  }
+  bool has(const ObjectId& id) { return GetParam() == data ? gc.pool->has(id) : gc.control_store->has(id); }
+  size_t seen() { return (GetParam() == data ? gc.data_seen : gc.control_seen)->size(); }
+  std::vector<ObjectId>& named() { return GetParam() == data ? gc.provider.answer.data : gc.provider.answer.control; }
+};
+
+// Commits that never stop do not keep an orphan: the first pass has one list and does nothing, the second sees the object in
+// neither, and the first past its grace takes it.
+TEST_P(LedgerCollectorUnderCommits, AnOrphanGoesOnceTwoListsAgreeAndItsGraceHasRun) {
+  const auto orphan = put();
+  const auto first = gc.pass_after_commit();
+  EXPECT_EQ(first.data->reason, "inventory rebuilt this pass");
+  EXPECT_EQ(first.control->reason, "inventory rebuilt this pass");
+  EXPECT_EQ(seen(), 0u);
+  (void)gc.pass_after_commit();
+  EXPECT_EQ(seen(), 1u);
+  EXPECT_TRUE(has(orphan));
+  (void)gc.pass_after_commit(30min);
+  EXPECT_TRUE(has(orphan)) << "inside its grace";
+  (void)gc.pass_after_commit(31min);
+  EXPECT_FALSE(has(orphan));
+}
+
+// A forced race: a reference to an old object appears between the two inventories. It is kept, by the list that names it and by
+// the next one, which has that list to agree with, and its wait begins again.
+TEST_P(LedgerCollectorUnderCommits, AReferenceThatAppearsBetweenTheTwoListsKeepsTheObject) {
+  const auto object = put();
+  (void)gc.pass_after_commit();
+  (void)gc.pass_after_commit();
+  named() = {object};
+  (void)gc.pass_after_commit(61min);
+  EXPECT_TRUE(has(object)) << "the second list names it";
+  EXPECT_EQ(seen(), 0u);
+  named().clear();
+  (void)gc.pass_after_commit(61min);
+  EXPECT_TRUE(has(object)) << "the first list names it";
+  EXPECT_EQ(seen(), 0u);
+  (void)gc.pass_after_commit(61min);
+  EXPECT_TRUE(has(object)) << "seen in neither for the first time";
+  EXPECT_EQ(seen(), 1u);
+  (void)gc.pass_after_commit(61min);
+  EXPECT_FALSE(has(object));
+}
+
+// A forced race: a head moves during the pass, after the inventory was built. What it may name is kept until a list has caught up.
+TEST_P(LedgerCollectorUnderCommits, AHeadThatMovesDuringThePassKeepsTheObject) {
+  const auto object = put();
+  (void)gc.pass_after_commit();
+  (void)gc.pass_after_commit();
+  size_t moved = 0;
+  gc.before_held = [&](const ObjectId& id) {
+    if (id != object || moved++) return;
+    gc.provider.known = gc.provider.current_generation + 1;
+  };
+  (void)gc.pass_after_commit(61min);
+  EXPECT_GT(moved, 0u) << "the sweep reached the object";
+  EXPECT_TRUE(has(object));
+  // The sweep stopped past it, so it is come to again in the walk after.
+  (void)gc.pass_after_commit();
+  (void)gc.pass_after_commit();
+  EXPECT_FALSE(has(object));
+}
+
+// A forced race: a claim arrives after the build, as the sweep first asks about the object. The second question, under the mark,
+// finds it.
+TEST_P(LedgerCollectorUnderCommits, AClaimThatArrivesAfterTheBuildKeepsTheObject) {
+  const auto object = put();
+  (void)gc.pass_after_commit();
+  (void)gc.pass_after_commit();
+  size_t asked = 0;
+  gc.before_held = [&](const ObjectId& id) {
+    if (id != object) return;
+    // After the claims were looked at, for the first question.
+    if (asked++ == 0) gc.retention->retain(GetParam(), object, {NodeId::random(), 1});
+  };
+  (void)gc.pass_after_commit(61min);
+  EXPECT_EQ(asked, 1u) << "the second question ends at the claim";
+  EXPECT_TRUE(gc.retention->retained(GetParam(), object));
+  EXPECT_TRUE(has(object));
+  (void)gc.pass_after_commit(61min);
+  (void)gc.pass_after_commit(61min);
+  EXPECT_TRUE(has(object));
+}
+
+INSTANTIATE_TEST_SUITE_P(BothClasses, LedgerCollectorUnderCommits, ::testing::Values(data, control),
+                         [](const auto& each) { return std::string(each.param == data ? "Data" : "Control"); });
+
+// An earlier inventory that could not be read whole is nothing to agree with.
+TEST(LedgerCollector, AnIncompleteEarlierInventoryAgreesWithNothing) {
+  CommitBed gc;
+  const auto orphan = gc.put_old(1);
+  (void)gc.pass_after_commit();
+  (void)gc.pass_after_commit();
+  gc.provider.answer.complete = false;
+  EXPECT_FALSE(gc.pass_after_commit(61min).data->permitted);
+  gc.provider.answer.complete = true;
+  EXPECT_FALSE(gc.pass_after_commit().data->permitted);
+  EXPECT_TRUE(gc.pool->has(orphan));
+  EXPECT_TRUE(gc.pass_after_commit().data->permitted);
+  EXPECT_FALSE(gc.pool->has(orphan));
+}
+
+// What a retirement in its grace protects, in either list, is not yet seen unreferenced.
+TEST(LedgerCollector, ARetirementInItsGraceProtectsThroughEitherList) {
+  CommitBed gc;
+  const auto object = gc.put_old(1);
+  gc.provider.answer.garbage = {Garbage{object, gc.now_ns(), {}}};
+  (void)gc.pass_after_commit();
+  gc.provider.answer.garbage.clear();
+  EXPECT_TRUE(gc.pass_after_commit().data->permitted);
+  EXPECT_EQ(gc.data_seen->size(), 0u);
+  (void)gc.pass_after_commit();
+  EXPECT_EQ(gc.data_seen->size(), 1u);
+}
+
+// Commits that never stop do not keep a retirement either: one goes once both lists hold it past its grace, a stale one once both
+// call it so, a batch once both hold it matured. Stamping takes nothing away, so it waits for no agreement.
+TEST(LedgerCollector, UnderCommitsATombstoneGoesOnceBothListsHoldItPastItsGrace) {
+  CommitBed gc;
+  const auto stale = gc.put_old(1), retired = gc.put_old(2), unstamped = gc.put_old(3);
+  ObjectId batch{};
+  batch.bytes[0] = 0xb0;
+  gc.provider.answer.data = {stale};
+  gc.provider.answer.garbage = {Garbage{stale, gc.now_ns(), {}}, Garbage{retired, gc.now_ns(), {}}, Garbage{unstamped, 0, {}}};
+  gc.provider.answer.batches = {GarbageBatch{batch, gc.now_ns(), 1}};
+
+  EXPECT_FALSE(gc.pass_after_commit().tombstones->permitted);
+  EXPECT_TRUE(gc.provider.collected.empty());
+  EXPECT_TRUE(gc.pass_after_commit().tombstones->permitted);
+  ASSERT_EQ(gc.provider.collected.size(), 1u);
+  ASSERT_EQ(gc.provider.collected[0].erase.size(), 1u);
+  EXPECT_EQ(gc.provider.collected[0].erase[0].id, stale);
+  ASSERT_EQ(gc.provider.collected[0].stamp.size(), 1u);
+  EXPECT_EQ(gc.provider.collected[0].stamp[0].id, unstamped);
+  EXPECT_TRUE(gc.provider.collected[0].matured_batches.empty());
+  (void)gc.pass_after_commit(61min);
+  ASSERT_EQ(gc.provider.collected.size(), 2u);
+  ASSERT_EQ(gc.provider.collected[1].erase.size(), 2u);
+  EXPECT_EQ(gc.provider.collected[1].erase[0].id, stale);
+  EXPECT_EQ(gc.provider.collected[1].erase[1].id, retired);
+  EXPECT_EQ(gc.provider.collected[1].matured_batches, std::vector<ObjectId>{batch});
+}
+
+// A forced race: a late write of what was retired arrives between the two lists. Its tombstone, which the owner's merge judges
+// the write by, is not taken away in that pass, nor is one retired again since.
+TEST(LedgerCollector, ALateWriteBetweenTheTwoListsKeepsTheTombstone) {
+  CommitBed gc;
+  const auto written = gc.put_old(1), again = gc.put_old(2);
+  dannan::identity::NodeId first{}, second{};
+  first.bytes[0] = 1;
+  second.bytes[0] = 2;
+  const auto retired = gc.now_ns();
+  gc.provider.answer.garbage = {Garbage{written, retired, first}, Garbage{again, retired, first}};
+  (void)gc.pass_after_commit();
+  (void)gc.pass_after_commit(59min);
+  gc.provider.collected.clear();
+  gc.provider.answer.data = {written};
+  gc.provider.answer.garbage = {Garbage{written, retired, first}, Garbage{again, retired, second}};
+  EXPECT_TRUE(gc.pass_after_commit(2min).tombstones->permitted);
+  ASSERT_EQ(gc.provider.collected.size(), 1u);
+  EXPECT_TRUE(gc.provider.collected[0].erase.empty());
+  EXPECT_TRUE(gc.pool->has(written));
+  // Both lists now say the same of each.
+  (void)gc.pass_after_commit();
+  ASSERT_EQ(gc.provider.collected.size(), 2u);
+  EXPECT_EQ(gc.provider.collected[1].erase.size(), 2u);
+}
+
+// A forced race: a head moves after the build and before the tombstones are looked at. Nothing is taken until a list has it.
+TEST(LedgerCollector, AHeadThatMovesAfterTheBuildKeepsTheTombstones) {
+  CommitBed gc;
+  const auto retired = gc.put_old(1);
+  ObjectId batch{};
+  batch.bytes[0] = 0xb0;
+  gc.provider.answer.garbage = {Garbage{retired, gc.now_ns(), {}}};
+  gc.provider.answer.batches = {GarbageBatch{batch, gc.now_ns(), 1}};
+  (void)gc.pass_after_commit();
+  (void)gc.pass_after_commit();
+  gc.provider.collected.clear();
+  gc.provider.walk = [&](const std::function<void()>&) { gc.provider.known = gc.provider.current_generation + 1; };
+  (void)gc.pass_after_commit(61min);
+  for (const auto& collection : gc.provider.collected) {
+    EXPECT_TRUE(collection.erase.empty());
+    EXPECT_TRUE(collection.matured_batches.empty());
+  }
+  gc.provider.walk = {};
+  gc.provider.collected.clear();
+  (void)gc.pass_after_commit();
+  ASSERT_EQ(gc.provider.collected.size(), 1u);
+  EXPECT_EQ(gc.provider.collected[0].erase.size(), 1u);
+  EXPECT_EQ(gc.provider.collected[0].matured_batches, std::vector<ObjectId>{batch});
 }
 
 // An incomplete release is never published: claims are not released
