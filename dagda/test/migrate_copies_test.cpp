@@ -196,6 +196,7 @@ TEST(MigrateCopies, ACopyThatDoesNotOpenIsNoCopyAndIsNamedWithItsNode) {
   const auto report = cluster.count();
   expect_fault(report, object);
   EXPECT_EQ(report.data.few, 1u);
+  ASSERT_EQ(report.data.nodes.size(), 3u);
   EXPECT_EQ(report.data.nodes[1].bad, 1u);
   ASSERT_EQ(report.bad_copies.size(), 1u);
   EXPECT_NE(report.bad_copies[0].find(name(cluster[1].id)), std::string::npos) << report.bad_copies[0];
