@@ -431,7 +431,7 @@ member is still paid, passes before the code, since today's drain is plain, and 
 Decided while writing it: a number closed at one member does not end the pass, the other members are still given the claim before the debt turns plain; an offer that any peer answered `put_closed` owes all its copies plainly;
 a replica whose barrier is still to be asked for is not refused by a closed number, since its claim was made; a member's probe answers "lacks" for a closed number, and the put that follows is what names it closed.
 
-**The hold fills the claim (designed 19:20Z, nothing written; the next slice of stage 2).**
+**The hold fills the claim (designed 19:20Z; written `1955f3f8` red, `772f2f98` code, not yet run).**
 - `OperationHold::claim()` gives the whole `contract::PutClaim`: the space of its view, and `number()`. The store keeps taking the claim alone (`WriteOptions::claim`, `offer_control`'s last argument) and knows nothing of holds: the context is where the two meet.
 - `context.h` gains forms that take the writer's hold: `Objects::write` (both), `Control::put`, `Control::offer` (all but the deprecated one). Each adds the ids to the hold first, then takes the claim, then puts. The forms without a hold stay as they are at version 9 and are refused
   `no_space_named` at version 10, where `ClassedWrite::hold` and `grace_only` say the same two things (`context_v10.h`, fifth revision). A caller that gives a hold and a claim of its own is refused with `std::invalid_argument`.
@@ -444,6 +444,9 @@ a replica whose barrier is still to be asked for is not refused by a closed numb
   - The hold and the number are taken on the caller's thread, before an asynchronous form returns: the object is held from then. The form's end is fixed first, and what that took comes off the deadline. This adds a wait on the state device to the call itself, and the header says so.
   - `WriteEvidence` has no reason of its own: a number that cannot be given shows as this node's replica, `refused`, with the reason, the write `lost` and settled.
   - `Control::put` under a hold takes a deadline (it may wait for a delete) and answers held, or why not, with `put_closed` apart: a bare boolean cannot say to put again under a new hold. It still records the put again.
+- Settled while writing it (19:35Z): `ControlOffer` gains `why` (it had no place for a number that could not be given), and the store's asynchronous `offer_control` takes the claim. `Control::put` under a hold answers `ControlPut` (held, put_closed, why). A deadline used up
+  by taking the number sends nothing and says so. `ContextAfterStop.APutUnderAHoldIsRefusedByName` passes before the code too, the seam having the forms' refusal already: it has no red. Two cases listed below, the holders releasing after the commit or after a hold dropped with no commit, need
+  a holder to act on `closed_puts`: they are cases of the next slice, the holder's question.
 - Tests, red first: a write under a hold stands claimed on every holder counted, this node included; two puts of one hold have one number, two holds have two; a CONTROL put and its offer likewise; the commit given the hold closes the number and the holders release; a hold dropped with no commit
   releases too; no number, no bytes anywhere; a form without a hold claims nothing, as today; after stop each form answers by name.
 
