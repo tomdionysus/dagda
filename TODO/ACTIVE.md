@@ -28,9 +28,11 @@ and their code `81ae67a6`. A pair of its own: a commit answered `unchanged` rene
 All first compiled by the stage's run. Expected: `red1` at `dabad5884`, 9 of its 10 new cases fail; `red2` at `89626e42`, 14 ran, all fail; `red3` at `b97c188a`, 15 ran, 1 fails; `named` at `a8ecb9b9`, 15 pass; `green`, the store and heads files whole.
 Its documents are written (`b7d80747`, `60418c2e`: a loose file's renewed time has no barrier until stage 2's put claim). Then stage 1's report to LDC, and stage 2 (claims naming their space, layout v20):
 designed on 2026-12-27 and accepted by LDC (one put number for each hold; the closed numbers in a field of Dagda's own record): "Stage 2, as designed", at the end of `TODO/2026-12-27-collection-rule.md`.
-**Stage 2 is begun, its first slice the field itself.** Seam `9c4affca` (not compiled): `Record::closed_puts`, `HistoryEntry::closed_puts`, and `record_hash`'s fourth argument, which nothing yet hashes or carries. Next, its red tests, in `heads_record_test.cpp`
+**Stage 2 is begun, its first slice the field itself.** Seam `9c4affca` (not compiled): `Record::closed_puts`, `HistoryEntry::closed_puts`, and `record_hash`'s fourth argument, which nothing yet hashes or carries. Its red tests for the record and the replica are
+`5cbc7aa4` (not compiled, not run), with `closed_puts_change` and `closed_puts_after` declared as stubs; the reconciler's are next. The tests: `heads_record_test.cpp`
 (the record's form keeps the field; the hash binds it; a whole and a delta entry carry it; more than a clock may hold is refused writing), `heads_replica_test.cpp` (a restart keeps it, from history and from the checkpoint; a delta entry holds
-only what differs from the parent's, an author dropped among it; another replica takes both) and `heads_reconcile_test.cpp` (a commit carries its parent's; a merge takes the greater of each author), for an owner whose codec knows nothing of it. Then the code: the section is written only when it is not empty, and one written
+only what differs from the parent's, an author dropped among it; another replica takes both) and `heads_reconcile_test.cpp` (a commit carries its parent's; a merge takes the greater of each author), for an owner whose codec knows nothing of it. Then the code, wherever a record is built: `record.cpp`; `replica.cpp` (history load, materialising, re-root,
+re-anchor, import, `store_commit`); `space.cpp` (`commit_attempts`, `maybe_reconfigure`); `exchange.cpp` (`reconcile`); `offline_restamp.cpp`. A founding commit closes nothing. The section is written only when it is not empty, and one written
 empty is refused. Then the ledger's space and put claims (ops 5 and 6), the hold and its number, the wire, and the holder's question.
 Their seam is whole at `de4c2327` (first half `fa278d90d`): every new call is declared and renews nothing yet; `ClusterNodeOptions::store_files` and `AuthorAlone`'s wall and files let a case refuse a node's files.
 **A fault found on reading, in step 7's declaration:** `TreeShape`'s `first_unsaid` gave a leaf record to the shape reader from its key, so the key was read as the value: a declaration would be refused, or
@@ -547,7 +549,8 @@ the stop: the law text; Ilmarinen's held-token question; `durable` after a clean
   cover, cannot say (expired, marker dropped, restored copy; a claim is never given up on it). Keep-both spaces
   compare the dot against the head's clock, never the stamp; the version is a whole key's register's. (c) Macha's
   condition on 110 agreed: an old store answers nothing for the set's REGISTERS only.
-- Dagda waits on Dannan: the asynchronous `UserStore` on its develop (header read at 672bb599; its five changes agreed, Decisions); the 4.7 model
+- `UserStore` is on Dannan's develop at `0b4bde6e` (Dannan, 2026-12-27; its hosted CI had not ended): read the header there before the adapter, which comes after step 7.
+- Dagda waits on Dannan: the 4.7 model
   (step 12 only) and its result for entry 92; `registers.h`'s final shape; whether Dannan at Macha's pin opens over a
   binding file. On LDC: Lugh's view of the UserStore
   adapter.
