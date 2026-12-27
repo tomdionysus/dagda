@@ -90,7 +90,23 @@ Test 12 is next.** What the code does today (that branch's lines):
 Read for test 12 (2026-12-27): `Node::maintenance_loop` also calls `inventory_step` on every repair turn (`node.cpp:1765`), so a rebuild there leaves GC an inventory already built; its comment "Never swept in the
 pass that built it" (`:1771`) is to be reworded with test 12. `UnreferencedSince::matured` is the only way in: it needs a call for the earliest sighting to mature. A sighting an unfinished walk has not renewed is
 dropped by `pass_complete`, so a place kept over a restart must keep the renewed marks with it (`renewed` is true on load today, which only keeps one for longer).
-Shape: each sweep's step reports `more` (its walk or its compaction has work now) and `due_at` (the earliest sighting to mature); the loop runs the next piece at once while there is `more`
+**Test 12's design, settled 2026-12-27 (nothing written yet):**
+- One pure class, `CollectionSchedule` (beside `maintenance_gates.h`, owned by the maintenance thread, given times, no thread or clock of its own), says when the next piece runs: `wanted(now)` on an
+  event, `put_seen(now)`, `ran(outcome)`, `next()` = a time or none. The loop asks it instead of `next_gc`; the five minute rest between rounds goes.
+- A ROUND is one walk of both stores (DATA and CONTROL) begun after the event that wanted it. An event during a round wants one more after it, never a restart of this one. A PIECE is one collector pass within the
+  budgets it has (64 DATA, 32 CONTROL, 64 releases, 64 prunes). While a round is unfinished, or a release or prune filled its budget, the next piece is due at once: beside a user when the share has earned it
+  (`_background.wait()`, not the next one second turn), idle straight away.
+- After a round: due at the earliest of the first sighting to mature, the first retirement to pass its grace, the time a member that did not answer is asked again (`retry_window`), and the quiet window's end; with none of them,
+  never, until an event. A refusal for the object's own age (`remove_if_older_than`, put again since) is a time too: the store must say when, today it says only no.
+- Events that want a round at once: `metadata`, `membership`, `claims`, a move of a space's committed generation, and a hold dropped (NEW: `Holds` has no call for it). A `storage` event is only ever bytes landing
+  (every use read in `distributed_store.cpp` and `storage_server.cpp`), so it makes nothing collectable; it wants a round within `gc_interval`, not moved by later ones, so an orphaned put gets its sighting and
+  steady writes cost one walk per `gc_interval`, not one per write. That is the one use `gc_interval` keeps.
+- An inventory that cannot be answered or is incomplete is tried again after `interval`, as now.
+- CONTROL's compaction leaves the end of `control_gc_step` (`collector.cpp:455`) and becomes a piece of its own, one pack a piece, due while the packs have something to give back.
+- Case f: the two cursors and the renewed marks are kept beside the sightings (a new schema of that file; the old one still read), and a round after a start goes on from the place and ends where it came in.
+- Still to read: `LocalStore::Cursor` and `next_object`, `StoragePool::Cursor` and `next_physical`, `LocalStore::compact_packs` (one pack or all), `older_than`, `ledger/holds.h`, where the claims event is raised for a claim released by
+  the host or by the collector, and the automatic-loop tests (`node_maintenance_test.cpp` main 2378 to 2505, `node_local_maintenance_test.cpp:367`).
+Earlier shape, which the above fills in: each sweep's step reports `more` (its walk or its compaction has work now) and `due_at` (the earliest sighting to mature); the loop runs the next piece at once while there is `more`
 (giving way between pieces, by the turns and the share it has), at `due_at` otherwise, and not at all with neither, until an event. The compaction is a piece of its own, one pack a piece.
 The walks' places are kept beside the sightings. The ruling goes into the same step: the pass that built an inventory may remove what the one before it also lacked.
 **"Two lists agree", as designed:** `InventoryStep` gains `previous`, the complete inventory published before the one this pass built (none after a start, or where it
