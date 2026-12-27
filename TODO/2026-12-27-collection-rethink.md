@@ -337,7 +337,7 @@ operator act (test 21). Then an older build opens every space at its true head. 
 part may start once its red tests are written.** And "kept by claim" names the named claims, never the
 shadow (test 22); older builds still list it, so hosts are asked whether they copy that list.
 
-**How tests 3, 21 and 22 are to be written (read in the code 27 December, no test written yet).**
+**How tests 3 (the head's half), 21 and 22 are written (`0c280c5a`: `NodeSpaceFacts`, 4 cases; `StoreRemove.TheClaimsThatNameTheirSpaceAreListedAsSuch`; not compiled or run yet, `runredfour.sh` on build-host-4 after the shadow run, 14 ran and 14 failed expected). Test 21 steps the clock by 11 days a pass: to be tightened to the grace itself before the pin is called met.**
 
 - The file is `facts.meta` in the space's directory (`heads::space_directory(state, space)`, beside
   `heads.meta`). It speaks of every standing head, each by its hash, since more than one may stand.
@@ -362,5 +362,5 @@ shadow (test 22); older builds still list it, so hosts are asked whether they co
   `ARecordKeepsItsClosedPuts`, `AHistoryEntryKeepsItsClosedPuts`,
   `AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse`; the two node cases that read the head's closed
   puts read them from the facts instead.
-- Still to read: where a register space records its declaration (`53f51fd9`); the neutral test codec
-  keeps it as a note in the owner's own payload, so that may need no move.
+- The declaration that a space's values say their references is a field of the owner's own payload
+  (`HeadFields::values_say_references`), joined by the owner's merge: it needs no move.
