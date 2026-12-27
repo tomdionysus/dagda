@@ -418,7 +418,7 @@ claim that names its space is a record of its own, one for each (object, space, 
 - **Tests, red first:** claimed and plain debts of one object are kept, paid and replayed apart, through a compaction; a journal of plain frames reads as before; a member back after the write holds the claim before the debt is paid; one that has the bytes already gets the claim and
   no bytes; a closed number turns the debt plain and the copy still goes; a debt whose number this node has released turns plain while the member is away; a CONTROL offer's debt makes the claim on the member's return; a ticket whose catch-up failed is settled by the drain.
 
-**The store's half, settled 18:58Z before it is written.** `settle_owed` takes the debt. Under a claim a peer is asked by the barrier's probe with the zero epoch
+**The store's half, settled 18:58Z, written `07d4f767`, not yet run.** `settle_owed` takes the debt. Under a claim a peer is asked by the barrier's probe with the zero epoch
 (nobody's process; the server logs that one at debug, not info), and one that answers it holds the object settles the tickets of that claim too. `put_on` and
 `offer_control_on` say `put_closed` apart from a failure. A number closed at a member, or released here, ends the claimed debt: the plain one is recorded first, then the
 claimed one paid, and the plain one settled in the same pass. A ticket whose catch-up or drain meets `put_closed` has that replica refused by name. An offer that a peer
@@ -428,6 +428,8 @@ whose catch-up failed is settled by the drain; a closed number refuses the ticke
 return; a number released here while the member was away makes no claim there. These six are red before the code (`6bfd0323`), the last because a ticket's catch-up makes that
 claim today: so catch-up, too, asks whether the number was released here, and refuses the ticket's replica by name. The seventh, a CONTROL debt whose number closed at the
 member is still paid, passes before the code, since today's drain is plain, and takes its red from a tree with the check left out.
+Decided while writing it: a number closed at one member does not end the pass, the other members are still given the claim before the debt turns plain; an offer that any peer answered `put_closed` owes all its copies plainly;
+a replica whose barrier is still to be asked for is not refused by a closed number, since its claim was made; a member's probe answers "lacks" for a closed number, and the put that follows is what names it closed.
 
 **To settle with step 6:** a holder that still has claims of an author R17 dropped: no entry must not read as "never closed" for ever.
 Its red test is named now, by the coordinator's order: `LedgerPutClaims.ADroppedAuthorsPutClaimsStillGo`.
