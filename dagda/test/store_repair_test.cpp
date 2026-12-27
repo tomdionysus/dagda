@@ -2779,6 +2779,51 @@ TEST(StoreRepair, ANodeThatStopsHostingDrainsThroughRepair) {
   for (const auto& id : owned) EXPECT_TRUE(s2.store().get(id, read).has_value());
 }
 
+// A surplus copy goes only if nothing claims it when it goes. The drop waits for the device, and a
+// claim made in that wait keeps the copy (the collection rethink, test 18). Forced: the writer's
+// DATA slots are all taken while the copy it sends is on its way, so the one wait left is the drop's.
+TEST(StoreRepair, AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt) {
+  for (const bool claimed : {false, true}) {
+    SCOPED_TRACE(claimed ? "claimed in the wait" : "never claimed");
+    dannan::test::Gate puts;
+    Cluster cluster;
+    auto& writer = cluster.add("writer", options(1));
+    auto& owner = cluster.add("owner", options(1));
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    const auto bytes = preferred_for(writer, owner.id(), 24 * 1024, 77);
+    const auto id = object_id(bytes);
+    ASSERT_TRUE(writer.data().put(id, bytes));
+    ASSERT_FALSE(writer.store().should_own(id));
+    ASSERT_NE(writer.io(), nullptr);
+    dannan::test::GateOpener opener(puts);
+    owner.interpose(hold(message::put_object, puts));
+    (void)writer.store().repair_step({inventory_of({id}), {}, lacks_of({{owner.id(), {id}}}), {}}, 64ULL * 1024 * 1024, wide, {});
+    ASSERT_TRUE(puts.wait_for_entries(1, 10s));
+
+    std::vector<store::IoReserve::Slot> taken;
+    while (taken.size() < writer.io()->data_share()) {
+      auto slot = writer.io()->data(store::DataWorkContext(FrameType::speculative, extent), 10s);
+      ASSERT_TRUE(slot.has_value());
+      taken.push_back(std::move(*slot));
+    }
+    const auto waits = writer.io()->stats().data_waits;
+    std::jthread landing([&] { (void)writer.store().repair_drain(std::chrono::seconds(60)); });
+    puts.open();
+    const bool waited = wait_until([&] { return writer.io()->stats().data_waits > waits; }, 10s);
+    const bool held = writer.data().has(id);
+    if (claimed) writer.claims().retain(contract::RetentionClass::data, id, {writer.id(), 0xd209u});
+    taken.clear();
+    landing.join();
+
+    EXPECT_TRUE(waited) << "the drop never waited for the device";
+    EXPECT_TRUE(held) << "the copy went before the drop was admitted";
+    EXPECT_TRUE(owner.data().has(id));
+    EXPECT_EQ(writer.data().has(id), claimed);
+    EXPECT_EQ(writer.store().repair_diagnostics().local_drops, claimed ? 0u : 1u);
+  }
+}
+
 // ---- The survey (Macha's test_availability.cpp) ----------------------------------
 
 // test_what_only_a_host_out_of_reach_holds_is_unavailable: what only a node

@@ -365,6 +365,44 @@ TEST(StoreLocalStore, AdmissionRespectsTheLimit) {
   EXPECT_LE(store->used(), 256u * 1024);
 }
 
+// A loose copy that cannot be read back goes only once its replacement is in place (the collection
+// rethink, test 19): a put refused for room, the disk's or the store's own, leaves the old file.
+TEST(StoreLocalStore, APutRefusedForRoomLeavesTheBadLooseCopyItWouldReplace) {
+  const auto data = pattern(128 * 1024, 41);
+  const auto id = object_id(data);
+  for (const bool disk : {true, false}) {
+    SCOPED_TRACE(disk ? "the disk has no room" : "the store is over its limit");
+    StoreBed bed;
+    const auto root = bed.dir.path() / "store";
+    auto options = LocalStoreOptions::loose_only(64ULL * 1024 * 1024);
+    ASSERT_TRUE(bed.open(root, options)->put(id, data));
+    test::corrupt_object(root, id);
+    if (disk)
+      options.reserve_free = std::numeric_limits<uint64_t>::max();
+    else
+      options.limit = 64 * 1024;
+    auto store = bed.open(root, options);
+    ASSERT_TRUE(std::filesystem::exists(test::object_path(root, id)));
+    EXPECT_FALSE(store->put(id, data));
+    EXPECT_TRUE(std::filesystem::exists(test::object_path(root, id)));
+  }
+}
+
+// The replacement takes the old copy's place, so a store at its limit still mends one.
+TEST(StoreLocalStore, AStoreAtItsLimitStillReplacesABadLooseCopy) {
+  StoreBed bed;
+  const auto root = bed.dir.path() / "store";
+  auto store = bed.open(root, LocalStoreOptions::loose_only(200 * 1024));
+  const auto data = pattern(128 * 1024, 42);
+  const auto id = object_id(data);
+  ASSERT_TRUE(store->put(id, data));
+  const auto used = store->used();
+  test::corrupt_object(root, id);
+  ASSERT_TRUE(store->put(id, data));
+  EXPECT_EQ(store->get(id), std::optional<Bytes>{data});
+  EXPECT_EQ(store->used(), used);
+}
+
 // Macha: test_pack_recovery_settles_each_kind_of_damage. Damage a power loss
 // or a bad sector leaves in a pack. A torn or undecodable record at the tail
 // is truncated and the pack stays the active one; an unreadable span with
