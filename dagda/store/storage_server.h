@@ -110,6 +110,9 @@ struct DAGDA_EXPORT StorageServerAdmission {
 // have_valid_objects, delete_object) and repair's offer (offer_objects)
 // try once and fail 503 storage_busy.
 //
+// A put of DATA is refused 507 storage_full when no online disk has the room, and 503
+// storage_unavailable when no disk is online at all.
+//
 // The trie questions (requirement L7): a root question pins the node's
 // current held union under its hash, at most four, each dropped two minutes
 // after it was last asked about; later questions name it. 503

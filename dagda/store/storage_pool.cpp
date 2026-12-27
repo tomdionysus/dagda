@@ -125,8 +125,15 @@ struct StoragePool::Backend {
   bool online DANNAN_GUARDED_BY(mutex) = false;
   bool configured DANNAN_GUARDED_BY(mutex) = true;
 
-  // The one way `online` changes: the pool's count of those online moves with it.
-  void set_online(bool now, std::atomic<size_t>& count) DANNAN_REQUIRES(mutex) {
+  // Its place in the configured list, for backend_states().
+  size_t place DANNAN_GUARDED_BY(mutex) = 0;
+  // Since when it has been online, or offline, as this process saw it; 0 before the first look.
+  uint64_t since_unix_ms DANNAN_GUARDED_BY(mutex) = 0;
+
+  // The one way `online` changes: the pool's count of those online moves with it, and the time
+  // since when it has been so.
+  void set_online(bool now, std::atomic<size_t>& count, uint64_t at_unix_ms) DANNAN_REQUIRES(mutex) {
+    if (online != now || !since_unix_ms) since_unix_ms = at_unix_ms;
     if (online == now) return;
     online = now;
     if (now)
@@ -284,13 +291,14 @@ void StoragePool::deactivate(const std::shared_ptr<Backend>& backend, const std:
   std::filesystem::path path;
   bool log = false;
   bool was_online = false;
+  const auto now = _services.wall.unix_ms();
   {
     Lock lock(backend->mutex);
     if ((expected_generation && backend->generation != expected_generation) || (expected && backend->store != expected)) return;
     path = backend->options.path;
     was_online = backend->online;
     log = backend->online || backend->last_error != reason;
-    backend->set_online(false, _online_backends);
+    backend->set_online(false, _online_backends, now);
     if (backend->store) backend->departed_removals += backend->store->held_removals() + 1;
     retired = std::move(backend->store);
     backend->durability_domain.reset();
@@ -300,9 +308,10 @@ void StoragePool::deactivate(const std::shared_ptr<Backend>& backend, const std:
   // A store's destruction may join its threads. Never while holding backend
   // state.
   retired.reset();
-  if (log) _services.logger.warn("storage backend offline " + path.string() + ": " + reason);
-  if (was_online) _services.observations.event({_services.wall.unix_ms(), "backend_offline", {}, {{"path", path.string()}, {"reason", reason}}});
-  if (was_online && _health_changed) _health_changed();
+  if (log) _services.logger.error("storage backend offline " + path.string() + ": " + reason);
+  if (was_online) _services.observations.event({now, "backend_offline", {}, {{"path", path.string()}, {"reason", reason}}});
+  // A new reason is told too: the health names it.
+  if (log && _health_changed) _health_changed();
 }
 
 bool StoragePool::activate(const std::shared_ptr<Backend>& backend) {
@@ -459,6 +468,7 @@ bool StoragePool::activate(const std::shared_ptr<Backend>& backend) {
     }
 
     bool installed = false;
+    const auto online_at = _services.wall.unix_ms();
     {
       Lock lock(backend->mutex);
       if (backend->generation == generation && backend->configured && backend->options.path == options.path && backend->options.limit == options.limit &&
@@ -469,7 +479,7 @@ bool StoragePool::activate(const std::shared_ptr<Backend>& backend) {
         backend->durability_domain = durability_domain;
         backend->instance_id = instance_id;
         backend->key_checked = checked;
-        backend->set_online(true, _online_backends);
+        backend->set_online(true, _online_backends, online_at);
         backend->last_error.clear();
         installed = true;
       }
@@ -492,9 +502,11 @@ bool StoragePool::activate(const std::shared_ptr<Backend>& backend) {
 
 void StoragePool::reconfigure(const std::vector<StorageBackendOptions>& backends) {
   std::vector<std::shared_ptr<LocalStore>> retired;
+  const auto now = _services.wall.unix_ms();
   {
     Lock lock(_mutex);
     std::set<std::filesystem::path> wanted;
+    size_t place = 0;
     for (const auto& options : backends)
       if (!wanted.insert(options.path.lexically_normal()).second)
         throw std::invalid_argument("duplicate storage backend: " + options.path.lexically_normal().string());
@@ -511,6 +523,7 @@ void StoragePool::reconfigure(const std::vector<StorageBackendOptions>& backends
           Lock backend_lock(backend->mutex);
           backend->options = options;
           backend->configured = true;
+          backend->place = place++;
         }
         _backends.push_back(std::move(backend));
         continue;
@@ -518,11 +531,13 @@ void StoragePool::reconfigure(const std::vector<StorageBackendOptions>& backends
       auto& backend = **existing;
       Lock backend_lock(backend.mutex);
       backend.configured = true;
+      backend.place = place++;
       if (backend.options.limit != options.limit || backend.options.reserve_free != options.reserve_free) {
         backend.options.limit = options.limit;
         backend.options.reserve_free = options.reserve_free;
         ++backend.generation;
-        backend.set_online(false, _online_backends);
+        backend.set_online(false, _online_backends, now);
+        backend.last_error = "not opened yet with its changed limits";
         if (backend.store) backend.departed_removals += backend.store->held_removals() + 1;
         retired.push_back(std::move(backend.store));
       }
@@ -531,7 +546,7 @@ void StoragePool::reconfigure(const std::vector<StorageBackendOptions>& backends
       Lock backend_lock(backend->mutex);
       if (!wanted.contains(backend->options.path.lexically_normal())) {
         backend->configured = false;
-        backend->set_online(false, _online_backends);
+        backend->set_online(false, _online_backends, now);
         ++backend->generation;
         if (backend->store) backend->departed_removals += backend->store->held_removals() + 1;
         retired.push_back(std::move(backend->store));
@@ -1510,6 +1525,20 @@ bool StoragePool::every_backend_online() const {
     if (backend->configured && (!backend->online || !backend->store)) return false;
   }
   return true;
+}
+
+std::vector<StoragePool::BackendState> StoragePool::backend_states() const {
+  std::vector<std::pair<size_t, BackendState>> placed;
+  for (const auto& backend : snapshot()) {
+    Lock lock(backend->mutex);
+    if (!backend->configured) continue;
+    placed.push_back({backend->place, {backend->options.path, backend->online, backend->online ? std::string() : backend->last_error, backend->since_unix_ms}});
+  }
+  std::sort(placed.begin(), placed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  std::vector<BackendState> states;
+  states.reserve(placed.size());
+  for (auto& [place, state] : placed) states.push_back(std::move(state));
+  return states;
 }
 
 bool StoragePool::degraded() const {

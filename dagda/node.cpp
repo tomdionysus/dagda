@@ -223,14 +223,17 @@ void Node::report_data_health() {
   auto& readiness = _context.readiness();
   // On the io, beside a reload: the count a reload keeps, not _options.
   const auto backends = _data_backends.load(std::memory_order_relaxed);
+  std::string offline;
+  for (const auto& backend : _data->backend_states())
+    if (!backend.online) offline += "; " + backend.path.string() + ": " + backend.why;
   if (backends == 0) {
     // An edge node hosts no extents: nothing to report.
     readiness.clear("dagda.data");
   } else if (_data->degraded()) {
-    readiness.set("dagda.data", Health::not_ready, "no DATA backend is online of " + std::to_string(backends));
+    readiness.set("dagda.data", Health::not_ready, "no DATA backend is online of " + std::to_string(backends) + offline);
   } else if (!_data->every_backend_online()) {
     readiness.set("dagda.data", Health::degraded,
-                  "a DATA backend is offline: " + std::to_string(_data->online_backends()) + " of " + std::to_string(backends) + " online");
+                  "a DATA backend is offline: " + std::to_string(_data->online_backends()) + " of " + std::to_string(backends) + " online" + offline);
   } else if (const auto limit = _data->limit(); limit && _data->used() >= limit) {
     readiness.set("dagda.data", Health::degraded, "the DATA pool is full: " + std::to_string(_data->used()) + " of " + std::to_string(limit) + " bytes");
   } else {
@@ -1828,7 +1831,9 @@ void Node::stop_maintenance() {
 //   agree.<space>.state (working, recovering, unfounded, unknown) and .why (what an operator does
 //   about it), for each space served to space_founding();
 //   storage.used, storage.limit, storage.backends_online, storage.degraded,
-//   storage.barriers (the DATA pool); control.used, control.limit;
+//   storage.barriers (the DATA pool); storage.disk.<n>.path, .state (online, offline), .why (why it
+//   is offline, else empty) and .since_unix_ms (since when it has been so, as this process saw it),
+//   for each configured disk, from 0 in the order configured; control.used, control.limit;
 //   data_store.loose_reaffirmation_fast_paths,
 //   data_store.loose_reaffirmation_full_validations,
 //   data_store.presence_index_entries, data_store.pack_recovery_truncated_tails,
@@ -1910,6 +1915,21 @@ void Node::publish_status() {
   put("storage.backends_online", u64(_data->online_backends()));
   put("storage.degraded", _data->degraded());
   put("storage.barriers", u64(_data->physical_barriers()));
+  const auto disks = _data->backend_states();
+  for (size_t at = 0; at < disks.size(); ++at) {
+    const auto disk = "storage.disk." + std::to_string(at);
+    put(disk + ".path", disks[at].path.string());
+    put(disk + ".state", std::string(disks[at].online ? "online" : "offline"));
+    put(disk + ".why", disks[at].why);
+    put(disk + ".since_unix_ms", u64(disks[at].since_unix_ms));
+  }
+  {
+    // Those a reload took out of the configuration are shown no more.
+    dannan::contract::Lock lock(_shown_mutex);
+    for (size_t at = disks.size(); at < _disks_shown; ++at)
+      for (const auto* field : {".path", ".state", ".why", ".since_unix_ms"}) surface.withdraw("dagda.storage.disk." + std::to_string(at) + field);
+    _disks_shown = disks.size();
+  }
   put("control.used", u64(_control->used()));
   put("control.limit", u64(_control->limit()));
 
@@ -1919,7 +1939,7 @@ void Node::publish_status() {
   if (_node_local) put("keys.node_local.seals", u64(_node_local->seals()));
 
   if (_space_founding) {
-    dannan::contract::Lock lock(_agree_shown_mutex);
+    dannan::contract::Lock lock(_shown_mutex);
     const auto states = _space_founding->states();
     for (const auto& [space, state] : states) {
       put("agree." + space + ".state", std::string(agree::space_state_name(state)));

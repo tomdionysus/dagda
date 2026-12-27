@@ -351,6 +351,19 @@ class DAGDA_EXPORT StoragePool final : public contract::ObjectStore {
   /// Whether every configured backend is online now: only then is an object
   /// get() did not find known not to be here.
   bool every_backend_online() const;
+  /// One configured backend, as an operator is shown it.
+  struct BackendState {
+    std::filesystem::path path;
+    bool online = false;
+    /// Why it is offline; empty while it is online.
+    std::string why;
+    /// Since when it has been online, or offline, Unix milliseconds: the time this process first
+    /// saw it so, which a new reason does not move and a restart does not keep.
+    uint64_t since_unix_ms = 0;
+  };
+  /// Every configured backend, in the order they are configured. Waits on nothing but the pool's
+  /// short locks; safe from any thread.
+  std::vector<BackendState> backend_states() const;
   /// Backends are configured and none is online: the plane holds nothing it
   /// should, and says so rather than reporting itself ready (requirements
   /// section 7).

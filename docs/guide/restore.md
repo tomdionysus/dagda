@@ -134,6 +134,24 @@ for a `Freshness::fresh` answer of `caught_up` whose `peers_compared` is the num
 that hold it (@ref caught_up "Caught up"). In a space without a majority the answer can be true with peers
 that stopped in an orderly way left out, so the count matters here; `unheard` names them.
 
+## A DATA folder that is not there {#missing-folder}
+
+A configured DATA folder that does not exist, or a disk that leaves a running node, does not stop the
+node. It never makes the folder: on a disk that failed to mount, that would put DATA on the filesystem
+beneath. While the folder is away:
+
+- the log has the error `storage backend offline <path>: <reason>`, once for each new reason;
+- the readiness check `dagda.data` names the folder and the reason: `not_ready` with no disk online,
+  `degraded` while another disk is;
+- the status shows each configured disk, `<n>` counting from 0 in the order configured:
+  `dagda.storage.disk.<n>.path`, `.state` (`online` or `offline`), `.why` and `.since_unix_ms`. The time
+  is when this process first saw the disk in that state, so a restart starts it again;
+- puts go to the disks that are online. With none, each put to this node is refused as
+  `503 storage_unavailable`, and never as a full store (`507 storage_full`).
+
+The node looks again by itself. When the folder appears, with its marker or new and empty, the disk comes
+online with what it holds, with no restart.
+
 ## Replacing a DATA disk {#replace-disk}
 
 A node records each DATA backend twice: a marker, `.macha.backend`, in the backend's root, and a copy

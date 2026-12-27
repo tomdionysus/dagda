@@ -38,6 +38,11 @@ Handled gave_up() { return Handled::failed(503, "stopping", "DATA resource admis
 // A request that waited its whole data_wait and still has no admission: busy, to be
 // asked again later.
 Handled waited_out() { return Handled::failed(503, "storage_busy", "DATA resource admission busy past its wait; try later"); }
+// A put the pool did not take: full, or no disk is there to take it, which is no full store.
+Handled put_refused(const StoragePool& data) {
+  if (!data.online_backends()) return Handled::failed(503, "storage_unavailable", "no DATA disk is online");
+  return Handled::failed(507, "storage_full", "storage limit reached");
+}
 
 }  // namespace
 
@@ -628,13 +633,12 @@ Handled StorageServer::handle_put(const dannan::membership::NodeRecord& peer, Fr
       // Bound to this process and the backend incarnation that took it: a
       // later barrier for a covered generation waits on nothing.
       const auto ticket = bytes.empty() ? _data.put_deferred(object.id, object.data, classes) : _data.put_deferred_in_place(object.id, bytes, classes);
-      if (!ticket) return Handled::failed(507, "storage_full", "storage limit reached");
+      if (!ticket) return put_refused(_data);
       if (_offers) _offers->arrived(object.id);
       advertise();
       return reply(dannan::net::message::ok, message::encode_ticket(*ticket));
     }
-    if (!(bytes.empty() ? _data.put(object.id, object.data, classes) : _data.put_in_place(object.id, bytes, classes)))
-      return Handled::failed(507, "storage_full", "storage limit reached");
+    if (!(bytes.empty() ? _data.put(object.id, object.data, classes) : _data.put_in_place(object.id, bytes, classes))) return put_refused(_data);
     if (_offers) _offers->arrived(object.id);
     advertise();
     return Handled::processed();

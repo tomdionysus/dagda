@@ -1416,7 +1416,8 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
             ok = _data.put(id, data, classes);
           }
           if (ok && !held) _context.events().notify(_storage_event);
-          if (!ok) why = "507 storage_full: storage limit reached";
+          // With no disk online nothing was measured, so the store is not called full.
+          if (!ok) why = _data.online_backends() ? "507 storage_full: storage limit reached" : "503 storage_unavailable: no DATA disk is online";
         }
       } catch (const std::exception& error) {
         why = error.what();

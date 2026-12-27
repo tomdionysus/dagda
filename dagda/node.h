@@ -954,10 +954,11 @@ class DAGDA_EXPORT Node {
   std::unique_ptr<store::StorageServer> _server;
 
   std::unique_ptr<agree::SpaceFounding> _space_founding;
-  // The spaces whose state the status shows. Taken with no other lock held, and none is taken inside it
+  // The spaces whose state the status shows, and how many disks. Taken with no other lock held, and none is taken inside it
   // but the founding's and the surface's own.
-  dannan::contract::Mutex _agree_shown_mutex;
-  std::set<std::string> _agree_shown DANNAN_GUARDED_BY(_agree_shown_mutex);
+  dannan::contract::Mutex _shown_mutex;
+  std::set<std::string> _agree_shown DANNAN_GUARDED_BY(_shown_mutex);
+  size_t _disks_shown DANNAN_GUARDED_BY(_shown_mutex) = 0;
 
   std::unique_ptr<lease::RosterMembership> _membership;
   std::unique_ptr<lease::LeaseKeeper> _keeper;
