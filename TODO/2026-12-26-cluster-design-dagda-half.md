@@ -2095,6 +2095,8 @@ of the code (lines below are the tag's); the paths not read are named.
    operator says the cluster is not going back, and never as part of the founding act.
    A revert after it is a migration back, which is not designed and is not offered.
 
+(Superseded 2026-12-27: the state's marker moves at the first open, and what ends a revert is the first removal; `2026-12-27-collection-rule.md`, "The state's marker".)
+
 ### The revert, before the layout moves
 
 - The founding act records in each store, beside the mark, the point its own writes

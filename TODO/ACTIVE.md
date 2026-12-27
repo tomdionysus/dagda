@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 20:02Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 20:15Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
 never GitHub; apart from them the two are equal, the forge's `github-pull/1` and `/2` having been deleted on the maintainer's word (16:57Z). Ordinary pushes go to both, never forced. Kept on the old history on purpose:
@@ -31,7 +31,7 @@ The holder's question is written (red `338491d4`, `b1d2ea12`; code `b8c8fe0c`), 
 | `runclosed.sh` (trees `b1d2ea12` and `b8c8fe0c`) | which puts a holder may take as closed | `closedq.exit`: redclosedq 1 (9 of 9 of `NodeClosedPuts`); greenclosedq 0 (9, and the messages' cases); suite 0 |
 
 `redput` has run: 13 of 13 failed, as designed. `fuzz/store_fuzz.cpp` still needs a compile. No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are `990be292`, `989c6b5e`, `4ed8423d` and in every shipped tree. The shadowed `ids` in `distributed_store.cpp` is mended in `1955f3f8`; a copied loop variable in `heads_caught_up_test.cpp` (line 1039) still warns.
-**Next, in order:** (1) layout v20; docs and changelog for the probe, owed copies and the claims' sync; (2) stage 3, the rule. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
+**Next, in order:** (1) the state's v20 marker: decided, six red tests listed ("The state's marker" in the collection-rule file), nothing written; an older Dagda would otherwise read named claims as none; (2) stage 3, the rule. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
 
 **The class placement run has ended** (counts in `COMPLETED.md`); three of its 1043 suite cases failed. `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is a known red. Two are to be looked at:
 `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s; an object dropped stays on `a`; likely the same fault, not shown) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
@@ -2287,6 +2287,8 @@ agreed list that may hold the class, in reach or not; that member count is repor
 of one member with spread 2 would report every write short for ever, a shortfall repair can never pay (Ilmarinen
 would never repack); three members with two down are short, truly. Repair's wanted copies are bounded the same.
 
+- **The state's marker goes to v20 at the first open of 0.9.0, and removal is held after a found-over until the operator says it is not going back (Dagda, 2026-12-27; the coordinator told).** Reason: a released Dagda reads a checkpointed
+  named claim as no claim and could free live objects; only the state's marker makes it refuse. The revert puts back metadata preserved at the act, so only a removal ends it. Replaces the entry below on when the marker moves.
 - **The move to layout v20 is its own step after the founding (Dagda, 2026-12-26; LDC told).** Reason: Dagda 0.5.0
   (Macha's pin) refuses a state whose `storage-layout` is not exactly v19, and never lists unknown names at the top
   of the state directory or of a marked storage directory (read at the tag, not run). So the founding writes only

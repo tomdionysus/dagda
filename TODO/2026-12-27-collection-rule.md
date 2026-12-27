@@ -486,3 +486,29 @@ Its red test is named now, by the coordinator's order: `LedgerPutClaims.ADropped
 **Tests, red first:** D1 to D4, L6, `NodeMaintenance.AReferenceACommitEndsLeavesAHolderWithoutTheSpace` (from `feature/claim-spaces`), and: two spaces naming one object, the end in one keeps it; a release for one
 space leaves another's claim; a dropped hold's claim goes with no later commit; a shared hold stays open past its first commit; the author's answer is never ahead of its head; a number is
 not given twice after a restart or a restored store; a commit and a merge carry every author's closed puts though the owner's codec knows nothing of them; a record without the field keeps its hash; a clock at its bound still takes a commit of a writer that puts; a deferred put's claim survives a crash after the barrier; an older ledger is read as zero space, and a v20 one is refused by the older reader.
+
+## The state's marker (layout v20), found and decided 2026-12-27, about 20:15Z (nothing written)
+
+**The fault it closes, by reading.** A released Dagda looks only whether `retention/ledger` exists and never reads what it says (base `ledger/retention.cpp`, its open; ours since `2`). While a named claim's frame is in the
+journal it refuses the unknown operation; after a checkpoint the claims are in the named tries alone, which it does not know, so it opens the state, reads those objects as claimed by nothing, and can free live ones. The marker "2"
+therefore protects nothing from an older build. `<state>/storage-layout` does: every released Dagda compares it whole and refuses any other text.
+
+**Decided (this session; told to the coordinator):**
+- `<state>/storage-layout` says `dagda-state-layout-v20 <domain>`. A v19 state of the same domain is brought up at its open: the marker durably first, then the ledger. A stop between the two leaves v20 over a ledger of "1", which the ledger's own open finishes. A v19
+  state of another domain is refused by name, unchanged. A fresh state is begun at v20.
+- **Only the state's marker moves.** Objects, packs, backend markers and the sealing's associated data stay v19 (`SealingScheme::v19`, `layout_version`): nothing about them changes, and no object is rewritten.
+- **"v20" was the name of two moves.** This one keeps it, as ruled for the claims. The SHA-384 cut of `2026-12-06-layout-v20.md` takes the number after it when it is built; hosts told "48-byte ids in v20" are told so then.
+- `dagda-migrate` ends a move from v18 at the v20 marker, since it opens the ledger and so makes the named tries; its marker is written last, as now. `--reverse`, the manifest, `dagda-restamp` and `dagda-upgrade-check` accept v19 and v20 of the domain.
+  `migrate/migrate.cpp` compares with `state_layout_marker` at about 744, 1086, 1270, 1296 and 1398, and `migrate/manifest.cpp` at 709: each is to be looked at.
+
+**What it does to the revert.** The plan said a founded-over store can be put back until "the separate layout v20 move". The first commit under the new line writes named claims, so the marker cannot wait for the operator. The corrected revert
+(`2026-12-26-cluster-design-dagda-half.md`) does not need it to: it puts back the metadata preserved whole at the act, the marker with it. What does end a revert is the first removal of an object the preserved heads name. So
+**removal must be held from the act until the operator says the cluster is not going back**; that word is the separate move. Belongs to step 11; red case: an object replaced after the act is still there when the preserved metadata is put back.
+
+**Tests, red first** (`store_state_layout_test.cpp` unless said):
+1. a fresh state is marked v20, byte for byte (the present v19 byte test changes: the layout is the claim's, ruled 2026-12-21 and 2026-12-27);
+2. a v19 state of the domain opens and is v20 after; of another domain it is refused and left as it was;
+3. a marker that cannot be written leaves v19 and opens nothing;
+4. the text a released Dagda expects is not what a state holds once a named claim is in it: a node opened over a v19 state, one claim, a checkpoint;
+5. a stop between the marker and the ledger opens again whole (`ledger` tests);
+6. a move from v18 ends at v20; `--reverse` from v20 without named claims reaches v18; with one it is refused as now.
