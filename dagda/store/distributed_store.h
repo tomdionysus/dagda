@@ -36,6 +36,7 @@
 #include "dagda/ledger/availability.h"
 #include "dagda/ledger/claim_debts.h"
 #include "dagda/ledger/owed_copies.h"
+#include "dagda/store/class_rule.h"
 #include "dagda/store/control_objects.h"
 #include "dagda/store/data_work.h"
 #include "dagda/store/durability_ticket.h"
@@ -387,6 +388,14 @@ struct DAGDA_EXPORT DistributedStoreOptions {
   bool founder = false;
   /// Copies each object is placed on (Macha's dht.replicas).
   size_t replication = 3;
+  /// The domain's object classes, each with its own count and the capability its holders need. An
+  /// object none of them speaks for is kept in `replication` copies on any storing node (ClassRule).
+  std::vector<PlacedClass> classes;
+  /// The class of an object written with none named; empty, or a name `classes` has not, none of them.
+  std::string stored_kind_class;
+  /// Whether a node has a capability a class asks for. None given: no node has any. Called from any
+  /// thread, under no lock of the store's; it must not wait.
+  HasCapability has_capability;
   /// k of the replicated level: the maintainer's default of 2 (2026-11-04). Macha's own
   /// write_copies of 1 is the persisted level, which is what Macha asks for.
   size_t write_copies = 2;
