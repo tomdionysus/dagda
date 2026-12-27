@@ -29,9 +29,9 @@ All first compiled by the stage's run. Expected: `red1` at `dabad5884`, 9 of its
 Its documents are written (`b7d80747`, `60418c2e`: a loose file's renewed time has no barrier until stage 2's put claim). Then stage 1's report to LDC, and stage 2 (claims naming their space, layout v20):
 designed on 2026-12-27 and accepted by LDC (one put number for each hold; the closed numbers in a field of Dagda's own record): "Stage 2, as designed", at the end of `TODO/2026-12-27-collection-rule.md`.
 **Stage 2 is begun, its first slice the field itself.** Seam `9c4affca` (not compiled): `Record::closed_puts`, `HistoryEntry::closed_puts`, and `record_hash`'s fourth argument, which nothing yet hashes or carries. Its red tests are written: the record's and the replica's in
-`5cbc7aa4`, the reconciler's in `fe49bd93` (the red tree; 12 cases, all to fail; not compiled, not run), with `closed_puts_change` and `closed_puts_after` declared as stubs. **The code is in hand.** The tests: `heads_record_test.cpp`
+`5cbc7aa4`, the reconciler's in `fe49bd93` (the red tree; 12 cases, all to fail; not compiled, not run), with `closed_puts_change` and `closed_puts_after` declared as stubs. **The code is `6fa8786a`** (not compiled). Its run is ready beside stage 1's on build-host-4 (`runclosed.sh`, uses stage 1's build tree, so it starts only when `stage1.exit` is there): expected `closed.exit` "red 1; named 0; green 0;", the red step 12 of 12 failed. **Next: the ledger's red tests for space and put claims.** The tests: `heads_record_test.cpp`
 (the record's form keeps the field; the hash binds it; a whole and a delta entry carry it; more than a clock may hold is refused writing), `heads_replica_test.cpp` (a restart keeps it, from history and from the checkpoint; a delta entry holds
-only what differs from the parent's, an author dropped among it; another replica takes both) and `heads_reconcile_test.cpp` (a commit carries its parent's; a merge takes the greater of each author), for an owner whose codec knows nothing of it. Then the code, wherever a record is built: `record.cpp`; `replica.cpp` (history load, materialising, re-root,
+only what differs from the parent's, an author dropped among it; another replica takes both) and `heads_reconcile_test.cpp` (a commit carries its parent's; a merge takes the greater of each author), for an owner whose codec knows nothing of it. The code is wherever a record is built: `record.cpp`; `replica.cpp` (history load, materialising, re-root,
 re-anchor, import, `store_commit`); `space.cpp` (`commit_attempts`, `maybe_reconfigure`); `exchange.cpp` (`reconcile`; the published entry, whose delta form needs the parent's; a record fetched whole from a peer); `offline_restamp.cpp`. A founding commit closes nothing. The section is written only when it is not empty, and one written
 empty is refused. Then the ledger's space and put claims (ops 5 and 6), the hold and its number, the wire, and the holder's question.
 Their seam is whole at `de4c2327` (first half `fa278d90d`): every new call is declared and renews nothing yet; `ClusterNodeOptions::store_files` and `AuthorAlone`'s wall and files let a case refuse a node's files.
@@ -39,6 +39,8 @@ Their seam is whole at `de4c2327` (first half `fa278d90d`): every new call is de
 name the wrong key. Mended in `53f51fd9` (feature/space-references), not compiled. `HeadsDeclaration.*` forces it. Every queued tree on build-host-3 from run7c on
 has the mend; run7b keeps one without it, so **run7b ends "red7b 1; green7b 1; mended7b 0;"**: its green step is this fault's red. run5cd and run7a predate the function.
 LDC is told of B2 and of the loose renewal's durability with stage 1's report.
+**Counts in at 14:05Z:** stage 1's red1 66 ran, 9 failed, the nine expected; class placement's redplace 15 ran, 14 failed, as expected; the queued-cancel run's red step 2 ran, both failed (the durable case as expected; the older one
+too, whose cause is still to be read in `red-run.log`: its expectation of no replicas is new in `11383ca2`).
 **Then, in order:** run7a to run7g, run5cd. run7h is not run.
 **The push of 02:26Z is done** (Decisions). Six branches never go to GitHub.
 Dannan's `no_space_named` is on its develop, `130851d2`, last of cluster::Reason.
@@ -1874,6 +1876,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+- **A delta's closed puts, where they cannot be told (2026-12-27).** An entry whose primary parent is not here, or whose change names more than 65,536 authors, goes as a whole body rather than failing the
+  commit: a whole body always stands alone. A record's closed puts of 0 make it invalid, not only its encoding.
 
 - **The put numbers an author has closed are a field of Dagda's own record, `closed_puts` (2026-12-27; the coordinator refused a second clock entry).** One number for each hold. Reason: the clock keeps one meaning and all its 65,536
   writers, and Dagda writes and joins the field itself, so no host's codec or `advance_clock` changes. Beside a delta it holds only what differs from the parent's, an author at 0 being one that was dropped: "only what was raised" could not say that R17
