@@ -387,6 +387,13 @@ It is the shape and the rule of an authors' answer (`Exchange::closed_puts`), ma
   is not relearnt, and no commit gains a write or a sync.
 - **Bounded:** an author no head's clock has, and no claim here is of, is dropped (R17). The noughts beside
   a delta entry go, with `closed_puts_change()` and the pure `closed_puts_after()`.
+- **At a fold** every head in `beside` is known by the heads standing here, so `beside` is restated as the
+  heads accepted here at that moment. If this node's heads later go back, a head in `beside` is no longer
+  known and the statement is refused whole.
+- **The proposer's sum** (`Replica::closed_puts_after(parent, clock, closing)`) stays, with the parent's
+  numbers read from the facts. Its result waits under the proposal's hash and is folded in on acceptance.
+- **`closed_facts(head)`** answers the statement's numbers when every head in `beside` is `head` or an
+  ancestor of it, and nothing otherwise.
 - **Leaves the code:** `Record::closed_puts`, `HistoryEntry::closed_puts`, `record_hash()`'s fourth
   argument, the trailing bytes in both encodings and in `offline_restamp.cpp:193`.
 
