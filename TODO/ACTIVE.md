@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 20:20Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 20:30Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
 never GitHub; apart from them the two are equal, the forge's `github-pull/1` and `/2` having been deleted on the maintainer's word (16:57Z). Ordinary pushes go to both, never forced. Kept on the old history on purpose:
@@ -32,9 +32,11 @@ The holder's question is written (red `338491d4`, `b1d2ea12`; code `b8c8fe0c`), 
 
 `runput2.sh` ended at 20:17Z: every named step as designed (`COMPLETED.md`); `runwire.sh` runs since. **Its head suites have 10 failures, all `NodeDeclaredSpaces.Sooner*`** (step 7's cases, run there for the first time): nothing goes sooner, so each
 "is gone" check fails and the two readers' cases have nothing to tell. It errs on the safe side. Cause not found. That tree is from before a holder makes a put's claim, so the finding below does not explain it; a first suspect is stage 1's renewals (what was put again waits the whole grace).
-**A fault found on reading, on the tip, NOT mended: the sooner way knows only plain claims.** `ClaimStore::claims()` gives plain claims alone, and three places judge by it: `unkept_here` (store/unkept.cpp), `control_sooner` and `released_here` (both node.cpp). So a member that holds
-a CONTROL object only by a claim that names its space can answer "nothing here keeps it", and the asker removes its own copy: **unsafe**; and what was claimed and released by name never counts as released, so it never goes sooner, nor at all where there is no owner. The asker's own
-standing claims are asked through `retained` as well; that this counts named claims is to be read. Mend: one question on the claim store for "stands" and "was claimed and is wholly released", over both kinds, used by all three. Red first, in store_unkept_test (a member with only a named claim, a commit's and a put's) and in the node's cases.
+**A fault found on reading, on the tip, being mended: `ClaimStore::claims()` gives plain claims alone, and these judge by it** (`retained` and `put_again` count named claims already):
+- **unsafe:** `unkept_here` (store/unkept.cpp): a member holding a CONTROL object only by a claim that names its space can answer "nothing here keeps it"; `remove_here` (store/remove.cpp): an instant delete can remove DATA that a put under an open hold claims by name.
+- never frees: `control_sooner` and `released_here` (node.cpp), and `unreferenced_here` with no owner (store/unreferenced.cpp).
+- not a removal, for stage 3: the claims reply and repair's use of it (store/storage_server.cpp, store/distributed_store.cpp) carry plain claims only, so a copy repair makes has no named claim. The inventory keeps it once a head names it.
+Mend: `ClaimStore::released(class, id)`, "claimed here once and wholly released, over both kinds, read at once", for the three that never free; `retained` for the two unsafe. An instant delete lets no named claim go: the caller's clock names no space. Red first: store_unkept_test, store_remove_test, store_unreferenced_test, ledger_named_claims_test, and a node's sooner case.
 No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are `990be292`, `989c6b5e`, `4ed8423d` and in every shipped tree.
 **Next, in order:** (0) the named-claims fault above, red first, and the cause of the 10 `Sooner*` failures; (1) stage 3, the rule: its tests first; the state's v20 marker is written (red `94a921e4`, code `30a00a01`), never compiled, its run last in the table; (2) the runs' counts to `COMPLETED.md` and the coordinator. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
 
