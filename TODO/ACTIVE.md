@@ -442,6 +442,9 @@ failed, green 6 of 6 passed on build node D (20:42Z); `ledger_availability_test.
        ledger here has. The survey's difference carries the holder's value (`survey_by_diff`, the branch for "held there, lacking
        here", drops it today): `PeerHolds` keeps it for objects not of the stored kind's class alone.
      - `count_copies` (`ledger/availability.cpp`) judges `below` by one count for all objects: it needs the object's own.
+     - *Red tests written, `ace8679f7` (local, not compiled):* `StoreClassPlacement.*`, 7 cases in `store_class_placement_test.cpp`; the
+       commit also declares `DistributedStoreOptions::classes`, `stored_kind_class` and `has_capability`, which nothing reads yet.
+       `ACopyOfUnknownClassIsNeverDroppedAsSurplus` is expected red on its last line, the others on their count. Next: the store's code.
      - *Read for it, 2026-12-27, no code yet:* `run_write` already has the write's own `PutClasses`; an object held here may have more, so its set is asked
        of the two joined. Its order is `owners_of` the sets, then the fallbacks of each; `floor` is a majority of the owners (or the spread, at most them);
        `target` becomes the owners' number, not `replication`; a fallback stands in only for an owner of its own set, since one without the
