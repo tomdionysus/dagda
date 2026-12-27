@@ -9,6 +9,11 @@ shipped and the gate counts.
 One atomic push, 16:34:48Z to 16:35:01Z, each ref leased on the forge's own value, on the maintainer's yes for this push: 188 forced (175 branches, 13 tags), 19 already equal, none new, none deleted. Read back: every ref as sent, and
 all 226 GitHub entries (peeled tags counted) equal. No target reaches a commit from before the rewrite; every value replaced is in the backup. The mirror's pack went from 56.6 MB to 9.68 MiB.
 
+## Collection rule, stage 2: the ledger's named claims and their migration (2026-12-27, build-host-4)
+
+feature/space-references, `runled.sh`. Ledger: red 14 of 14 failed (`d45d86d1`), green 14 of 14 passed. Migration: red 6 of 6 failed (`ef1bc7cd`), green 6 of 6 passed (`d88a2680`). Ledger and migration suites: 444 passed, 22 skipped, 1 disabled, 1 failed
+(`LedgerRetention.AnUnmovedLegacyCheckpointIsRefusedAndAMovedOneRemoved`, see `ACTIVE.md`). The skips read Macha's fixtures, which the run did not name; the same binary run again over those families with them named: 42 passed, none skipped.
+
 ## Collection rule, stage 1 (renewals) green, and stage 2's closed puts (2026-12-27, build-host-4)
 
 feature/space-references, `runboth.sh`, ended before 17:38Z. Stage 1: the 17 named cases passed, the first run's five failures among them; store and head suites 783 ran, 736 passed, 46 skipped, 1 failed. Slice 1 of stage 2 (`closed_puts` in Dagda's own
