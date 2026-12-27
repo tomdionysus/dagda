@@ -37,7 +37,8 @@ class DAGDA_EXPORT ControlTreeNodeStore final : public TreeNodeStore {
   static ControlTreeNodeStore for_reading(store::LocalStore& control, store::ControlObjectSource& source) {
     return ControlTreeNodeStore(control, source, Mode::read);
   }
-  // A commit writes each new node on this node alone; a root is committed once
+  // A commit writes each new node on this node alone and makes each it uses again
+  // young (LocalStore::touch), so none goes as old; a root is committed once
   // this node holds every node it addresses. The peers are sent them afterwards.
   // `hold`: takes each node before it is asked whether it is here, so none the tree
   // uses again is swept before the commit claims it. None: an offline tool's, with no
@@ -52,7 +53,7 @@ class DAGDA_EXPORT ControlTreeNodeStore final : public TreeNodeStore {
   }
 
   // Writes the node and returns its content address. Throws std::logic_error on a
-  // reader, and std::runtime_error when this node cannot hold it, so a commit never
+  // reader, and std::runtime_error when this node cannot hold it or make it young, so a commit never
   // publishes a root it cannot read.
   ObjectId put(std::span<const uint8_t> node) override;
 

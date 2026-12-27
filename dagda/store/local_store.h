@@ -262,7 +262,9 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   /// The scheme objects are sealed under (LocalStoreOptions::sealing).
   const SealingScheme& sealing() const noexcept { return _sealing; }
 
-  /// Strict: true once the object is durable here; false if admission refused
+  /// Strict: true once the object is durable here, and young: one held already is
+  /// touched, its age counted from now, and a throw if that cannot be done, since a
+  /// collector goes by it. False if admission refused
   /// it (capacity or reserve). Throws std::runtime_error for bytes that are
   /// not the id's ("object hash mismatch") or a device that failed, and
   /// std::logic_error on a blind store, which cannot seal. `classes`, here and in
@@ -281,8 +283,8 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   /// As put_deferred, sealing the bytes where they lie (put_in_place).
   std::optional<uint64_t> put_deferred_in_place(const ObjectId&, std::span<uint8_t>, const ledger::PutClasses& classes = {});
   /// Stores a record a member sealed, as it is, under either role: strict,
-  /// true once durable, false if admission refused it; true at once for an
-  /// object already held. The id is taken to name the plaintext; a blind
+  /// true once durable, false if admission refused it; for an object already
+  /// held the record stands and is touched, as put. The id is taken to name the plaintext; a blind
   /// store cannot check it, and a member does not open it here. Throws
   /// std::invalid_argument for a record whose sizes disagree and
   /// std::runtime_error for a device that failed.
@@ -392,7 +394,10 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   /// time: a packed record's touched_ms, a loose file's modification time.
   std::filesystem::file_time_type last_write(const ObjectId&) const;
   /// Marks the object used now: a touch record for a packed one, the
-  /// modification time for a loose one.
+  /// modification time for a loose one. False when it is not here; throws
+  /// std::runtime_error when it is and cannot be marked. The mark is not awaited to
+  /// be durable. Waits on the device under the object's lock, and first on the
+  /// start-up scan.
   bool touch(const ObjectId&);
   /// Whether the object is held as a pack record rather than a loose file.
   bool is_packed(const ObjectId&) const;
@@ -483,6 +488,17 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   SealedObject seal(const ObjectId&, std::span<const uint8_t>) const;
   // The sealed record opened and checked against the id.
   Bytes open(const ObjectId&, const SealedObject&) const;
+  // Whether the object is here, packed or loose. Called with its lock and _mutex
+  // held; _mutex is released across the look at the disk.
+  bool here_locked(const ObjectId&, dannan::contract::Lock&) const DANNAN_REQUIRES(_mutex);
+  // The loose file's time set to the node's wall. Throws std::runtime_error where it
+  // cannot be, but for a cache's.
+  void set_loose_time(const std::filesystem::path& file) DANNAN_EXCLUDES(_mutex);
+  // Makes an object that is here young: a touch record for a packed one, its file's
+  // time for a loose one. Throws when it cannot. The generation to await for the
+  // object, and a packed one's touch, to be durable; 0 when none. Called with the
+  // object's lock and _mutex held; _mutex is released across the I/O.
+  uint64_t renew_locked(const ObjectId&, dannan::contract::Lock&) DANNAN_REQUIRES(_mutex) DANNAN_EXCLUDES(_pack_io_mutex);
   // Stores a record not held yet, sealed already, as a loose file or a pack
   // record by its plaintext size; `generation` is the durability generation
   // to await (0 when none). Called with the object's lock and _mutex held,

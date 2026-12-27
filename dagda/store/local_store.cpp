@@ -858,7 +858,14 @@ bool LocalStore::put_loose_locked(const ObjectId& id, const SealedRecord& sealed
       if (header.size() + sealed.ciphertext.size() != need) throw std::logic_error("local store loose object size mismatch");
       _files.install(file, header, sealed.ciphertext);
       // Its age is read on the node's wall (age_ms), so it is stamped from it, as a touch is.
-      (void)_files.set_time(file, wall_file_time());
+      try {
+        set_loose_time(file);
+      } catch (...) {
+        // Not stored, so not left where no account holds it.
+        std::error_code ignored;
+        std::filesystem::remove(file, ignored);
+        throw;
+      }
       installed_stamp = loose_stamp(file);
       if (!installed_stamp) throw std::runtime_error("cannot stat installed local object");
     }
@@ -948,6 +955,58 @@ bool LocalStore::store_sealed_locked(const ObjectId& id, const SealedRecord& sea
   return pack ? put_packed_locked(id, sealed, classes, true, generation, lock) : put_loose_locked(id, sealed, classes, true, generation, lock);
 }
 
+bool LocalStore::here_locked(const ObjectId& id, Lock& lock) const {
+  if (_packed.contains(id)) return true;
+  const auto file = path(id);
+  Unlocked unlocked(lock, _mutex);
+  return std::filesystem::exists(file);
+}
+
+void LocalStore::set_loose_time(const std::filesystem::path& file) {
+  // A cache's ages order what it drops and promise nothing.
+  if (!_files.set_time(file, wall_file_time()) && _mode != LocalStoreMode::ephemeral)
+    throw std::runtime_error("cannot set the time of local object " + file.string());
+}
+
+uint64_t LocalStore::renew_locked(const ObjectId& id, Lock& lock) {
+  const bool durable = _mode != LocalStoreMode::ephemeral && _durability_domain;
+  if (_packed.contains(id)) {
+    // A compact touch record makes the re-affirmation's age survive a crash.
+    uint64_t record_size = 0;
+    PackEntry record;
+    if (_mode != LocalStoreMode::ephemeral) ensure_accounting_dirty(lock);
+    const auto touched = _wall.unix_ms();
+    append_pack_record_locked(pack_touch, id, nullptr, touched, &record, &record_size, lock);
+    note_touch_record_locked(id, touched, record.file, record_size);
+    _used.fetch_add(record_size, std::memory_order_relaxed);
+    if (!durable) return 0;
+    const auto generation = _durability_domain->complete_mutation(record.file, _packs);
+    _last_mutation_generation = std::max(_last_mutation_generation, generation);
+    _provisional_generations[id] = generation;
+    _provisional_order.push_back({generation, id});
+    reap_durable_generations_locked();
+    return generation;
+  }
+  std::optional<LooseStamp> verified;
+  if (const auto found = _verified_loose.find(id); found != _verified_loose.end()) verified = found->second.stamp;
+  std::optional<LooseStamp> touched;
+  {
+    const auto file = path(id);
+    Unlocked unlocked(lock, _mutex);
+    const auto before = loose_stamp(file);
+    set_loose_time(file);
+    // Verified still, under its new stamp, only if it was the verified copy that was touched.
+    if (verified && before && *before == *verified) touched = loose_stamp(file);
+  }
+  if (touched)
+    remember_verified_loose_locked(id, *touched);
+  else
+    forget_verified_loose_locked(id);
+  reap_durable_generations_locked();
+  const auto found = _provisional_generations.find(id);
+  return durable && found != _provisional_generations.end() ? found->second : 0;
+}
+
 bool LocalStore::put_sealed(const ObjectId& id, const SealedObject& sealed, const ledger::PutClasses& classes) {
   if (sealed.ciphertext.size() != sealed.plain_size) throw std::invalid_argument("sealed object size mismatch");
   ledger::HeldLedger::check(classes);
@@ -955,23 +1014,16 @@ bool LocalStore::put_sealed(const ObjectId& id, const SealedObject& sealed, cons
   ObjectLock object_guard(_object_locks.mutex(id));
   Lock lock(_mutex);
   wait_for_accounting(lock);
-  // Held already: the record stands. A member re-putting plaintext verifies
-  // and re-affirms (put); a sealed copy is taken only where none is. What its
-  // holder says of its classes is learnt all the same.
-  bool held = _packed.contains(id);
-  if (!held) {
-    const auto file = path(id);
-    Unlocked unlocked(lock, _mutex);
-    held = std::filesystem::exists(file);
-  }
-  if (held) {
-    note_classes_locked(id, classes);
-    lock.unlock();
-    flush_ledger();
-    return true;
-  }
+  // Held already: the record stands, and is made young as any put makes it. A
+  // member re-putting plaintext verifies it too (put); a sealed copy is taken
+  // only where none is. What its holder says of its classes is learnt all the same.
   uint64_t generation = 0;
-  if (!store_sealed_locked(id, record_of(sealed), classes, generation, lock)) return false;
+  if (here_locked(id, lock)) {
+    generation = renew_locked(id, lock);
+    note_classes_locked(id, classes);
+  } else if (!store_sealed_locked(id, record_of(sealed), classes, generation, lock)) {
+    return false;
+  }
   lock.unlock();
   if (generation) _durability_domain->await_durable(generation, DurabilityUrgency::immediate);
   // As put: once the held ledger is seeded it answers has(), so the record
@@ -1024,22 +1076,8 @@ bool LocalStore::put_impl(const ObjectId& id, std::span<const uint8_t> data, std
       existing.reset();
     }
     if (existing && existing->size() == data.size() && std::equal(existing->begin(), existing->end(), data.begin())) {
-      // A compact touch record makes the re-affirmation's age survive a crash.
-      uint64_t record_size = 0;
-      PackEntry record;
-      if (_mode != LocalStoreMode::ephemeral) ensure_accounting_dirty(lock);
-      const auto touched = _wall.unix_ms();
-      append_pack_record_locked(pack_touch, id, nullptr, touched, &record, &record_size, lock);
-      note_touch_record_locked(id, touched, record.file, record_size);
+      const uint64_t generation = renew_locked(id, lock);
       note_classes_locked(id, classes);
-      _used.fetch_add(record_size, std::memory_order_relaxed);
-      uint64_t generation = 0;
-      if (_mode != LocalStoreMode::ephemeral && _durability_domain) {
-        generation = _durability_domain->complete_mutation(record.file, _packs);
-        _last_mutation_generation = std::max(_last_mutation_generation, generation);
-        _provisional_generations[id] = generation;
-        _provisional_order.push_back({generation, id});
-      }
       if (deferred_generation) *deferred_generation = generation;
       if (durability == WriteDurability::immediate && generation) {
         lock.unlock();
@@ -1074,7 +1112,7 @@ bool LocalStore::put_impl(const ObjectId& id, std::span<const uint8_t> data, std
         }
       }
       if (verified_fast || (existing && existing->size() == data.size() && std::equal(existing->begin(), existing->end(), data.begin()))) {
-        (void)_files.set_time(file, wall_file_time());
+        set_loose_time(file);
         const auto touched_stamp = loose_stamp(file);
         lock.lock();
         if (touched_stamp)
@@ -1487,24 +1525,12 @@ std::filesystem::file_time_type LocalStore::last_write(const ObjectId& id) const
 }
 
 bool LocalStore::touch(const ObjectId& id) {
+  await_accounting();
   ObjectLock object_guard(_object_locks.mutex(id));
   Lock lock(_mutex);
-  if (_packed.contains(id)) {
-    uint64_t record_size = 0;
-    PackEntry record;
-    const auto touched = _wall.unix_ms();
-    if (_mode != LocalStoreMode::ephemeral) ensure_accounting_dirty(lock);
-    append_pack_record_locked(pack_touch, id, {}, touched, &record, &record_size, lock);
-    note_touch_record_locked(id, touched, record.file, record_size);
-    _used.fetch_add(record_size, std::memory_order_relaxed);
-    if (_mode != LocalStoreMode::ephemeral && _durability_domain) {
-      const auto generation = _durability_domain->complete_mutation(record.file, _packs);
-      _last_mutation_generation = std::max(_last_mutation_generation, generation);
-    }
-    return true;
-  }
-  lock.unlock();
-  (void)_files.set_time(path(id), wall_file_time());
+  wait_for_accounting(lock);
+  if (!here_locked(id, lock)) return false;
+  (void)renew_locked(id, lock);
   return true;
 }
 

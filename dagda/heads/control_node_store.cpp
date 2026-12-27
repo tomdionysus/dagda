@@ -19,13 +19,14 @@ ObjectId ControlTreeNodeStore::put(std::span<const uint8_t> node) {
     _written.push_back(id);
     return id;
   }
-  // A node already held is immutable by content address, so skip it. A new one is
+  // A node already held is immutable by content address, so it is not written again but
+  // made young, as a write makes it: old, it could be collected from under the new root. A new one is
   // written here and nowhere else: a commit asks no peer. The peers get it from the
   // replicator's claims, or build it themselves from the commit's delta.
   // Held before it is asked for, so no sweep takes it between here and the commit's claim. One a
   // delete has marked is going, whatever `has` says: written again, which renews its age.
   const bool going = _hold && !_hold->add(std::span<const ObjectId>(&id, 1)).empty();
-  if (!going && _control.has(id)) {
+  if (!going && _control.touch(id)) {
     _found.push_back(id);
     return id;
   }
