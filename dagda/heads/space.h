@@ -266,13 +266,15 @@ class DAGDA_EXPORT Mutation {
   virtual Bytes delta() const = 0;
   /// The objects the change brings in, for the commit's claims.
   virtual Introduced introduced(const MutationContext& context) const = 0;
-  /// The put number of the hold this commit alone has: the head it makes says that number closed. None for a
-  /// hold shared past the commit, which stays open, and for a change with no hold.
-  virtual std::optional<PutNumber> closes() const { return std::nullopt; }
 };
 
 /// Makes one attempt's Mutation on the parent's state; called once per attempt.
 using MutationFactory = std::function<std::unique_ptr<Mutation>(const State& parent)>;
+
+/// The put number a commit closes: that of a hold no one but the commit has any longer. Asked as each
+/// attempt's record is made, under the mutation lock, and waits on nothing. None for a hold still shared,
+/// which stays open, and for one nothing was put under.
+using PutClosing = std::function<std::optional<PutNumber>()>;
 
 /// A commit's claims on this node, on the store (H22). Thread-safe.
 class DAGDA_EXPORT ClaimBarrier {
@@ -867,6 +869,9 @@ class DAGDA_EXPORT Space {
   /// Holds the head `view` is of until the answer goes: a reader's, or a writer's that builds on it. None
   /// where that head stands here no longer, as what it names may be going: read again. Waits on nothing.
   std::optional<HeadHold> hold(const SpaceView& view) const;
+  /// The number a hold's puts are claimed under, open until the answer goes (Replica::open_put), past all
+  /// that this node's usable heads show of its author. Waits on the state device.
+  std::unique_ptr<OpenPut> open_put();
   /// The views held whose heads are not among `standing`: read `standing` first, so a head replaced
   /// meanwhile is in one or the other.
   std::vector<SpaceView> held_beside(std::span<const HeadIdentity> standing) const { return _held->replaced(standing); }
@@ -927,19 +932,22 @@ class DAGDA_EXPORT Space {
   /// remakes_max times or once `work`'s deadline has gone, nothing being committed then;
   /// std::logic_error on a head with no tree in a space that has one, and
   /// std::invalid_argument for an identity of sequence zero. Everything a pause throws
-  /// goes through, as does whatever the mutation throws. mutate_waits.
+  /// goes through, as does whatever the mutation throws. The head it makes says closed what `closing`
+  /// answers, beside every put of this node's whose hold has ended. mutate_waits.
   CommitOutcome mutate_delta(const MutationFactory& mutation, size_t retries = default_retries, std::optional<ExternalIdentity> identity = {},
-                             const TreePause& pause = {}) DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
+                             const TreePause& pause = {}, const PutClosing& closing = {}) DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
   /// mutate_delta(), checked against `work`.
   CommitOutcome mutate_delta(const dannan::sched::WorkContext& work, const MutationFactory& mutation, size_t retries = default_retries,
-                             std::optional<ExternalIdentity> identity = {}, const TreePause& pause = {}) DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
+                             std::optional<ExternalIdentity> identity = {}, const TreePause& pause = {}, const PutClosing& closing = {})
+      DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
   /// The same path, with the delta the codec's encode_delta makes of the two states;
   /// none when it can say no such thing, and then the frame is whole.
   CommitOutcome mutate(const MutationFactory& mutation, size_t retries = default_retries, std::optional<ExternalIdentity> identity = {},
-                       const TreePause& pause = {}) DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
+                       const TreePause& pause = {}, const PutClosing& closing = {}) DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
   /// mutate(), checked against `work`.
   CommitOutcome mutate(const dannan::sched::WorkContext& work, const MutationFactory& mutation, size_t retries = default_retries,
-                       std::optional<ExternalIdentity> identity = {}, const TreePause& pause = {}) DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
+                       std::optional<ExternalIdentity> identity = {}, const TreePause& pause = {}, const PutClosing& closing = {})
+      DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
 
   /// Acknowledges `record`, a head accepted here, only once a majority of the cluster's agreed
   /// members, this one counted, hold it: offers it to the active peers among them until they do, and
@@ -1112,9 +1120,9 @@ class DAGDA_EXPORT Space {
   // `by`: the caller's deadline, less what answering takes; the epoch is none. Anything thrown
   // once an attempt has reached the replica is CommitMayLand.
   CommitOutcome commit_path(const MutationFactory& make, size_t retries, const std::optional<ExternalIdentity>& identity, const TreePause& pause, bool supplied,
-                            dannan::contract::TimePoint by);
+                            dannan::contract::TimePoint by, const PutClosing& closing);
   CommitOutcome commit_attempts(const MutationFactory& make, size_t retries, const std::optional<ExternalIdentity>& identity, const TreePause& pause,
-                                bool supplied, dannan::contract::TimePoint by, bool& reached);
+                                bool supplied, dannan::contract::TimePoint by, bool& reached, const PutClosing& closing);
   // `outcome`, once a majority hold its head when the spec asks for one, saying how many nodes
   // hold it, how many had to and how many members there are.
   CommitOutcome confirmed(CommitOutcome outcome);

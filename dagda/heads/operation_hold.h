@@ -7,12 +7,15 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "dagda/export.h"
+#include "dagda/heads/put_numbers.h"
 #include "dagda/heads/space.h"
 #include "dagda/ledger/holds.h"
 #include "dannan/sched/work.h"
@@ -27,8 +30,13 @@ class DAGDA_EXPORT OperationHold {
   /// One thread at a time adds; the last share may go on any thread.
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::single_owner;
 
-  /// Holds `head`, and in `holds` what is added.
-  OperationHold(HeadHold head, std::shared_ptr<ledger::Holds> holds) : _head(std::move(head)), _holds(std::move(holds)), _ids(*_holds) {}
+  /// Gives the number its puts are claimed under (Space::open_put).
+  using Opening = std::function<std::unique_ptr<OpenPut>()>;
+
+  /// Holds `head`, and in `holds` what is added. `opening` is asked at the first put, and not at all by a
+  /// hold that only reads.
+  OperationHold(HeadHold head, std::shared_ptr<ledger::Holds> holds, Opening opening)
+      : _head(std::move(head)), _holds(std::move(holds)), _ids(*_holds), _opening(std::move(opening)) {}
   /// Not copied: share it.
   OperationHold(const OperationHold&) = delete;
   /// Not assigned.
@@ -42,10 +50,28 @@ class DAGDA_EXPORT OperationHold {
   /// state device, as ledger::Hold::add does. Never once the node has stopped; ending the hold then is safe.
   std::vector<ObjectId> add(std::span<const ObjectId> ids) { return _ids.add(ids); }
 
+  /// The number every put under this hold is claimed under, the same for all of them; the first to ask
+  /// opens it, and it closes when the last share goes. The first waits on the state device, and throws what
+  /// Space::open_put() throws, none being open then. Never once the node has stopped.
+  PutNumber number() DANNAN_EXCLUDES(_mutex) {
+    dannan::contract::Lock lock(_mutex);
+    if (!_open) _open = _opening();
+    return _open->put();
+  }
+  /// number(), where anything was put under this hold; none where nothing was. Any thread; waits on nothing
+  /// but a first number being given.
+  std::optional<PutNumber> given() const DANNAN_EXCLUDES(_mutex) {
+    dannan::contract::Lock lock(_mutex);
+    return _open ? std::optional(_open->put()) : std::nullopt;
+  }
+
  private:
   HeadHold _head;
   std::shared_ptr<ledger::Holds> _holds;
   ledger::Hold _ids;
+  const Opening _opening;
+  mutable dannan::contract::Mutex _mutex;
+  std::unique_ptr<OpenPut> _open DANNAN_GUARDED_BY(_mutex);
 };
 
 }  // namespace dagda::heads

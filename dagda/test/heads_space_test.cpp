@@ -444,24 +444,17 @@ TEST(HeadsCommit, ThePayloadComparisonStandsForAnOwnerWithNoClockInIt) {
 
 // ---- The put numbers a commit closes (stage 2 of the collection rule, points 2 and 3) ----
 
-// A number of this node's, open against the head that stands.
-std::unique_ptr<heads::OpenPut> open_put(SpaceBed& bed, Space& space, const HeadClock& standing) {
-  return space.replica().open_put(bed.self, standing, space.replica().committed().closed_puts);
-}
-
 // A commit handed the hold itself closes it in the head it makes: a holder that sees that head knows no more
 // is put under the number.
 TEST(HeadsCommitClosesPuts, ACommitClosesTheHoldThatIsItsAlone) {
   SpaceBed bed;
   auto space = bed.open();
-  const auto founded = bed.found(*space);
-  const auto hold = open_put(bed, *space, founded.clock);
+  bed.found(*space);
+  const auto hold = space->open_put();
   ASSERT_TRUE(hold);
   const auto put = hold->put();
-  const auto outcome = space->mutate_delta(neutral_mutation([&](NeutralEditing& edit) {
-    edit.set_note("k", "v");
-    edit.closes = put;
-  }));
+  const auto outcome = space->mutate_delta(neutral_mutation([](NeutralEditing& edit) { edit.set_note("k", "v"); }), Space::default_retries, {}, {},
+                                           [&] { return std::optional(put); });
   ASSERT_EQ(outcome.kind, CommitOutcome::Kind::committed);
   EXPECT_EQ(dot_of(outcome).author, put.author);
   EXPECT_EQ(outcome.record.closed_puts, (HeadClock{{put.author, put.number}}));
@@ -473,8 +466,8 @@ TEST(HeadsCommitClosesPuts, ACommitClosesTheHoldThatIsItsAlone) {
 TEST(HeadsCommitClosesPuts, ASharedHoldStaysOpenPastItsFirstCommit) {
   SpaceBed bed;
   auto space = bed.open();
-  const auto founded = bed.found(*space);
-  auto hold = open_put(bed, *space, founded.clock);
+  bed.found(*space);
+  auto hold = space->open_put();
   ASSERT_TRUE(hold);
   const auto put = hold->put();
   const auto first = space->mutate_delta(neutral_mutation([](NeutralEditing& edit) { edit.set_note("k", "1"); }));
@@ -486,9 +479,9 @@ TEST(HeadsCommitClosesPuts, ASharedHoldStaysOpenPastItsFirstCommit) {
 
 // An answer of `unchanged` makes no head, so it closes nothing on the disk or in memory: the hold's end does.
 TEST(HeadsCommitClosesPuts, AnUnchangedAnswerLeavesTheHoldToItsEnd) {
-  class Closing final : public Mutation {
+  class NoChange final : public Mutation {
    public:
-    Closing(const State& parent, const heads::PutNumber& put) : _state(parent), _put(put) {}
+    explicit NoChange(const State& parent) : _state(parent) {}
     void edit(const MutationContext&) override {}
     void stamp(const MutationContext&) override {}
     void advance_clock(const MutationContext&) override {}
@@ -496,20 +489,19 @@ TEST(HeadsCommitClosesPuts, AnUnchangedAnswerLeavesTheHoldToItsEnd) {
     State state() const override { return _state; }
     Bytes delta() const override { return {}; }
     Introduced introduced(const MutationContext&) const override { return {}; }
-    std::optional<heads::PutNumber> closes() const override { return _put; }
 
    private:
     State _state;
-    heads::PutNumber _put;
   };
   SpaceBed bed;
   auto space = bed.open();
-  const auto founded = bed.found(*space);
-  auto hold = open_put(bed, *space, founded.clock);
+  bed.found(*space);
+  auto hold = space->open_put();
   ASSERT_TRUE(hold);
   const auto put = hold->put();
   const auto before = space->replica().committed();
-  const auto outcome = space->mutate_delta([&](const State& parent) { return std::make_unique<Closing>(parent, put); });
+  const auto outcome = space->mutate_delta([](const State& parent) { return std::make_unique<NoChange>(parent); }, Space::default_retries, {}, {},
+                                           [&] { return std::optional(put); });
   EXPECT_EQ(outcome.kind, CommitOutcome::Kind::unchanged);
   EXPECT_EQ(space->replica().committed().hash, before.hash);
   EXPECT_FALSE(space->replica().own_closed_puts().contains(put.author));
@@ -521,16 +513,15 @@ TEST(HeadsCommitClosesPuts, AnUnchangedAnswerLeavesTheHoldToItsEnd) {
 TEST(HeadsCommitClosesPuts, ARefusedCommitLeavesItsHoldOpen) {
   SpaceBed bed;
   auto space = bed.open();
-  const auto founded = bed.found(*space);
-  const auto hold = open_put(bed, *space, founded.clock);
+  bed.found(*space);
+  const auto hold = space->open_put();
   ASSERT_TRUE(hold);
   const auto put = hold->put();
-  const auto closing = neutral_mutation([&](NeutralEditing& edit) {
+  const auto closing = neutral_mutation([](NeutralEditing& edit) {
     edit.set_note("k", "v");
-    edit.closes = put;
     throw std::runtime_error("the owner's edit failed");
   });
-  EXPECT_THROW(space->mutate_delta(closing), std::runtime_error);
+  EXPECT_THROW(space->mutate_delta(closing, Space::default_retries, {}, {}, [&] { return std::optional(put); }), std::runtime_error);
   EXPECT_FALSE(space->replica().own_closed_puts().contains(put.author));
   const auto other = space->mutate_delta(neutral_mutation([](NeutralEditing& edit) { edit.set_note("k", "2"); }));
   EXPECT_FALSE(other.record.closed_puts.contains(put.author));
@@ -548,13 +539,11 @@ TEST(HeadsCommitClosesPuts, ACommitCarriesEveryAuthorsClosedPuts) {
   record.closed_puts = {{author(50), 7}};
   record.hash = heads::record_hash(record.generation, record.previous, record.payload, record.closed_puts);
   commit_record(space->replica(), record);
-  const auto hold = open_put(bed, *space, head.clock);
+  const auto hold = space->open_put();
   ASSERT_TRUE(hold);
   const auto put = hold->put();
-  const auto outcome = space->mutate_delta(neutral_mutation([&](NeutralEditing& edit) {
-    edit.set_note("k", "v");
-    edit.closes = put;
-  }));
+  const auto outcome = space->mutate_delta(neutral_mutation([](NeutralEditing& edit) { edit.set_note("k", "v"); }), Space::default_retries, {}, {},
+                                           [&] { return std::optional(put); });
   EXPECT_EQ(outcome.record.closed_puts, (HeadClock{{author(50), 7}, {put.author, put.number}}));
 }
 

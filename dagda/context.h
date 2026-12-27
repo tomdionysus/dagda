@@ -787,7 +787,11 @@ class DAGDA_EXPORT Context {
     /// Holds, for a running reader or writer, all that the head `view` is of names, and whatever is added to
     /// the hold, until its last share goes (heads::OperationHold). None, `why` saying so, where that head
     /// stands here no longer: what it names may be going, so read again. Also none for a space not open here,
-    /// a node with heads off, or one stopping. Waits on nothing.
+    /// a node with heads off, or one stopping. Waits on nothing. Everything put under one hold is claimed
+    /// under one number of this node's (heads::OperationHold::number), which closes when the last share goes.
+    /// A caller that puts nothing after its commit moves its only share into the commit, whose head then says
+    /// the number closed: the members that hold what was put and not named learn it from that head, and
+    /// otherwise from this node's next one.
     HoldOpened hold(const heads::SpaceId& space, const heads::SpaceView& view);
 
     /// Commits on this node what `mutation` makes of the state, the delta being what the

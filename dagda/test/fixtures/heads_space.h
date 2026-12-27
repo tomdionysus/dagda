@@ -101,7 +101,6 @@ struct NeutralEditing {
   NeutralDelta& delta;
   std::vector<NeutralRetirement>& retire;
   const MutationContext& context;
-  std::optional<heads::PutNumber> closes = {};  // The hold this commit alone has, if the edit names one.
   void set_note(const std::string& key, const std::string& value) {
     head.notes.set(key, value);
     delta.set_notes[key] = value;
@@ -131,7 +130,6 @@ class NeutralMutation final : public Mutation {
     _next->merge_parents.clear();
     NeutralEditing editing{*_next, _delta, _retire, context};
     if (_edit) _edit(editing);
-    _closes = editing.closes;
     if (!_parent.merge_parents.empty()) _delta.merge_parents = _next->merge_parents;
   }
   void stamp(const MutationContext& context) override {
@@ -202,7 +200,6 @@ class NeutralMutation final : public Mutation {
     }
     return out;
   }
-  std::optional<heads::PutNumber> closes() const override { return _closes; }
 
  private:
   void log(const char* step) {
@@ -214,7 +211,6 @@ class NeutralMutation final : public Mutation {
   std::vector<NeutralRetirement> _retire;
   std::vector<ObjectId> _named;
   NeutralEdit _edit;
-  std::optional<heads::PutNumber> _closes;
   StepLog* _steps;
   const bool _provenance;
 };

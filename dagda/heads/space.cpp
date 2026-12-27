@@ -560,27 +560,45 @@ std::optional<Space::HeardView> Space::cached_view() const {
   return HeardView{SpaceView{_view_generation, _view_revision, _view_hash, _view_state, _view_short}, _view_heard_from};
 }
 
+std::unique_ptr<OpenPut> Space::open_put() {
+  HeadClock standing;
+  HeadClock closed;
+  const auto raise = [](HeadClock& to, const HeadClock& from) {
+    for (const auto& [author, number] : from) {
+      auto& at = to[author];
+      at = std::max(at, number);
+    }
+  };
+  for (const auto& head : usable_heads()) {
+    raise(standing, _spec.codec->head_fields(state_of(head)).clock);
+    raise(closed, head.closed_puts);
+  }
+  return _replica->open_put(_services.self, standing, closed);
+}
+
 // ---- The commit -------------------------------------------------------------
 
-CommitOutcome Space::mutate_delta(const MutationFactory& mutation, size_t retries, std::optional<ExternalIdentity> identity, const TreePause& pause) {
-  return confirmed(commit_path(mutation, retries, identity, pause, true, {}));
+CommitOutcome Space::mutate_delta(const MutationFactory& mutation, size_t retries, std::optional<ExternalIdentity> identity, const TreePause& pause,
+                                  const PutClosing& closing) {
+  return confirmed(commit_path(mutation, retries, identity, pause, true, {}, closing));
 }
 
 // The work's deadline bounds the read a first commit stands on (a founding's survey among it).
 CommitOutcome Space::mutate_delta(const dannan::sched::WorkContext& work, const MutationFactory& mutation, size_t retries,
-                                  std::optional<ExternalIdentity> identity, const TreePause& pause) {
+                                  std::optional<ExternalIdentity> identity, const TreePause& pause, const PutClosing& closing) {
   enter(work, mutate_waits, "heads::Space::mutate_delta");
-  return confirmed(commit_path(mutation, retries, identity, pause, true, work.deadline()));
+  return confirmed(commit_path(mutation, retries, identity, pause, true, work.deadline(), closing));
 }
 
-CommitOutcome Space::mutate(const MutationFactory& mutation, size_t retries, std::optional<ExternalIdentity> identity, const TreePause& pause) {
-  return confirmed(commit_path(mutation, retries, identity, pause, false, {}));
+CommitOutcome Space::mutate(const MutationFactory& mutation, size_t retries, std::optional<ExternalIdentity> identity, const TreePause& pause,
+                            const PutClosing& closing) {
+  return confirmed(commit_path(mutation, retries, identity, pause, false, {}, closing));
 }
 
 CommitOutcome Space::mutate(const dannan::sched::WorkContext& work, const MutationFactory& mutation, size_t retries, std::optional<ExternalIdentity> identity,
-                            const TreePause& pause) {
+                            const TreePause& pause, const PutClosing& closing) {
   enter(work, mutate_waits, "heads::Space::mutate");
-  return confirmed(commit_path(mutation, retries, identity, pause, false, work.deadline()));
+  return confirmed(commit_path(mutation, retries, identity, pause, false, work.deadline(), closing));
 }
 
 // SpaceSpec::majority: the commit is acknowledged only once a majority hold it. Outside the
@@ -627,10 +645,10 @@ size_t Space::confirm_majority() { return confirm_majority(replica().committed()
 // Refused or may land, told apart: once an attempt has gone to the replica it may stand there,
 // whatever ended the commit after it.
 CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, const std::optional<ExternalIdentity>& identity, const TreePause& pause,
-                                 bool supplied, dannan::contract::TimePoint by) {
+                                 bool supplied, dannan::contract::TimePoint by, const PutClosing& closing) {
   bool reached = false;
   try {
-    return commit_attempts(make, retries, identity, pause, supplied, by, reached);
+    return commit_attempts(make, retries, identity, pause, supplied, by, reached, closing);
   } catch (const CommitNotReplicated&) {
     throw;
   } catch (const MaintenanceStopping&) {
@@ -642,7 +660,7 @@ CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, co
 }
 
 CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries, const std::optional<ExternalIdentity>& identity, const TreePause& pause,
-                                     bool supplied, dannan::contract::TimePoint by, bool& reached) {
+                                     bool supplied, dannan::contract::TimePoint by, bool& reached, const PutClosing& closing) {
   Lock lock(_mutation_mutex);
   // This mutation's dot, kept across retries so an attempt that was accepted after
   // all is recognised rather than made twice.
@@ -757,7 +775,7 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
     Record proposed;
     proposed.generation = current.generation + 1;
     proposed.previous = current.hash;
-    proposed.closed_puts = _replica->closed_puts_after(current.closed_puts, _spec.codec->head_fields(next).clock, mutation->closes());
+    proposed.closed_puts = _replica->closed_puts_after(current.closed_puts, _spec.codec->head_fields(next).clock, closing ? closing() : std::nullopt);
     proposed.hash = record_hash(proposed.generation, proposed.previous, payload, proposed.closed_puts);
     if (_costs) _costs->record_bytes_hashed.fetch_add(payload.size(), std::memory_order_relaxed);
     proposed.payload = std::move(payload);

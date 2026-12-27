@@ -641,6 +641,79 @@ TEST(NodeDeclaredSpaces, WhatIsPutAgainWaitsTheWholeGraceFromThen) {
   }
 }
 
+// The closed puts of the head `node` stands on.
+heads::HeadClock closed_puts(ClusterNode& node, const heads::SpaceId& space) {
+  return node.dagda_node().spaces()->find(space)->replica().committed().closed_puts;
+}
+
+// The change that has `key` name `refs`, committed with `hold` as the caller hands it over.
+bool commit_under(ClusterNode& node, const heads::SpaceId& space, const std::string& key, std::vector<test::NeutralRef> refs,
+                  std::shared_ptr<const heads::OperationHold> hold) {
+  const auto change = test::neutral_mutation([&](test::NeutralEditing& editing) {
+    auto item = test::make_group(1);
+    item.refs = refs;
+    editing.delta.upsert_keys[key] = item;
+  });
+  return node.api().heads().mutate_delta(space, change, call_deadline, {}, heads::Space::default_retries, {}, std::move(hold)).finished;
+}
+
+// A caller that moves its only share into the commit puts no more under it: the commit's own head says so.
+TEST(NodeDeclaredSpaces, AHoldMovedIntoItsCommitClosesInThatCommitsHead) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  auto hold = hold_on(a, space);
+  ASSERT_TRUE(hold);
+  EXPECT_FALSE(hold->given());
+  const auto number = hold->number();
+  EXPECT_EQ(hold->number(), number) << "one hold, one number";
+  ASSERT_TRUE(commit_under(a, space, "k", {}, std::move(hold)));
+  EXPECT_EQ(closed_puts(a, space), (heads::HeadClock{{number.author, number.number}}));
+  a.stop();
+}
+
+// A caller that keeps a share may put more under it: its commit closes nothing, nor does another's meanwhile,
+// and the first commit after the last share goes says it closed.
+TEST(NodeDeclaredSpaces, AHoldStillSharedStaysOpenPastItsCommit) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  auto hold = hold_on(a, space);
+  ASSERT_TRUE(hold);
+  EXPECT_TRUE(hold->add(std::vector{data_object(a, 80)}).empty());
+  const auto number = hold->number();
+  ASSERT_TRUE(commit_under(a, space, "k", {}, hold));
+  EXPECT_FALSE(closed_puts(a, space).contains(number.author));
+  ASSERT_TRUE(commit_under(a, space, "other", {}, {}));
+  EXPECT_FALSE(closed_puts(a, space).contains(number.author));
+  EXPECT_NE(a.dagda_node().holds().size(), 0u);
+  hold.reset();
+  // The commit's own share goes as its job ends, which may be after its answer.
+  ASSERT_TRUE(test::wait_until([&] { return a.dagda_node().holds().size() == 0; }));
+  ASSERT_TRUE(commit_under(a, space, "after", {}, {}));
+  EXPECT_EQ(closed_puts(a, space), (heads::HeadClock{{number.author, number.number}}));
+  a.stop();
+}
+
+// A reader's hold, or a writer's that brought no object, takes no number and no head speaks of one.
+TEST(NodeDeclaredSpaces, AHoldNothingWasPutUnderTakesNoNumber) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  auto hold = hold_on(a, space);
+  ASSERT_TRUE(hold);
+  EXPECT_FALSE(hold->given());
+  ASSERT_TRUE(commit_under(a, space, "k", {}, std::move(hold)));
+  EXPECT_TRUE(closed_puts(a, space).empty());
+  a.stop();
+}
+
 // Forced test 8, the late commit: its caller is answered at the deadline and drops its hold, every wait
 // passes, and only then the commit lands. All it names is there, and nothing is held after it.
 TEST(NodeDeclaredSpaces, ACommitPastItsDeadlineKeepsItsCallersHold) {

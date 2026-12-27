@@ -764,7 +764,7 @@ HoldOpened Context::Heads::hold(const heads::SpaceId& space, const heads::SpaceV
           out.why = "that head stands here no longer: read again";
           return;
         }
-        out.hold = std::make_shared<heads::OperationHold>(std::move(*head), _node.shared_holds());
+        out.hold = std::make_shared<heads::OperationHold>(std::move(*head), _node.shared_holds(), [found] { return found->open_put(); });
       }))
     out.why = node_stopping;
   return out;
@@ -781,10 +781,12 @@ void Context::Heads::commit(const heads::SpaceId& space, heads::MutationFactory 
         MutationEvidence refused;
         refused.settled = MutationSettled::refused;
         refused.why = _node.spaces() ? node_stopping : heads_off;
+        // One share, however often the job is copied: the last of them is how the commit knows the hold is its alone.
+        const auto kept = std::make_shared<const std::shared_ptr<const heads::OperationHold>>(std::move(hold));
         run_on_spaces<MutationEvidence>(
             _node, deadline, executor, std::move(done), std::move(late), std::move(refused),
-            [node = &_node, space, mutation = std::move(mutation), identity, retries, work = bounded(_node, deadline, work), hold = std::move(hold), supplied] {
-              // `hold` is kept by this job alone, which ends with the commit and not with its caller's wait.
+            [node = &_node, space, mutation = std::move(mutation), identity, retries, work = bounded(_node, deadline, work), kept, supplied] {
+              // The hold is kept by this job alone, which ends with the commit and not with its caller's wait.
               MutationEvidence out;
               auto* found = node->spaces()->find(space);
               if (!found) {
@@ -793,7 +795,9 @@ void Context::Heads::commit(const heads::SpaceId& space, heads::MutationFactory 
                 return out;
               }
               try {
-                say_finished(out, supplied ? found->mutate_delta(work, mutation, retries, identity) : found->mutate(work, mutation, retries, identity));
+                const heads::PutClosing closing = [] { return std::optional<heads::PutNumber>{}; };
+                say_finished(out, supplied ? found->mutate_delta(work, mutation, retries, identity, {}, closing)
+                                           : found->mutate(work, mutation, retries, identity, {}, closing));
               } catch (const heads::CommitNotReplicated& short_of) {
                 say_short(out, short_of);
               } catch (const std::exception& error) {
