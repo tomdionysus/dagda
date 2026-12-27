@@ -10,6 +10,12 @@ State at 2026-12-27, 02:30Z. Detail and rulings: "Decisions", and "Working notes
 **Running on a build machine, one wake-up each:** `runbound.sh` (claim "main", until 03:25Z; no result read yet); `runf13.sh` (claim "founding13", until 04:02Z): Dannan `bd474f1c` and our
 `5b7d3de7d` in trees of their own, only the two agreement test files compiled, to `f13.exit`. It proves the lone-genesis case, which stays as written (no `alone` statement). If its healed half
 fails, Dannan takes the reason text at once. Then release that claim, delete the scratch tree, tell the maintainer, Dannan and LDC.
+**First: the history rewrite (the maintainer, 2026-12-27, asked directly in this session: "Yes, once it passes").** Machine names, addresses and home paths come out of every branch and tag.
+The order is the coordinator's `history-rewrite-order.txt` in its `build/`. A separate copy is rewritten (`build/scratch/scrub/`), scanned to zero, built and tested on a build host, and only then
+force-pushed, to GitHub alone, each ref leased against `build/scratch/github-before-20261227.txt` (176 branches, 25 tags). Nothing goes to the forge until the coordinator says so; the six held branches
+stay off GitHub; no remote ref is deleted. GitHub's 2 pull request refs cannot be rewritten: report them. The backup, verified: `~/devroot/history-backups/dagda-before-scrub-20261227.bundle`.
+Afterwards every checkout moves to the new history, the hashes quoted here change with it, and stage 1 goes on.
+
 **In hand: stage 1 of the collection rule, the renewals, on feature/space-references (B1, B2 and A1 are written: seam `1aacbefa4`, red tests `14f3d0650`, code `eb8f6f18d`; nothing compiled).** The code is read; the design, with its
 places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-collection-rule.md`. Next: A2 and A3 (same file, the last two sections). The first half of their seam is `ac0e4e348`: `LocalStore::renew`, `StoragePool::renew`,
 `TreeShape::changes` and two `ClaimBarrier` virtuals, declared, renewing nothing yet. Still to declare: the two renewals of `DistributedStore` with
