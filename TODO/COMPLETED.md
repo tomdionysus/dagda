@@ -17,7 +17,7 @@ signed. Not rewritten: GitHub's 2 pull request refs (both merged). Backup: `~/de
 
 Release build on build-host-3, `runbound.sh`, feature/bounded-calls; ended 04:23Z.
 
-- Red as expected: margin 14 ran, 2 failed; options 3 ran, 1 failed; dropped forms 2 ran, 1 failed; device admission 2 ran, 2 failed; classed reads 1 ran, 1 failed. `redbound` failed as a step; its count is not checked here yet.
+- Red as expected: margin 14 ran, 2 failed; options 3 ran, 1 failed; dropped forms 2 ran, 1 failed; device admission 2 ran, 2 failed; classed reads 1 ran, 1 failed. `redbound` 12 ran, 10 failed; `StoreCallBound.ACallQueuedAsTheStoreStopsIsAnswered` and `StoreCallBoundStepped.ACallBegunLateHasOnlyWhatIsLeft` passed before the change, so neither has a red.
 - NOT as expected: `redcancel` 17 ran, 17 passed, so the cancelled write in the queue has no red yet.
 - Green: 42 of 42. The store, context and simulation suites: 703 ran, 700 passed, 1 failed, the case named above.
 

@@ -6,17 +6,18 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 13:05Z. Detail and rulings: "Decisions", and "Working notes" below. On build-host-3, under a claim: the class placement run (`runplace.sh`, ends in `runplace.exit`).
+State at 2026-12-27, 13:10Z. Detail and rulings: "Decisions", and "Working notes" below. On build-host-3: the two mended tests (`/root/dagda-mends/runmends.sh`, ends in `mends.exit`, one core), then the class placement run
+(`runplace.sh`, ends in `runplace.exit`), waiting in line. Its first start ended at the build: the first red tree was cut before `d17e0a6b` ("Name a node id's bytes"); its test file is brought up to that, no other tree lacks it.
 **The history is rewritten here too** (`COMPLETED.md`). Never push a ref from before it. Kept on the old history on purpose: `build/wt-bounded` (detached, an unresolved conflict of 8 files; its branch has moved),
 `build/wt-050`, `build/wt-070`, two worktrees of another session, `refs/backup`. `build/wt-heal085` keeps its uncommitted test edit. **Nothing goes to the forge** until the coordinator says so, and that forced push
 needs a yes of its own. Left: clones on the build hosts deleted.
 **First: two findings of the bounded-calls run, causes read in the code** (counts in `COMPLETED.md`):
-- `StoreRepair.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`: a fault of the test. It reads as `loader`; only a foreground or read-ahead read asks for a copy to be kept (`read_stages`, `interactive`; the store
+- `StoreRepair.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`: a fault of the test, mended in `b28e3b26`, running. It reads as `loader`; only a foreground or read-ahead read asks for a copy to be kept (`read_stages`, `interactive`; the store
   map's cache table, row 13), so nothing is held and the case never reached what it tests. Mend: read as `foreground`; everything it expects stays. On feature/cluster-merges, then every branch holding it. The
   classes of a kept copy are unproven until it passes.
 - `StoreCallBound.AWriteCancelledWhileItWaitsForAWorkerNeverBegins` passed before the mend `8970dd2ec`: at `replicated` this node's own admission sees the flag and refuses, so no peer is asked. The fault is real at
   `durable`, where every member is asked at once before the flag is looked at: a write its caller had ended is sent to its owner. A second case forces that, and both say that no node was tried
-  (`build/scratch/cancel_case.py FILE` adds them): red with the test on `d101892ae`, green on feature/bounded-calls.
+  (added in `11383ca2`, running): red with the test on `d101892ae`, green on feature/bounded-calls.
 
 **In hand: stage 1 of the collection rule, the renewals, on feature/space-references (B1, B2 and A1 are written: seam `72410119c`, red tests `dabad5884`, code `8d0c4fac4`; nothing compiled).** The code is read; the design, with its
 places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-collection-rule.md`. Next: A2 and A3 (same file, the last two sections). The first half of their seam is `fa278d90d`: `LocalStore::renew`, `StoragePool::renew`,
