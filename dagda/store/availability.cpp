@@ -232,7 +232,16 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
       holds.holds.emplace(hosts[i].id, std::make_shared<const std::vector<ObjectId>>(std::move(diffs[i].holds)));
     }
     if (next.survey.peers_failed && _surveyed && previous) ledger::keep_unavailable(next.survey, previous->survey, view.held);
-    next.copies = ledger::count_copies(inventory->size(contract::RetentionClass::data), lacks, holds, hosts.size(), _options.replication, pause);
+    const auto referenced = inventory->size(contract::RetentionClass::data);
+    if (_options.copies_wanted) {
+      const auto wanted = [&](const ObjectId& id) {
+        const bool missing = std::binary_search(missing_here->begin(), missing_here->end(), id);
+        return _options.copies_wanted(id, missing ? std::optional(holds.classes_of(id)) : std::nullopt);
+      };
+      next.copies = ledger::count_copies(referenced, lacks, holds, hosts.size(), wanted, pause);
+    } else {
+      next.copies = ledger::count_copies(referenced, lacks, holds, hosts.size(), _options.replication, pause);
+    }
     _lacks.publish(std::move(lacks));
     _holds.publish(std::move(holds));
   } else {

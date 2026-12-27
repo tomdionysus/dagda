@@ -610,6 +610,8 @@ void Node::open() {
   auto availability = _options.availability;
   if (!availability.time) availability.time = _options.maintenance.time;
   availability.replication = _options.store.replication;
+  if (!_options.store.classes.empty())
+    availability.copies_wanted = [this](const ObjectId& id, const std::optional<ledger::HeldClasses>& said) { return _store->copies_wanted(id, said); };
   _availability = std::make_unique<store::AvailabilityService>(
       _context, *_ledger, [this](std::span<const ledger::ObjectClasses> learnt) { _data->learn_classes(learnt); }, availability);
 

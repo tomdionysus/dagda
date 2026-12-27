@@ -682,6 +682,9 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
     ObjectId id{};  ///< The object asked of.
     /// Copies the store keeps of it: its replication set's size, every hosting node known.
     size_t wanted = 0;
+    /// Whether `wanted` and `absent` are by the object's own classes. False where the domain declares
+    /// classes and no copy held here says which: then they are those of an object written with none.
+    bool classes_known = true;
     /// Nodes that answered they hold it, this node included: `holders`' size.
     size_t held = 0;
     std::vector<dannan::identity::NodeId> holders;     ///< Who holds it, sorted.
@@ -848,6 +851,10 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// Where an object of `classes` belongs now: each set of its copies over the active nodes that
   /// store DATA, `copies` no more than the set has nodes. Waits on nothing.
   std::vector<PlacedSet> placed(const ObjectId& id, const ledger::HeldClasses& classes) const;
+  /// How many nodes are to hold an object now: the owners of its sets, each node once. `said` is what
+  /// its holders say of its classes, for one not held here; without it, this node's own record decides.
+  /// Waits as classes_here().
+  size_t copies_wanted(const ObjectId& id, const std::optional<ledger::HeldClasses>& said) const;
   /// Macha's statfs (FileSystem::logical_capacity, filesystem.cpp:2412 at f0597a4):
   /// over the active nodes that host extents, the water level at min(replication,
   /// nodes) replicas across failure domains (Dannan's placement::logical_capacity),

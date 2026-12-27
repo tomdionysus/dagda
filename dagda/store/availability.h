@@ -44,6 +44,11 @@ struct DAGDA_EXPORT AvailabilityOptions {
   /// The copies an object is placed on, against which the survey counts what is short of them;
   /// under 2 nothing is short. A Node sets it to its store's.
   size_t replication = 0;
+  /// Where objects differ in it, how many copies one is placed on, instead of `replication`. It is given
+  /// what the peers that hold the object say of its classes, or nothing for one held here. Called within
+  /// refresh(), once for each object that this node or a peer holds and the other lacks; it may wait on the state
+  /// device. A Node whose store declares classes sets it to DistributedStore::copies_wanted.
+  std::function<size_t(const ObjectId&, const std::optional<ledger::HeldClasses>&)> copies_wanted;
   /// While a disk is being seeded the holdings cannot be named: looked at
   /// again this often.
   std::chrono::milliseconds seed_retry{5000};

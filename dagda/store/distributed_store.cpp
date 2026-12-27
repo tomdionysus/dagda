@@ -1076,6 +1076,15 @@ std::vector<PlacedSet> DistributedStore::placed(const ObjectId& id, const ledger
   return sets;
 }
 
+size_t DistributedStore::copies_wanted(const ObjectId& id, const std::optional<ledger::HeldClasses>& said) const {
+  if (_rule.plain()) return _options.replication;
+  const auto classes = said ? classes_with(id, *said) : classes_here(id);
+  // One set any storing node may be in, as most are: no more nodes than there are is the caller's bound.
+  const auto wants = _rule.of(classes);
+  if (wants.sets.size() == 1 && wants.sets.front().capability.empty()) return wants.sets.front().copies;
+  return owners_of(placed(id, classes)).size();
+}
+
 bool DistributedStore::WritePlacement::stands_in(const NodeId& other, const NodeId& node) const {
   if (sets.empty()) return true;
   for (size_t i = 0; i < owners; ++i)
@@ -3106,6 +3115,7 @@ void DistributedStore::recover_lost_control(const std::set<ObjectId>& lost, cons
 DistributedStore::CopyCount DistributedStore::copies(const ObjectId& id, std::chrono::milliseconds deadline) {
   CopyCount out;
   out.id = id;
+  out.classes_known = _rule.plain() || !classes_here(id).unknown;
   const auto set = replication_set(id);
   out.wanted = set.size();
   out.owed = _owed && _owed->contains(id);
@@ -5332,9 +5342,12 @@ void DistributedStore::settle_repair(RepairResult& result) {
 
 bool DistributedStore::surplus_goes(const RepairPlan& plan) const {
   const auto held = _data.classes(plan.id);
-  if (!held || !_rule.of(*held).surplus_goes) return false;
+  if (!held) return false;
+  // With no class declared every object is kept alike, one whose classes were never recorded too. One
+  // of a class only other nodes know may be kept in more copies than are known here.
+  if (_rule.plain()) return held->names.empty();
+  if (!_rule.of(*held).surplus_goes) return false;
   // A class learnt since the object was planned may ask for copies nobody was offered.
-  if (_rule.plain()) return true;
   const auto sets = placed(plan.id, *held);
   return std::all_of(sets.begin(), sets.end(), [&](const PlacedSet& set) {
     const auto kept = std::count_if(set.order.begin(), set.order.end(), [&](const NodeRecord& node) { return plan.keepers.contains(node.id); });
