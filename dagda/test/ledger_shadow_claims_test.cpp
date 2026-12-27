@@ -89,7 +89,7 @@ std::optional<RetentionDot> shadow_of(const RetentionStore& store, RetentionClas
 
 bool named_claim_stands(const RetentionStore& store, RetentionClass type, const ObjectId& id) {
   for (const auto& claim : store.named_claims(type, id)) {
-    if (claim.add != 0) return true;
+    if (claim.claimed != 0) return true;
   }
   return false;
 }
