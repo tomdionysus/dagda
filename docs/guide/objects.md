@@ -124,6 +124,21 @@ object the new time is on the disk before the answer; for one in a file of its o
 after may lose it. A node that cannot set it does not say yes: the write fails, or the object is answered as not
 held. A key written again with the same object counts as changed.
 
+**Put under the hold of the operation that will name the object.** The grace counts from the write, and a member cut off
+for longer than the grace could free its copy before the head that names it arrives. A put that takes the hold of
+`Heads::hold` leaves a claim with the bytes on every holder its evidence counts, for the hold's space and number:
+`Objects::write`, `Control::put` and `Control::offer` each have that form. Copies still owed when the call returns are
+sent with the claim too.
+
+- One hold is one number, taken at its first put. Taking it waits on the state device, on your thread and inside your
+  deadline. One hold may serve several threads.
+- Hand the hold to the commit that names the objects, and that commit's own head closes the number. Hand it a share and
+  the number stays open until the last share goes. A long hold keeps more than it needs, never less.
+- `put_closed` in an answer means that a holder has seen this number closed. The object is not claimed there: put it
+  again under a new hold.
+- With no number to be had nothing is sent, and `why` says so.
+- A put without a hold has the grace and no more.
+
 `Context::Objects::copies` says how far an object has got. It asks every hosting node present at
 once, within the caller's deadline, and answers:
 
