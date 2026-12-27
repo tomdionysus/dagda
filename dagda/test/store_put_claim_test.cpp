@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -20,6 +21,7 @@
 #include <vector>
 
 #include "dagda/store/distributed_store.h"
+#include "dagda/store/messages.h"
 #include "dagda/store/put_claim.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/store.h"
@@ -265,6 +267,36 @@ TEST(StorePutClaim, ADeferredPutsBarrierMakesItsClaimDurable) {
   ASSERT_TRUE(evidence);
   EXPECT_TRUE(evidence->met);
   for (auto* node : {&a, &b}) EXPECT_TRUE(node->claims().claims_synced()) << node->name();
+}
+
+// A ticket is covered only when the claim made with it is durable too.
+TEST(StorePutClaim, ATicketIsNotCoveredWhileAClaimIsUnsynced) {
+  Cluster cluster;
+  auto& a = cluster.add("a", copies(2));
+  auto& b = cluster.add("b", copies(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(4096, 23);
+  WriteOptions plain;
+  plain.ack_level = Durability::durable;
+  ASSERT_TRUE(a.store().write(object_id(data), data, plain).met);
+  auto options = under(claim_of(7));
+  options.deferred = true;
+  const auto wrote = a.store().write(object_id(data), data, options);
+  ASSERT_NE(wrote.on(b.id()), nullptr);
+  ASSERT_TRUE(wrote.on(b.id())->durability);
+  const auto peers = a.context().nodes().active();
+  const auto peer = std::find_if(peers.begin(), peers.end(), [&](const auto& record) { return record.id == b.id(); });
+  ASSERT_NE(peer, peers.end());
+  const auto covered = [&]() -> std::optional<bool> {
+    const auto outcome = a.context().routes().call_and_wait(*peer, message::durability_covered, message::encode_ticket(*wrote.on(b.id())->durability),
+                                                            dannan::sched::FrameType::control, 5s);
+    if (!outcome.reply || outcome.reply->type != message::bool_reply) return std::nullopt;
+    return message::decode_bool(outcome.reply->payload);
+  };
+  EXPECT_EQ(covered(), std::optional<bool>(false));
+  b.claims().sync_claims();
+  EXPECT_EQ(covered(), std::optional<bool>(true));
 }
 
 // Its state device fails: neither the writer's own copy nor the peer's counts, each is asked again, and

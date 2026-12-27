@@ -70,8 +70,8 @@ class LedgerNamedClaims : public ::testing::Test {
  protected:
   RetentionStore open() { return RetentionStore(_dir.path(), test::known_answer_key(), test::quiet_logger(), _ports.files()); }
   // A store whose log fails to sync while `_failing`.
-  RetentionStore open_failing() {
-    return RetentionStore(_dir.path(), test::known_answer_key(), test::quiet_logger(), _ports.files(), 8ULL * 1024 * 1024, read_journal_file, [this](int fd) {
+  RetentionStore open_failing(uint64_t checkpoint_at = 8ULL * 1024 * 1024) {
+    return RetentionStore(_dir.path(), test::known_answer_key(), test::quiet_logger(), _ports.files(), checkpoint_at, read_journal_file, [this](int fd) {
       if (!_failing) return sync_journal_file(fd);
       errno = EIO;
       return -1;
@@ -351,6 +351,18 @@ TEST_F(LedgerNamedClaims, AClaimWhoseSyncFailedIsNeverCalledDurableUntilItIs) {
     EXPECT_TRUE(store.claims_synced());
   }
   EXPECT_TRUE(open().retained(data, object(1)));
+}
+
+// A checkpoint saves what memory holds, so a claim still owed its sync is owed none after it.
+TEST_F(LedgerNamedClaims, ACheckpointThatFallsDueSettlesAnUnsyncedClaim) {
+  {
+    auto store = open_failing(1);
+    (void)store.retain_named_deferred(data, {{put(1, 1, 1), {object(1)}}});
+    EXPECT_TRUE(store.claims_synced());
+  }
+  auto store = open();
+  EXPECT_TRUE(store.claims_synced());
+  EXPECT_TRUE(store.retained(data, object(1)));
 }
 
 // Another claim's failed write takes the unsynced one with it, and a deferred claim after it hides nothing.
