@@ -4,6 +4,21 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## The rewritten history on the forge (2026-12-27)
+
+One atomic push, 16:34:48Z to 16:35:01Z, each ref leased on the forge's own value, on the maintainer's yes for this push: 188 forced (175 branches, 13 tags), 19 already equal, none new, none deleted. Read back: every ref as sent, and
+all 226 GitHub entries (peeled tags counted) equal. No target reaches a commit from before the rewrite; every value replaced is in the backup. The mirror's pack went from 56.6 MB to 9.68 MiB.
+
+## Placement and repair by class: the run (2026-12-27, build-host-3)
+
+feature/class-placement, `runplace.sh`, then `runplace2.sh` after a test's compile mend (`b9102dc8`): survey red 2 of 2 failed; placement red 14 of 15 failed; surplus red 1 of 15 failed; count red 1 of 1 failed; named green 24 of 24;
+suites 1043 ran, 1040 not failed (1036 passed), 3 failed (in `ACTIVE.md`). The surplus red was expected to fail 2: `WithNoClassDeclaredACopyOfUnrecordedClassStillLeavesWhenItIsSurplus` passed at that point, so that case has no red.
+
+## A write cancelled while it waits for a worker (2026-12-27, build-host-3)
+
+The fault was real at `durable`: every member was asked at once, before the caller's flag was looked at. Kept 6 of 6, red 2 of 2 failed, green 14 of 14; mend `8970dd2ec`, forced by
+`StoreCallBound.ADurableWriteCancelledWhileItWaitsForAWorkerIsSentToNobody` (`11383ca2`).
+
 ## The history rewritten on GitHub (2026-12-27)
 
 Machine names, private addresses and home paths are out of every branch and tag on GitHub, on the maintainer's order. 3524 commits, 2817 moved, none dropped; a second pass with looser expressions moved none, and no

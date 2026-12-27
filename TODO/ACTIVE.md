@@ -6,25 +6,27 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**runplace (build-host-3) stopped at its third step, 14:10Z:** redsurvey 2 of 2 failed, redplace 14 of 15 failed, both as designed; redsurplus did not compile (`sim_store_test.cpp:2765` calls `write_placement` with
-one argument; it takes the classes too). Mend the test on feature/class-placement and in the tars that have it, then run redsurplus, redcount, greenplace, suiteplace. The claim is released.
-**The forge (LDC, step (g)):** order lir-develop-cluster, ilmarinen, dagda, dannan. Wait for LDC's word that it is Dagda's turn; before it, repack (`-a -d -f`) and send the old and new pack sizes.
+State at 2026-12-27, 16:45Z. Nothing of Dagda's runs on a build host and no claim is held. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
-State at 2026-12-27, 13:53Z. Dannan's history was rewritten on 2026-12-27 and the ids here are its new ones (`f84d4f5f` was `bd474f1c`, `130851d2` was `13fc7162`; the code is the same, so what was built from the old one stands). Detail and rulings: "Decisions", and "Working notes" below. On build-host-3: the two mended tests (`/root/dagda-mends/runmends.sh`, ends in `mends.exit`, one core), then the class placement run
-(`runplace.sh`, ends in `runplace.exit`, two cores), both running; its first step, `redsurvey`, ran 2 and failed 2, as expected.
-On build-host-4: stage 1 of the collection rule (`/root/dagda-stage1/runstage1.sh`, ends in `stage1.exit`, two cores), started again: its first build failed on two lines of step 7's `TreeChildWriter` (the store's pointer passed for the store),
-mended in `ae4ec57f`. Every tree queued on build-host-3 from red7a on had the same two lines and is mended in its tar. The stage's builds now go past an error (`-k 0`), so one build names every compile fault;
-run7a to run7g and run5cd do the same now.
-**The history is rewritten here too** (`COMPLETED.md`). Never push a ref from before it. Kept on the old history on purpose: `build/wt-bounded` (detached, an unresolved conflict of 8 files; its branch has moved),
-`build/wt-050`, `build/wt-070`, two worktrees of another session, `refs/backup`. `build/wt-heal085` keeps its uncommitted test edit. **Nothing goes to the forge** until the coordinator says so, and that forced push
-needs a yes of its own. Left: clones on the build hosts deleted.
-**First: two findings of the bounded-calls run, causes read in the code** (counts in `COMPLETED.md`):
-- `StoreRepair.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`: a fault of the test, mended in `b28e3b26`: its suite ran 6 and passed 6, this case among them. It reads as `loader`; only a foreground or read-ahead read asks for a copy to be kept (`read_stages`, `interactive`; the store
-  map's cache table, row 13), so nothing is held and the case never reached what it tests. Mend: read as `foreground`; everything it expects stays. Carried to feature/bounded-calls,
-  class-placement, object-classes and space-references, and pushed.
-- `StoreCallBound.AWriteCancelledWhileItWaitsForAWorkerNeverBegins` passed before the mend `8970dd2ec`: at `replicated` this node's own admission sees the flag and refuses, so no peer is asked. The fault is real at
-  `durable`, where every member is asked at once before the flag is looked at: a write its caller had ended is sent to its owner. A second case forces that, and both say that no node was tried
-  (added in `11383ca2`, running): red with the test on `d101892ae`, green on feature/bounded-calls.
+**The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
+never GitHub. No Dagda clone on the forge's host, and no further push there, until Ilmarinen says its index build has ended. Kept on the old history on purpose: `build/wt-bounded` (detached, an unresolved conflict of
+8 files), `build/wt-050`, `build/wt-070`, two worktrees of another session, `refs/backup`. `build/wt-heal085` keeps its uncommitted test edit. Left: my old clones on the build hosts deleted; the forge's
+`github-pull/1` and `/2`, on old history, are with the coordinator.
+
+**First: stage 1's five green failures.** The reds came out as designed (red1 9 of 66, red2 14 of 14, red3 1 of 15 beside the three below), but `named` failed 3 of 15 and `green` 5 of 346 (4 skipped). What is known:
+- `StoreStoragePool.ABackendThatCannotRenewAnObjectIsNotCountedForIt`, `ARenewalNamesWhatNoBackendMadeYoung`, `ARenewalGoesToTheNextBackendThatHoldsTheObject`: `online_backends()` is a count `refresh()` stores, so a
+  disk just taken offline is still counted, though the header says "online now". Read in the code, not yet forced alone. The third also gets a non-empty answer from `renew` (line 223) where the second disk holds the object: cause not known.
+- `HeadsExchange.AHeadWhoseControlCannotBeMadeYoungIsNotTaken`: its 300 KiB CONTROL object is packed on the reader (line 1226), so the case shows nothing: the test's assumption about the packing size, to check.
+- `HeadsDeclaration.AMergeKeepsWhatEitherSideDeclared`: the refusal does not name "declared" (line 251). In no expected list; cause not known.
+Then mend, rerun `named` and `green` on build-host-4, and start `runclosed.sh` there (it needs only `stage1.exit`, which exists).
+
+**The class placement run has ended** (counts in `COMPLETED.md`); three of its 1043 suite cases failed. `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is a known red. Two are to be looked at:
+`NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s; an object dropped stays on `a`; likely the same fault, not shown) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
+"space-founding" on one side only).
+
+**A finding of Tir ML's (0.8.5):** a node whose DATA folder has never existed starts, logs a warning, and refuses every durable put until the folder appears (13 hours there). The puts did fail with an error. A missing folder may be
+an unmounted disk, so the node must not make it. Open question, for LDC's next batch: should a node that has never had a disk at a configured path refuse to start, or run and show it to the operator? Recommendation: run, and show it as
+an error with since-when, as for a disk that left.
 
 **In hand: stage 1 of the collection rule, the renewals, on feature/space-references (B1, B2 and A1 are written: seam `72410119c`, red tests `dabad5884`, code `8d0c4fac4`; nothing compiled).** The code is read; the design, with its
 places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-collection-rule.md`. A2 and A3: red tests `89626e42` (14 cases: `StoreLocalStore.ABatch*` 3, `StoreStoragePool.ARenewal*` 2, `StoreDistributedStore` 3, `HeadsTree` 3, `HeadsTreeControl` 1, `HeadsExchange` 2),
@@ -43,8 +45,6 @@ Their seam is whole at `de4c2327` (first half `fa278d90d`): every new call is de
 name the wrong key. Mended in `53f51fd9` (feature/space-references), not compiled. `HeadsDeclaration.*` forces it. Every queued tree on build-host-3 from run7c on
 has the mend; run7b keeps one without it, so **run7b ends "red7b 1; green7b 1; mended7b 0;"**: its green step is this fault's red. run5cd and run7a predate the function.
 LDC is told of B2 and of the loose renewal's durability with stage 1's report.
-**Counts in at 14:05Z:** stage 1's red1 66 ran, 9 failed, the nine expected; class placement's redplace 15 ran, 14 failed, as expected; the queued-cancel run's red step 2 ran, both failed (the durable case as expected; the older one
-too, only on its new expectation of `11383ca2`, that no replica was tried: "a node was tried: it began"). **That run is finished, its claim released:** kept 6 of 6, red 2 of 2 failed, green 14 of 14.
 **Then, in order:** run7a to run7g, run5cd. run7h is not run.
 **The push of 02:26Z is done** (Decisions). Six branches never go to GitHub.
 Dannan's `no_space_named` is on its develop, `130851d2`, last of cluster::Reason.
