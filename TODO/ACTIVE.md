@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 17:50Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 18:00Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
 never GitHub; apart from them the two are equal, the forge's `github-pull/1` and `/2` having been deleted on the maintainer's word (16:57Z). Ordinary pushes go to both, never forced. Kept on the old history on purpose:
@@ -24,7 +24,7 @@ build hosts deleted; GitHub's own two merged pull request refs, which only GitHu
 
 **Written in that slice:** the numbers (`heads/put_numbers.{h,cpp}`, `Replica::open_put`), the record's half (`closed_puts_after`), the hold's (`OperationHold::number()` takes one at the first put, `given()` says it, the last share closes it, and a commit that has the
 only share left closes it in its own head: `heads::PutClosing`, the last argument of `Space::mutate` and `mutate_delta`), and `--reverse`'s refusal of a state that holds put numbers or closed puts (`HeadsPass::plan()`), with the manifest reader's hash check, which had left closed puts out.
-**Next, in order:** (1) the wire, the put calling `number()`; (2) the holder's question; (3) layout v20; then stage 3, the rule. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
+**Next, in order:** (1) the wire, the put calling `number()`: designed ("The wire slice" in the collection-rule file, with its list of tests), no test or code yet; red tests first, the message's trailer before the holder's claim; (2) the holder's question; (3) layout v20; then stage 3, the rule. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
 
 **The class placement run has ended** (counts in `COMPLETED.md`); three of its 1043 suite cases failed. `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is a known red. Two are to be looked at:
 `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s; an object dropped stays on `a`; likely the same fault, not shown) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
@@ -1873,6 +1873,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+- **A holder writes a put's claim before the put's bytes, and the claims are synced with the DATA flush (2026-12-27, Dagda's; designed, not built).** Claim first: once it stands no delete can pass its check, where bytes first would leave
+  a gap. The claims guard is never held across the DATA device; a put that meets a delete in progress waits for its mark to go, within the call's own end. A deferred put's claim is appended unsynced and synced before any DATA generation
+  is made durable, not in the barrier's handler: another caller's flush can cover the generation first. Reason for not syncing each: one state-device sync an extent.
 
 - **2026-12-27: 0.9.0 is only the plan's name for the release that carries the collection rule's stages 1 and 2 (the coordinator).**
   The version number itself (CMake, tags) is not changed until the release is ready to stage and the maintainer's yes has
