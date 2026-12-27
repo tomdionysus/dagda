@@ -538,6 +538,14 @@ Bytes encode_removal(const ReplicaRemoval& removal) {
       writer.fixed(object.claims[i].origin.bytes);
       writer.u64(object.claims[i].sequence);
     }
+    writer.u16(static_cast<uint16_t>(std::min<size_t>(object.named.size(), UINT16_MAX)));
+    for (size_t i = 0; i < object.named.size() && i < UINT16_MAX; ++i) {
+      const auto& claim = object.named[i];
+      writer.fixed(claim.space.bytes);
+      writer.u8(static_cast<uint8_t>(claim.kind));
+      writer.fixed(claim.author.bytes);
+      writer.u64(claim.sequence);
+    }
   }
   return writer.take();
 }
@@ -569,6 +577,20 @@ ReplicaRemoval decode_removal(std::span<const uint8_t> payload) {
       dot.origin.bytes = reader.fixed<16>();
       dot.sequence = reader.u64();
       object.claims.push_back(dot);
+    }
+    const auto named = reader.u16();
+    for (uint16_t c = 0; c < named; ++c) {
+      contract::NamedClaim claim;
+      claim.space.bytes = reader.fixed<32>();
+      const auto kind = reader.u8();
+      if (kind != static_cast<uint8_t>(contract::ClaimKind::commit) && kind != static_cast<uint8_t>(contract::ClaimKind::put))
+        throw DecodeError("invalid kind of a claim that names its space");
+      claim.kind = static_cast<contract::ClaimKind>(kind);
+      claim.author.bytes = reader.fixed<16>();
+      claim.sequence = reader.u64();
+      if (claim.space == contract::SpaceId{} || claim.author == contract::NodeId{} || !claim.sequence)
+        throw DecodeError("a claim that names its space with no space, author or sequence");
+      object.named.push_back(claim);
     }
     out.objects.push_back(std::move(object));
   }

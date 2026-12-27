@@ -328,10 +328,12 @@ DAGDA_EXPORT RemoveRequest decode_remove(std::span<const uint8_t> payload);
 
 /// remove_objects_reply: u8 refused; refused, u64 scope generation and the
 /// reason as a string; otherwise u32 count, then per object the id, u8 state
-/// (RemoveState), u16 n and the remaining claims (origin 16, u64 sequence) x n.
+/// (RemoveState), u16 n and the remaining claims that name no space (origin 16,
+/// u64 sequence) x n, then u16 m and those that name theirs (space 32, u8 kind,
+/// author 16, u64 sequence) x m.
 DAGDA_EXPORT Bytes encode_removal(const ReplicaRemoval& removal);
-/// Throws dannan::net::DecodeError for a state out of range or past the
-/// bounds.
+/// Throws dannan::net::DecodeError for a state or a claim's kind out of range, a
+/// claim naming its space that is not whole, or past the bounds.
 DAGDA_EXPORT ReplicaRemoval decode_removal(std::span<const uint8_t> payload);
 
 /// offer_objects: encode_ids, at most max_offer_batch. offer_objects_reply: u32

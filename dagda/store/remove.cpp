@@ -90,6 +90,8 @@ std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector
       if (replica.claims.retained(contract::RetentionClass::data, id)) {
         entry.state = RemoveState::kept_by_claim;
         for (const auto& [origin, sequence] : replica.claims.claims(contract::RetentionClass::data, id).adds) entry.claims.push_back({origin, sequence});
+        for (const auto& state : replica.claims.named_claims(contract::RetentionClass::data, id))
+          if (state.claimed) entry.named.push_back({state.space, state.kind, state.author, state.claimed});
       } else if (by_claims && !replica.claims.released(contract::RetentionClass::data, id)) {
         // Never claimed here: its claims say nothing of it.
         entry.state = replica.data.has(id) ? RemoveState::kept_referenced : RemoveState::absent;

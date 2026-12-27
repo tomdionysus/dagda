@@ -590,17 +590,31 @@ TEST(StoreMessages, ADeleteCarriesItsClockIdsAndWriterAndItsAnswerEachObjectsSta
   EXPECT_THROW(decode_remove(unwritten), dannan::net::DecodeError);
 
   ReplicaRemoval answer;
-  answer.objects = {{id_a, RemoveState::kept_by_claim, {{origin, 5}}}, {id_b, RemoveState::removed, {}}};
+  const std::vector<contract::NamedClaim> named{{contract::SpaceId{{7}}, contract::ClaimKind::put, origin, 9}};
+  answer.objects = {{id_a, RemoveState::kept_by_claim, {{origin, 5}}, named}, {id_b, RemoveState::removed, {}, {}}};
   const auto reply = encode_removal(answer);
-  EXPECT_EQ(hex(reply),
-            "00" + std::string("00000002") + to_string(id_a) + "02" + "0001" + std::string(32, '1') + "0000000000000005" + to_string(id_b) + "00" + "0000");
+  EXPECT_EQ(hex(reply), "00" + std::string("00000002") + to_string(id_a) + "02" + "0001" + std::string(32, '1') + "0000000000000005" + "0001" + "07" +
+                            std::string(62, '0') + "02" + std::string(32, '1') + "0000000000000009" + to_string(id_b) + "00" + "0000" + "0000");
   const auto decoded = decode_removal(reply);
   EXPECT_FALSE(decoded.refused);
   ASSERT_EQ(decoded.objects.size(), 2u);
   EXPECT_EQ(decoded.objects[0].state, RemoveState::kept_by_claim);
   EXPECT_EQ(decoded.objects[0].claims, (std::vector<contract::RetentionDot>{{origin, 5}}));
+  EXPECT_EQ(decoded.objects[0].named, named);
   EXPECT_EQ(decoded.objects[1].id, id_b);
   EXPECT_EQ(decoded.objects[1].state, RemoveState::removed);
+  EXPECT_TRUE(decoded.objects[1].named.empty());
+  // A claim that names its space is whole, and a commit's or a put's.
+  const size_t space_at = 1 + 4 + 32 + 1 + 2 + 24 + 2;
+  auto no_space = reply;
+  no_space[space_at] = 0;
+  EXPECT_THROW(decode_removal(no_space), dannan::net::DecodeError);
+  auto no_kind = reply;
+  no_kind[space_at + 32] = 3;
+  EXPECT_THROW(decode_removal(no_kind), dannan::net::DecodeError);
+  auto no_sequence = reply;
+  no_sequence[space_at + 32 + 1 + 16 + 7] = 0;
+  EXPECT_THROW(decode_removal(no_sequence), dannan::net::DecodeError);
   ReplicaRemoval refused;
   refused.refused = true;
   refused.scope_generation = 42;

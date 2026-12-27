@@ -293,6 +293,8 @@ const Registration removal(
       kept.id = sample_id(1);
       kept.state = store::RemoveState::kept_by_claim;
       kept.claims = {{sample_node(1), 2}, {sample_node(2), 3}};
+      kept.named = {{contract::SpaceId{{4}}, contract::ClaimKind::commit, sample_node(1), 5},
+                    {contract::SpaceId{{4}}, contract::ClaimKind::put, sample_node(2), 6}};
       store::RemovedObject gone;
       gone.id = sample_id(2);
       gone.state = store::RemoveState::removed;

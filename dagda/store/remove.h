@@ -41,8 +41,8 @@ enum class RemoveState : uint8_t {
   /// It held no copy; the claims the clock dominates were released and none remains.
   absent = 1,
   /// A claim the caller's clock does not dominate remains: the copy stays until the collector releases
-  /// it against the owner's head. RemovedObject::claims names each that names no space; with none
-  /// listed, a claim that names its space keeps the copy, which no caller's clock ends.
+  /// it against the owner's head. RemovedObject::claims names each that names no space, and
+  /// RemovedObject::named each that names one, which no caller's clock ends.
   kept_by_claim = 2,
   /// The inventory the node last published refers to it, is incomplete, or none has been published;
   /// or, with no owner registered and no register space open there, no claim ever named it there:

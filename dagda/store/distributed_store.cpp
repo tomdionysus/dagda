@@ -4945,7 +4945,7 @@ RemoveEvidence DistributedStore::remove(const std::vector<ObjectId>& input, cons
       auto& node = away[member.id];
       node.node = member.id;
       node.why = "not present";
-      node.objects.push_back({id, RemoveState::unreachable, {}});
+      node.objects.push_back({id, RemoveState::unreachable, {}, {}});
     }
   for (auto& [node, removal] : away) evidence.nodes.push_back(std::move(removal));
   evidence.finished = true;

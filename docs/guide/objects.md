@@ -261,6 +261,10 @@ the inventory again, but not the age: do not pass it an object you are writing a
 registered and no register space open the delete reads no inventory: a copy goes when it was claimed there and every
 claim is released, and one never claimed there answers `kept_referenced`.
 
+An answer of `kept_by_claim` lists the claims that keep the copy. Those in `claims` name no space, and a later delete
+whose `observed` covers them ends them. Those in `named` say which space, whose claim and whether a commit's or a
+put's; no delete ends one, so do not pass them back: they go when the space's own heads no longer need them.
+
 ### A name held only in an agreement register
 
 The collector reads claims and the inventories of Dagda's own register and head spaces. A value in a Dannan
