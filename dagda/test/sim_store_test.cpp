@@ -3289,6 +3289,173 @@ TEST(SimStore, ACopyPlacedByANodeStoppedBeforeItsClaimIsClaimedAfterTheRestart) 
   EXPECT_TRUE(c.until([&] { return c.claimed_on(0, ids) == 1; })) << "the claim was lost with the restart";
 }
 
+// Three nodes and a space whose values name CONTROL objects, for what becomes of the CONTROL objects a commit
+// makes or names. Maintenance runs; no case reads the space on the node it asks about.
+struct CommittedControl {
+  explicit CommittedControl(uint64_t seed, bool every_node = true) : world(seed), nodes(world, 3, ClaimsOwed::faults(), 0, 0, false), stores(nodes, options()) {
+    spec.values_say_references = true;
+    if (!every_node) starts_from_node_1(nodes);
+    if (every_node) nodes.start(0);
+    nodes.start(1);
+    nodes.start(2);
+  }
+  static test::SimStoreOptions options() {
+    test::SimStoreOptions out;
+    out.keeps_backend = true;
+    out.maintenance = true;
+    out.configure = owes_quickly;
+    return out;
+  }
+  bool until(const std::function<bool()>& predicate, std::chrono::milliseconds limit = std::chrono::minutes(2)) {
+    return test::run_paced(world, predicate, limit);
+  }
+  void open(size_t i) {
+    const auto opened = call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).heads().open(spec, deadline, executor, done); });
+    ASSERT_TRUE(opened && opened->opened) << "on node " << i << ": " << (opened ? opened->why : "never answered");
+    space = opened->space;
+  }
+  // `count` commits on node 2, each of one key whose value names a CONTROL object only node 2 has.
+  void commit(size_t count) {
+    for (size_t k = 0; k < count; ++k) {
+      const auto number = std::to_string(_made++);
+      const auto data = bytes("named by the value of key " + number);
+      const auto id = store::object_id(data);
+      ASSERT_TRUE(stores.api(2).control().put(id, data));
+      values.push_back(id);
+      const auto change = test::neutral_mutation([number, id](test::NeutralEditing& editing) {
+        test::NeutralRef ref;
+        ref.span = 1;
+        ref.id = id;
+        ref.control = true;
+        auto item = test::make_group(1);
+        item.refs = {ref};
+        editing.delta.upsert_keys["key " + number] = item;
+      });
+      const auto made =
+          call<MutationEvidence>(world, [&](auto executor, auto done) { stores.api(2).heads().mutate_delta(space, change, deadline, executor, done); });
+      ASSERT_TRUE(made && made->finished) << "commit " << number << ": " << (made ? made->why : "never answered");
+    }
+  }
+  // The nodes of the tree of node 2's head, which node 2 holds.
+  std::vector<ObjectId> tree() {
+    std::vector<ObjectId> out;
+    auto* opened = stores.node(2).spaces()->find(space);
+    const auto view = opened ? opened->current() : std::nullopt;
+    if (!view) {
+      ADD_FAILURE() << "node 2 has no view of the space";
+      return out;
+    }
+    opened->spec().tree->collect_nodes(*opened->fields(*view).root, *opened->reader(), out);
+    EXPECT_FALSE(out.empty());
+    return out;
+  }
+  uint64_t generation(size_t i) {
+    auto* opened = stores.node(i).spaces()->find(space);
+    return opened ? opened->current_generation() : 0;
+  }
+  size_t held_on(size_t i, const std::vector<ObjectId>& ids) {
+    return static_cast<size_t>(std::count_if(ids.begin(), ids.end(), [&](const auto& id) { return stores.api(i).control().has(id); }));
+  }
+  // Node `i` comes to node 2's head, and then to every CONTROL object that head names.
+  void reaches(size_t i) {
+    SCOPED_TRACE("node " + std::to_string(i));
+    ASSERT_TRUE(until([&] { return generation(i) == generation(2); })) << "at generation " << generation(i) << " of " << generation(2);
+    const auto nodes_named = tree();
+    EXPECT_TRUE(until([&] { return held_on(i, nodes_named) == nodes_named.size(); }))
+        << held_on(i, nodes_named) << " of the tree's " << nodes_named.size() << " nodes";
+    EXPECT_TRUE(until([&] { return held_on(i, values) == values.size(); })) << held_on(i, values) << " of the " << values.size() << " objects the values name";
+  }
+  std::optional<uint64_t> count(size_t i, const std::string& name) { return published(nodes, stores, i, "dagda." + name); }
+
+  World world;
+  SimNodes nodes;
+  test::SimStore stores;
+  heads::SpaceSpec spec = test::founded_spec("test/control");
+  heads::SpaceId space;
+  std::vector<ObjectId> values;
+
+ private:
+  size_t _made = 0;
+};
+
+// The gap found on a live cluster (the coordinator, 2026-12-27): a commit's CONTROL objects were sent once, to
+// the peers present, and a peer that was away held the head and not what it names.
+TEST(SimStore, TheControlObjectsOfCommitsReachAMemberThatWasAway) {
+  CommittedControl c(91);
+  ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
+  for (size_t i = 0; i < 3; ++i) ASSERT_NO_FATAL_FAILURE(c.open(i));
+  ASSERT_NO_FATAL_FAILURE(c.commit(1));
+  c.nodes.stop(0);
+  ASSERT_TRUE(c.until([&] { return roster_falls_to(c.world, c.nodes, 2, 2); })) << "node 2 still lists node 0";
+  ASSERT_NO_FATAL_FAILURE(c.commit(8));
+
+  c.nodes.start(0);
+  ASSERT_NO_FATAL_FAILURE(c.open(0));
+  c.reaches(0);
+}
+
+TEST(SimStore, AMemberThatJoinsAfterTheCommitsGetsEveryControlObjectTheHeadNames) {
+  CommittedControl c(92, false);
+  ASSERT_TRUE(c.until([&] { return sees_live(c.nodes, 2, 1, true) && sees_live(c.nodes, 1, 2, true); }));
+  ASSERT_NO_FATAL_FAILURE(c.open(1));
+  ASSERT_NO_FATAL_FAILURE(c.open(2));
+  ASSERT_NO_FATAL_FAILURE(c.commit(8));
+  ASSERT_TRUE(c.until([&] { return c.count(2, "store.owed_control") == 0u; })) << "node 2 still owes a member";
+
+  c.nodes.start(0);
+  ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
+  ASSERT_NO_FATAL_FAILURE(c.open(0));
+  c.reaches(0);
+}
+
+TEST(SimStore, AnAuthorStoppedBeforeItDeliversLeavesNoPeerWithoutItsControlObjects) {
+  CommittedControl c(93);
+  ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
+  for (size_t i = 0; i < 3; ++i) ASSERT_NO_FATAL_FAILURE(c.open(i));
+  ASSERT_NO_FATAL_FAILURE(c.commit(1));
+  c.nodes.network().partition({{0, 1}, {2}});
+  ASSERT_NO_FATAL_FAILURE(c.commit(8));
+  c.nodes.stop(2);
+  c.nodes.network().heal();
+  ASSERT_LT(c.held_on(0, c.values) + c.held_on(1, c.values), c.values.size()) << "delivered before the stop, so nothing is tested";
+
+  c.nodes.start(2);
+  ASSERT_NO_FATAL_FAILURE(c.open(2));
+  c.reaches(0);
+  c.reaches(1);
+}
+
+// What a member lacks is counted while it lacks it, so an operator sees it, and repair brings it with no read.
+TEST(SimStore, AControlObjectAMemberLacksIsCountedAndRepairedWithNoRead) {
+  CommittedControl c(94);
+  ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
+  for (size_t i = 0; i < 3; ++i) ASSERT_NO_FATAL_FAILURE(c.open(i));
+  ASSERT_NO_FATAL_FAILURE(c.commit(4));
+  ASSERT_NO_FATAL_FAILURE(c.reaches(0));
+  const auto node = c.tree().front();
+  const auto value = c.values.front();
+  c.nodes.network().partition({{0}, {1, 2}});
+  c.stores.node(0).control().remove(node);
+  c.stores.node(0).control().remove(value);
+  EXPECT_TRUE(c.until([&] { return c.count(0, "store.control_missing") == 2u; })) << "missing " << c.count(0, "store.control_missing").value_or(999);
+
+  c.nodes.network().heal();
+  EXPECT_TRUE(c.until([&] { return c.held_on(0, {node, value}) == 2; })) << "node " << c.held_on(0, {node}) << ", value " << c.held_on(0, {value});
+  EXPECT_TRUE(c.until([&] { return c.count(0, "store.control_missing") == 0u; })) << "still counted once here";
+}
+
+// A peer that does not take a head's offer was only ever noted at debug. It is counted, for the operator.
+TEST(SimStore, AHeadOfferAPeerDoesNotTakeIsCounted) {
+  CommittedControl c(95);
+  ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
+  for (size_t i = 0; i < 3; ++i) ASSERT_NO_FATAL_FAILURE(c.open(i));
+  ASSERT_NO_FATAL_FAILURE(c.commit(1));
+  EXPECT_EQ(c.count(2, "heads.test/control.head_offers_deferred"), 0u);
+  c.nodes.network().partition({{0}, {1, 2}});
+  ASSERT_NO_FATAL_FAILURE(c.commit(1));
+  EXPECT_TRUE(c.until([&] { return c.count(2, "heads.test/control.head_offers_deferred").value_or(0) > 0; })) << "no count of the offer node 0 never took";
+}
+
 // The other way round: the new member's own repair fetches the copy. No node pushed it, so none owes it a
 // claim, and the new member takes those of the node the copy came from.
 TEST(SimStore, ACopyRepairPullsOntoANewMemberIsClaimedThere) {
