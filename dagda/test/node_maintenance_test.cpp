@@ -2529,10 +2529,14 @@ TEST(NodeMaintenance, ACommitBeforeEveryPassStarvesNoGroupBesideAUser) {
   auto& a = cluster.add("a", options);
   a.start();
   a.dagda_node().activity().note(dannan::sched::FrameType::foreground, 64 * 1024);
+  // The loop has passed with no owner to move the time, so it rests at a time that stands still. The registration
+  // waits for that pass to end, and the time moved once then makes the next one due; the owner does the rest.
+  ASSERT_TRUE(test::wait_until([&] { return figure(a, "dagda.gc.passes") >= 1; }));
+  a.dagda_node().register_reachability(domain::domain_v1, owner);
   const auto begun = time.now();
   const uint64_t repair_before = a.repair().gates().ran;
   const uint64_t local_before = local_turns;
-  a.dagda_node().register_reachability(domain::domain_v1, owner);
+  time.advance(RestlessOwner::look);
   const auto repair_turns = [&] { return a.repair().gates().ran - repair_before; };
   // Real time only bounds a hang.
   const bool all = test::wait_until(
