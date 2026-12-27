@@ -86,6 +86,9 @@ founding again, a roster change; one set of guards with continuous collection; f
 pass among them); (c) what changes from `130444f82`. Other work goes on: bounded calls, the header, build node C's runs up to `run7g.sh`.
 Draft 1 of all three is `2026-12-27-collection-rule.md`, sent to LDC 2026-12-27; its review is awaited. It finds that `130444f82` still frees nothing when
 a head moves in every pass, and that an earlier list from before a founding or a roster change counts today.
+Sent after it, 2026-12-27: a claim whose author is not proven a space's own is never released by the collector (clock zero), so the P0 closes only with
+step 6's space in the claim beside this rule; and tombstones reach only a host with its own provider. **Waits on LDC's review of both messages.**
+Meanwhile, in hand: 5 (e)'s store part (below, "Then (e) and (f)"); build node C's queue, `runbound.sh` first, the wait is running.
 **Held by that stop: test 12 and the sweep ruling, on feature/space-references. The two-list rule is written: red `9bdf17d1f`, code `130444f82`, neither compiled nor run. Its run is
 `run7h.sh` on build node C (after `run7g`; its trees are there: red7h, broken7ha to c, green7h), expected 13 of 13 red; broken-a 4, broken-b 3, broken-c 2 failed; green and its suites pass but for the lone-genesis case.
 Test 12 waits for the design.** What the code does today (that branch's lines):
@@ -439,6 +442,10 @@ failed, green 6 of 6 passed on build node D (20:42Z); `ledger_availability_test.
        ledger here has. The survey's difference carries the holder's value (`survey_by_diff`, the branch for "held there, lacking
        here", drops it today): `PeerHolds` keeps it for objects not of the stored kind's class alone.
      - `count_copies` (`ledger/availability.cpp`) judges `below` by one count for all objects: it needs the object's own.
+     - *Read for it, 2026-12-27, no code yet:* `run_write` already has the write's own `PutClasses`; an object held here may have more, so its set is asked
+       of the two joined. Its order is `owners_of` the sets, then the fallbacks of each; `floor` is a majority of the owners (or the spread, at most them);
+       `target` becomes the owners' number, not `replication`; a fallback stands in only for an owner of its own set, since one without the
+       capability must never be sent a copy. `DistributedStoreOptions` gains the classes, the stored kind's name and the capability function.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes of one capability, the greater count, and of two capabilities, each its own set; unknown class never removed;
      a pull asks before it moves bytes.
