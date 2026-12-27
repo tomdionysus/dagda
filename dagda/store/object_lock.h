@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <condition_variable>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -19,6 +21,7 @@
 #include "dagda/export.h"
 #include "dagda/store/object_id.h"
 #include "dannan/contract/thread_safety.h"
+#include "dannan/contract/time_source.h"
 
 namespace dagda::store {
 
@@ -127,6 +130,22 @@ class DAGDA_EXPORT ClaimLocks {
     return out;
   }
 
+  /// Waits, holding no stripe, until no delete has the id; false once `time` is at `end` and one still
+  /// has. Another may mark it as this returns: the caller looks again under the stripe.
+  bool await_delete(const ObjectId& id, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end) DANNAN_EXCLUDES(dannan::contract::no_io) {
+    dannan::contract::Lock lock(_deleting_mutex);
+    ++_waiting;
+    bool gone = !_deleting.contains(id);
+    for (auto now = time.now(); !gone && now < end; now = time.now()) {
+      const auto left = std::max(std::chrono::duration_cast<std::chrono::milliseconds>(end - now), std::chrono::milliseconds(1));
+      // A source that is not the real clock moves without waking this: look often.
+      _undeleted.wait_for(lock.native(), time.wake_within(left));
+      gone = !_deleting.contains(id);
+    }
+    --_waiting;
+    return gone;
+  }
+
   /// How many wait in await_delete() now.
   size_t waiting() const {
     dannan::contract::Lock lock(_deleting_mutex);
@@ -186,6 +205,7 @@ class DAGDA_EXPORT ClaimLocks {
   void end_deleting(const ObjectId& id) noexcept {
     dannan::contract::Lock lock(_deleting_mutex);
     if (const auto found = _deleting.find(id); found != _deleting.end()) _deleting.erase(found);
+    if (_waiting) _undeleted.notify_all();
   }
 
   std::array<dannan::contract::IoMutex, stripes> _stripes;
@@ -194,6 +214,7 @@ class DAGDA_EXPORT ClaimLocks {
   // finish does not end the second's.
   std::multiset<ObjectId> _deleting DANNAN_GUARDED_BY(_deleting_mutex);
   size_t _waiting DANNAN_GUARDED_BY(_deleting_mutex) = 0;
+  std::condition_variable _undeleted;
 };
 
 inline ClaimDeletion::~ClaimDeletion() {

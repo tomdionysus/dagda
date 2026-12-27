@@ -16,6 +16,7 @@
 #include "dagda/ledger/trie_diff.h"
 #include "dagda/store/messages.h"
 #include "dagda/store/placement.h"
+#include "dagda/store/put_claim.h"
 #include "dannan/contract/scope.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/membership/node_record.h"
@@ -558,6 +559,18 @@ Handled StorageServer::handle_put(const dannan::membership::NodeRecord& peer, Fr
     const auto asked = _context.time().source().now();
     const auto admitted = admit_data(frame, object.data.size(), true);
     if (!admitted) return refused_after_wait(asked);
+    // Claimed before the bytes, so no delete takes them between the two.
+    if (object.claim) {
+      const auto& source = _context.time().source();
+      switch (claim_put(_data.claim_locks(), _claims, contract::RetentionClass::data, object.id, *object.claim, source, asked + _options.data_wait)) {
+        case PutClaimed::stands:
+          break;
+        case PutClaimed::closed:
+          return Handled::failed(409, "put_closed", "the put's number is closed here");
+        case PutClaimed::deleting:
+          return refused_after_wait(asked);
+      }
+    }
     _activity.note(frame, object.data.size());
     if (!_data.has(object.id)) _context.events().notify(_storage_event);
     // A sender that says nothing wrote it under its stored kind's class.

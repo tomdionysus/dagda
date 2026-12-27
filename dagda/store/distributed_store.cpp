@@ -18,6 +18,7 @@
 #include "dagda/store/messages.h"
 #include "dagda/store/peer_call.h"
 #include "dagda/store/placement.h"
+#include "dagda/store/put_claim.h"
 #include "dannan/contract/time_wait.h"
 #include "dannan/net/outbound.h"
 #include "dannan/placement/placement.h"
@@ -1394,6 +1395,12 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
         } else if (!admitted) {
           busy = true;
           why = own_deadline ? "503 storage_busy: DATA resource admission busy or stopping" : "503 stopping: DATA resource admission stopping";
+        } else if (const auto claimed = options.claim ? claim_put(_data.claim_locks(), _claims, contract::RetentionClass::data, id, *options.claim, _time,
+                                                                  own_deadline ? deadline : _time.now() + _options.call_no_progress)
+                                                      : PutClaimed::stands;
+                   claimed != PutClaimed::stands) {
+          busy = claimed == PutClaimed::deleting;
+          why = busy ? "503 storage_busy: a delete has the object" : "409 put_closed: the put's number is closed here";
         } else {
           const bool held = _data.has(id);
           if (deferred) {
@@ -1422,7 +1429,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
     }
     // A call runs on past the write while it moves, so a slow peer's answer still
     // reaches the ticket.
-    if (!payload) payload = message::encode_object(id, data, writer, _context.buffers()->take(data.size() + message::object_overhead), classes);
+    if (!payload) payload = message::encode_object(id, data, writer, _context.buffers()->take(data.size() + message::object_overhead), classes, options.claim);
     auto handle = _context.routes().call(
         node, type, *payload, options.frame, _options.object_transfer_call, _executor,
         [run, index, weak = std::weak_ptr<Shared>(_shared), peer = node.id, id, claims = owe_placed(node.id, id)](CallOutcome outcome) {
