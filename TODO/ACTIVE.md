@@ -27,7 +27,7 @@ places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-col
 and their code `81ae67a6`. A pair of its own: a commit answered `unchanged` renews what its mutation names (red `b97c188a`, `HeadsCommit.AnUnchangedAnswerMakesYoungWhatItsMutationNames`; code `a8ecb9b9`).
 All first compiled by the stage's run. Expected: `red1` at `dabad5884`, 9 of its 10 new cases fail; `red2` at `89626e42`, 14 ran, all fail; `red3` at `b97c188a`, 15 ran, 1 fails; `named` at `a8ecb9b9`, 15 pass; `green`, the store and heads files whole.
 Its documents are written (`b7d80747`, `60418c2e`: a loose file's renewed time has no barrier until stage 2's put claim). Then stage 1's report to LDC, and stage 2 (claims naming their space, layout v20):
-being read for, nothing written; what is found and what is left to read is "Stage 2, before its design" at the end of `TODO/2026-12-27-collection-rule.md`.
+designed on 2026-12-27, no test or code written: "Stage 2, as designed", with what is still to read before the code, at the end of `TODO/2026-12-27-collection-rule.md`.
 Their seam is whole at `de4c2327` (first half `fa278d90d`): every new call is declared and renews nothing yet; `ClusterNodeOptions::store_files` and `AuthorAlone`'s wall and files let a case refuse a node's files.
 **A fault found on reading, in step 7's declaration:** `TreeShape`'s `first_unsaid` gave a leaf record to the shape reader from its key, so the key was read as the value: a declaration would be refused, or
 name the wrong key. Mended in `53f51fd9` (feature/space-references), not compiled. `HeadsDeclaration.*` forces it. Every queued tree on build-host-3 from run7c on
@@ -1867,6 +1867,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+- **A put's claim is an ordinary claim, and its frontier an entry of the head's clock (2026-12-27, Dagda's; the way to do what draft 2's D asks).** One number for each hold, under a chain derived from the author. Reason: a clock already
+  joins by the greater value, merges, travels in deltas and releases claims, so no head form, ledger kind or release path is added. Its price is a second clock entry for a writer that puts, and one more duty for an owner's `advance_clock`.
 
 - **A put names its space by the hold (2026-12-27, Dagda's, under LDC's ruling that a put naming no space is refused).** `heads::OperationHold` is already one space's,
   is taken before the put and goes to the commit, so a second handle for each object, and a space id that could disagree with the hold, are not needed. One hold serves every put of a commit.
