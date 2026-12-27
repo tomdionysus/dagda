@@ -20,7 +20,9 @@ namespace dagda::store {
 
 namespace {
 
-constexpr const char* not_dagda_v19 = "not a Dagda v19 state";
+constexpr const char* not_opened = "not a Dagda v19 or v20 state";
+
+std::string marker_of(std::string_view layout, const SealingScheme& sealing) { return std::string(layout) + " " + domain::to_string(sealing.domain); }
 
 // What a store keeps in its state directory, as a file or a directory: Dagda's own (its
 // ledgers, claims, CONTROL objects, backend identities, maintenance figures, heads) and
@@ -32,7 +34,11 @@ constexpr std::array<std::string_view, 10> store_names{"ledger",   "retention", 
 
 }  // namespace
 
-std::string state_layout_marker(const SealingScheme& sealing) { return std::string(state_layout_v19) + " " + domain::to_string(sealing.domain); }
+std::string state_layout_marker(const SealingScheme& sealing) { return marker_of(state_layout_v20, sealing); }
+
+bool opens_state_layout(std::string_view line, const SealingScheme& sealing) {
+  return line == marker_of(state_layout_v20, sealing) || line == marker_of(state_layout_v19, sealing);
+}
 
 std::string migrate_first(const std::filesystem::path& state) {
   return "layout v18 (Macha's) is not opened by the store: migrate it in place first with `dagda-migrate --state " + state.string() + " ...`";
@@ -48,6 +54,12 @@ void open_state_layout(const std::filesystem::path& state, const SealingScheme& 
     std::getline(input, value);
     if (!input && value.empty()) throw std::runtime_error("cannot read storage layout marker");
     if (value == expected) return;
+    if (opens_state_layout(value, sealing)) {
+      // The marker before what it is for: a stop here leaves v20 over a state still as v19
+      // had it, which this store opens.
+      dannan::identity::durable_replace_file(marker, expected + "\n", files);
+      return;
+    }
     if (value == "macha-state-layout-v18") throw std::runtime_error("state " + state.string() + " is " + migrate_first(state));
     if (value == state_layout_going_forward)
       throw std::runtime_error("state " + state.string() + " stopped part way to layout v19: finish it with `dagda-migrate --state " + state.string() +
@@ -58,18 +70,19 @@ void open_state_layout(const std::filesystem::path& state, const SealingScheme& 
     if (value == state_layout_going_back)
       throw std::runtime_error("state " + state.string() + " stopped on its way back to layout v18: finish it with `dagda-migrate --reverse --state " +
                                state.string() + " ...`");
-    if (value.starts_with(state_layout_v19)) throw std::runtime_error("state is layout v19 of another domain (" + value + "); this store is " + expected);
-    throw std::runtime_error("state " + state.string() + " is marked \"" + value + "\", which is " + not_dagda_v19 +
-                             ": the store opens layout v19 alone, dagda-migrate moves Macha's v18 to it, and any other layout needs an empty state directory");
+    if (value.starts_with(state_layout_v19) || value.starts_with(state_layout_v20))
+      throw std::runtime_error("state is of another domain (" + value + "); this store is " + expected);
+    throw std::runtime_error("state " + state.string() + " is marked \"" + value + "\", which is " + not_opened +
+                             ": dagda-migrate moves Macha's v18, and any other layout needs an empty state directory");
   }
-  // Unmarked: never read as v19. A store is begun where no store has been: beside its
+  // Unmarked: never read as a store's. A store is begun where no store has been: beside its
   // host's files, never over a store's.
   for (const auto name : store_names) {
     std::error_code error;
     const auto status = std::filesystem::symlink_status(state / name, error);
     if (error && error != std::errc::no_such_file_or_directory) throw std::filesystem::filesystem_error("cannot look at the state", state / name, error);
     if (!std::filesystem::exists(status)) continue;
-    throw std::runtime_error("state " + state.string() + " holds a store's " + std::string(name) + " and no storage-layout marker, so it is " + not_dagda_v19 +
+    throw std::runtime_error("state " + state.string() + " holds a store's " + std::string(name) + " and no storage-layout marker, so it is " + not_opened +
                              ": the store begins only in an empty state directory, or one holding nothing but its host's files");
   }
   dannan::identity::durable_replace_file(marker, expected + "\n", files);

@@ -39,7 +39,11 @@ Dannan's part comes from its own guide, `docs/upgrading.md`: "To 0.15.0", which 
 What changes and what does not:
 
 - **The cluster id is new.** A host that keyed anything by the old one moves it.
-- **Objects, claims and registers are served as they were**, on the same layout, v19.
+- **Objects, claims and registers are served as they were.** Objects and packs stay in layout v19 and none is
+  rewritten.
+- **The state directory says layout v20 from its first open on 0.9.0** (`<state>/storage-layout`), and its claims
+  can name their space. 0.8.x refuses such a state by its marker. Never put the old marker back by hand: 0.8.x does
+  not know those claims, and could free what they hold.
 - **Garbage from before the move goes late, and some of it stays.** What a register dropped before the move is
   collected on a node only once the author that claimed it is known there to be a space's own, which for a
   peer's author is once that peer has committed again, or in a space of the host's own that declares its

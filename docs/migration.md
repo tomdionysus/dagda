@@ -1,6 +1,6 @@
 # Migrating a Macha node's disks to Dagda's layout
 
-Dagda's store has one on-disk layout, v19. Macha's nodes wrote layout v18.
+Dagda's store has one on-disk layout for objects, v19. Macha's nodes wrote layout v18.
 The two differ in three things and nothing else:
 
 - what a sealed object's tag authenticates: v18 bound the object id alone,
@@ -11,8 +11,10 @@ The two differ in three things and nothing else:
   (`dagda/node-local/1`);
 - the markers: the backend marker (`.macha.backend` and its mirror under
   `<state>/backend-identities/`) and the state layout marker
-  (`<state>/storage-layout`) name the layout and, under v19, the domain and
-  a key check.
+  (`<state>/storage-layout`) name the layout and, under v19, the domain; the
+  backend marker a key check too. The state marker a migration ends at is
+  `dagda-state-layout-v20 <domain>`: v19 whose claims can name their space.
+  Objects, packs and backend markers are v19 under it.
 
 The store never migrates a disk on its own. A pool, control store, cache or
 state directory that finds a v18 marker refuses to open with a reason that
@@ -374,7 +376,7 @@ associated data authenticates it, so a second run skips the records already
 done and migrates the rest. Each ledger file is under the old key or the
 new, told by which key opens it, so it is likewise skipped or re-sealed.
 Until the run completes Macha and the store both refuse the disk, and the store
-names the tool. A state whose layout marker is v19 is reported as nothing to do.
+names the tool. A state whose layout marker is v19 or v20 is reported as nothing to do.
 
 A pack record's 48-byte rewrite is one write; if the power goes in the middle
 of it (it crosses a sector edge for about one record in 85), the header's
@@ -394,7 +396,7 @@ counted in the report.
 Before writing anything:
 
 - a state with no `storage-layout` marker, or one that names another layout
-  or another domain's v19;
+  or another domain's v19 or v20;
 - a backend that is not a directory or has no `.macha.backend`, or whose
   marker is neither v18 nor domain v1's v19;
 - a store whose lock is held (the node is running);

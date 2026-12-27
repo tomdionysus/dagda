@@ -706,7 +706,7 @@ void Pass::find_stores() {
   const auto layout = trimmed(read_text_or_empty(layout_marker));
   if (layout == state_layout_v18) {
     _layout = 18;
-  } else if (layout == store::state_layout_marker(_scheme)) {
+  } else if (store::opens_state_layout(layout, _scheme)) {
     _layout = 19;
   } else {
     throw MigrationRefused("state " + _state.string() + " is \"" + layout + "\": neither layout v18 nor this domain's v19, so nothing can be compared");

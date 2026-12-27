@@ -1132,7 +1132,7 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
   if (!std::filesystem::exists(layout_marker)) throw MigrationRefused("state " + state.string() + " has no storage-layout marker: not a Dagda or Macha state");
   const auto layout = read_text(layout_marker);
   const bool heads_stopped = layout == store::state_layout_going_forward_heads;
-  if (layout == store::state_layout_marker(to) || heads_stopped) {
+  if (store::opens_state_layout(layout, to) || heads_stopped) {
     // Every backend it was given must be there too: one still v18 under a state
     // marked v19 is a disk no run would otherwise come back to.
     for (const auto& backend : backends) {
@@ -1158,7 +1158,7 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
   if (layout == store::state_layout_going_back)
     throw MigrationRefused("state " + state.string() + " stopped on its way back to layout v18: finish that first, with --reverse");
   if (layout != state_layout_v18 && layout != store::state_layout_going_forward)
-    throw MigrationRefused("state " + state.string() + " is \"" + layout + "\": neither layout v18 nor this domain's v19");
+    throw MigrationRefused("state " + state.string() + " is \"" + layout + "\": neither layout v18 nor this domain's v19 or v20");
 
   struct BackendFound {
     std::filesystem::path path;
@@ -1342,9 +1342,9 @@ MigrationReport migrate_state_back(const std::filesystem::path& state, const std
   // already v19, and this finishes going back from it. Every record is looked
   // at, so a disk already all v18 is reported as such.
   const auto layout = read_text(layout_marker);
-  if (layout != store::state_layout_marker(v19) && layout != state_layout_v18 && layout != store::state_layout_going_back &&
+  if (!store::opens_state_layout(layout, v19) && layout != state_layout_v18 && layout != store::state_layout_going_back &&
       layout != store::state_layout_going_forward && layout != store::state_layout_going_forward_heads)
-    throw MigrationRefused("state " + state.string() + " is \"" + layout + "\": neither layout v18 nor domain v1's v19; only Macha's domain goes back");
+    throw MigrationRefused("state " + state.string() + " is \"" + layout + "\": neither layout v18 nor domain v1's v19 or v20; only Macha's domain goes back");
 
   const auto v18_marker = [](const dannan::identity::NodeId& node, const dannan::identity::NodeId& token) {
     return std::string(backend_marker_v18) + " " + dannan::identity::to_string(node) + " " + dannan::identity::to_string(token) + "\n";
@@ -1445,7 +1445,7 @@ MigrationReport migrate_state_back(const std::filesystem::path& state, const std
   std::string resume_at;
   bool by_header = false;
   if (!options.dry_run && !options.read_every_record) {
-    if (layout == store::state_layout_marker(v19)) {
+    if (store::opens_state_layout(layout, v19)) {
       by_header = true;
     } else if (layout == store::state_layout_going_back) {
       if (const auto left = record.left()) {
