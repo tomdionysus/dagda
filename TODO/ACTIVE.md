@@ -37,6 +37,13 @@ The holder's question is written (red `338491d4`, `b1d2ea12`; code `b8c8fe0c`), 
 - never frees: `control_sooner` and `released_here` (node.cpp), and `unreferenced_here` with no owner (store/unreferenced.cpp).
 - not a removal, for stage 3: the claims reply and repair's use of it (store/storage_server.cpp, store/distributed_store.cpp) carry plain claims only, so a copy repair makes has no named claim. The inventory keeps it once a head names it.
 Mend: `ClaimStore::released(class, id)`, "claimed here once and wholly released, over both kinds, read at once", for the three that never free; `retained` for the two unsafe. An instant delete lets no named claim go: the caller's clock names no space. Red first: store_unkept_test, store_remove_test, store_unreferenced_test, ledger_named_claims_test, and a node's sooner case.
+The mend's shape (settled on reading, no code yet):
+- `RetentionStore::released(type, id)` under one lock: false when `retained_locked`; else true for a plain `removed` or a named entry with `released` (walk as `put_again`'s "known" does, with `visit_named`).
+- `unkept_here`: `!retained(control, id)` for `adds.empty()`, keeping the put-again, hold and inventory tests.
+- `remove_here`: a claim that stands, of either kind, gives `kept_by_claim`; its by-claims branch asks "never claimed" as neither retained nor `released`.
+- `unreferenced_here` with no owner, `control_sooner` and `released_here`: `released`.
+- **Decision:** the delete's evidence goes on listing plain claims only, so `kept_by_claim` with none listed means a claim that names its space keeps it, and remove.h says so. Reason: a put's number given as a plain dot would be read by a caller as a sequence for its clock, which releases nothing. The wire is unchanged (its decoder takes `kept_by_claim` with no claims).
+- The red commit declares `released` judging by plain claims alone, as the callers do today, so that the tests fail on behaviour and not on a missing name.
 No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are `990be292`, `989c6b5e`, `4ed8423d` and in every shipped tree.
 **Next, in order:** (0) the named-claims fault above, red first, and the cause of the 10 `Sooner*` failures; (1) stage 3, the rule: its tests first; the state's v20 marker is written (red `94a921e4`, code `30a00a01`), never compiled, its run last in the table; (2) the runs' counts to `COMPLETED.md` and the coordinator. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
 
