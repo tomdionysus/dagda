@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -127,6 +128,46 @@ TEST(HeadsControlNodeStore, ACommitHoldsEachNodeBeforeItAsksWhetherItIsHere) {
     for (const auto& id : nodes) EXPECT_TRUE(holds.held(id));
   }
   for (const auto& id : nodes) EXPECT_FALSE(holds.held(id));
+}
+
+// Collection rule, A1: a node a commit uses again is as young as one it wrote, so what an earlier
+// head left behind is not collected as old from under the root that names it now.
+TEST(HeadsControlNodeStore, ACommitMakesEachNodeItUsesAgainYoung) {
+  using namespace std::chrono_literals;
+  Bed bed;
+  const auto tree = neutral_tree();
+  const auto entries = shaped_entries(2, 4);
+  auto first = ControlTreeNodeStore::for_commit(*bed.control, bed.peers);
+  const auto root = tree.build(entries, first);
+  const auto nodes = first.written();
+  ASSERT_GT(nodes.size(), 1u);
+  bed.bed.wall.advance(2h);
+  for (const auto& id : nodes) ASSERT_TRUE(bed.control->older_than(id, 1h));
+
+  auto again = ControlTreeNodeStore::for_commit(*bed.control, bed.peers);
+  EXPECT_EQ(tree.build(entries, again), root);
+  EXPECT_TRUE(again.written().empty());
+  EXPECT_EQ(bed.peers.asks, 0u);
+  for (const auto& id : nodes) EXPECT_FALSE(bed.control->older_than(id, 1h));
+}
+
+// And a node that cannot be made young is not held: the commit throws, and no root is published.
+TEST(HeadsControlNodeStore, ACommitThatCannotRenewANodeItUsesAgainThrows) {
+  test::StoreBed bed;
+  test::InterposedLocalStoreFiles files;
+  auto control =
+      bed.open(bed.dir.path() / "metadata-objects", store::LocalStoreOptions::loose_only(1ULL << 30), store::LocalStoreMode::authoritative, {}, files);
+  PeerSource peers(*control);
+  const auto tree = neutral_tree();
+  const auto entries = shaped_entries(2, 4);
+  auto first = ControlTreeNodeStore::for_commit(*control, peers);
+  const auto root = tree.build(entries, first);
+  files.refuse_times(true);
+  auto again = ControlTreeNodeStore::for_commit(*control, peers);
+  EXPECT_THROW((void)tree.build(entries, again), std::runtime_error);
+  files.refuse_times(false);
+  auto third = ControlTreeNodeStore::for_commit(*control, peers);
+  EXPECT_EQ(tree.build(entries, third), root);
 }
 
 TEST(HeadsControlNodeStore, ACommitThatCannotHoldANodeThrowsSoNoRootIsPublished) {

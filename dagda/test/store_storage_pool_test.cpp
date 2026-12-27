@@ -101,6 +101,48 @@ TEST(StoreStoragePool, ARefusedPutFallsThroughToABackendWithRoom) {
   for (const auto& id : ids) EXPECT_TRUE(pool->valid(id));
 }
 
+// A backend that cannot make an object young is no holder of it, whichever way the copy came: it
+// goes offline as for any failed write, and the put is confirmed only by another that took it.
+TEST(StoreStoragePool, ABackendThatCannotRenewAnObjectIsNotCountedForIt) {
+  for (const bool sealed : {false, true}) {
+    for (const size_t disks : {1u, 2u}) {
+      SCOPED_TRACE(std::string(sealed ? "sealed" : "plain") + ", backends " + std::to_string(disks));
+      StoreBed bed;
+      test::InterposedLocalStoreFiles files;
+      const auto from = bed.pool_services();
+      const LocalStore::Services services{from.threads, from.observations, from.progress, from.logger, from.time,
+                                          from.wall,    from.file_system,  files,         from.buffers};
+      StoragePoolOptions options;
+      for (size_t i = 0; i < disks; ++i) {
+        const auto disk = bed.dir.path() / ("disk-" + std::to_string(i));
+        std::filesystem::create_directories(disk);
+        options.backends.push_back({disk, 64 * mib, 0});
+      }
+      options.durability_batch_window = 0ms;
+      options.pack_threshold = 0;
+      options.pack_target_size = 0;
+      options.ledger_key = bed.node_local;
+      StoragePool pool(bed.dir.path() / "state", NodeId::random(), NodeId::random(), options, bed.key, services);
+      ASSERT_EQ(pool.online_backends(), disks);
+      const auto data = pattern(300 * 1024, 14);
+      const auto id = object_id(data);
+      ASSERT_TRUE(pool.put(id, data));
+      const auto copy = pool.get_sealed(id);
+      ASSERT_TRUE(copy.has_value());
+      // The first backend asked to renew it cannot; the next, asked to store it, can.
+      std::atomic<bool> refused{false};
+      files.before([&](test::InterposedLocalStoreFiles::Op op, const std::filesystem::path&) {
+        if (op == test::InterposedLocalStoreFiles::Op::set_time) files.refuse_times(!refused.exchange(true));
+      });
+      EXPECT_EQ(sealed ? pool.put_sealed(id, *copy) : pool.put(id, data), disks == 2);
+      EXPECT_TRUE(refused.load());
+      EXPECT_EQ(pool.online_backends(), disks - 1);
+      EXPECT_EQ(pool.has(id), disks == 2);
+      files.before({});
+    }
+  }
+}
+
 // A put's class goes with it to the backend that takes it, and the pool answers for whichever holds it.
 TEST(StoreStoragePool, APutsClassGoesToTheBackendThatTakesIt) {
   StoreBed bed;

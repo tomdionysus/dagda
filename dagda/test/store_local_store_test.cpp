@@ -1193,6 +1193,165 @@ TEST(StoreLocalStore, AFreshLooseObjectIsYoungOnAWallAheadOfTheRealClock) {
   EXPECT_TRUE(store->older_than(id, 1h));
 }
 
+// A put's yes means the object is young from now: a collector reads its age, and a claim made on
+// that yes counts on it. A loose copy held already whose time cannot be set is not confirmed, and
+// stays as it was.
+TEST(StoreLocalStore, ALooseObjectPutAgainWhoseTimeCannotBeSetIsNotConfirmed) {
+  StoreBed bed;
+  InterposedLocalStoreFiles files;
+  auto store = bed.open(bed.dir.path() / "store", packed_options(64ULL * 1024 * 1024, 1024 * 1024), LocalStoreMode::authoritative, {}, files);
+  const auto large = pattern(300 * 1024, 4);
+  const auto id = object_id(large);
+  ASSERT_TRUE(store->put(id, large));
+  ASSERT_FALSE(store->is_packed(id));
+  const auto used = store->used();
+  bed.wall.advance(2h);
+  files.refuse_times(true);
+  EXPECT_THROW((void)store->put(id, large), std::runtime_error);
+  EXPECT_TRUE(store->older_than(id, 1h));
+  EXPECT_EQ(store->get(id), std::optional<Bytes>(large));
+  EXPECT_EQ(store->used(), used);
+  files.refuse_times(false);
+  EXPECT_TRUE(store->put(id, large));
+  EXPECT_FALSE(store->older_than(id, 1h));
+}
+
+// A new one whose time cannot be set would be of the file system's age, not the node's: it is not
+// stored, and leaves nothing behind that no account holds.
+TEST(StoreLocalStore, ANewLooseObjectWhoseTimeCannotBeSetIsNotStored) {
+  StoreBed bed;
+  InterposedLocalStoreFiles files;
+  const auto root = bed.dir.path() / "store";
+  auto store = bed.open(root, packed_options(64ULL * 1024 * 1024, 1024 * 1024), LocalStoreMode::authoritative, {}, files);
+  ASSERT_TRUE(wait_until([&] { return store->scan_complete(); }));
+  const auto large = pattern(300 * 1024, 5);
+  const auto id = object_id(large);
+  const auto used = store->used();
+  files.refuse_times(true);
+  EXPECT_THROW((void)store->put(id, large), std::runtime_error);
+  EXPECT_FALSE(store->has(id));
+  EXPECT_FALSE(std::filesystem::exists(test::object_path(root, id)));
+  EXPECT_EQ(store->used(), used);
+  files.refuse_times(false);
+  EXPECT_TRUE(store->put(id, large));
+  EXPECT_EQ(store->get(id), std::optional<Bytes>(large));
+}
+
+// A cache's ages order what it drops and promise nothing: it keeps what it is given all the same.
+TEST(StoreLocalStore, ACachesObjectIsKeptThoughItsTimeCannotBeSet) {
+  StoreBed bed;
+  InterposedLocalStoreFiles files;
+  auto cache = bed.open(bed.dir.path() / "cache", LocalStoreOptions::loose_only(64ULL * 1024 * 1024), LocalStoreMode::ephemeral, {}, files);
+  const auto data = pattern(300 * 1024, 6);
+  files.refuse_times(true);
+  EXPECT_TRUE(cache->put(object_id(data), data));
+  EXPECT_TRUE(cache->put(object_id(data), data));
+  EXPECT_EQ(cache->get(object_id(data)), std::optional<Bytes>(data));
+}
+
+// A touch answers for the object: no for one that is not here, a throw for one here that it could
+// not make young.
+TEST(StoreLocalStore, ATouchSaysWhetherTheObjectIsHereAndYoung) {
+  StoreBed bed;
+  InterposedLocalStoreFiles files;
+  auto store = bed.open(bed.dir.path() / "store", packed_options(64ULL * 1024 * 1024, 1024 * 1024), LocalStoreMode::authoritative, {}, files);
+  const auto small = pattern(10 * 1024, 7);
+  const auto large = pattern(300 * 1024, 8);
+  EXPECT_FALSE(store->touch(object_id(small)));
+  EXPECT_FALSE(store->touch(object_id(large)));
+  EXPECT_FALSE(store->has(object_id(small)));
+  for (const auto& data : {small, large}) ASSERT_TRUE(store->put(object_id(data), data));
+  bed.wall.advance(2h);
+  files.refuse_times(true);
+  EXPECT_THROW((void)store->touch(object_id(large)), std::runtime_error);
+  EXPECT_TRUE(store->older_than(object_id(large), 1h));
+  files.refuse_times(false);
+  files.before([](InterposedLocalStoreFiles::Op op, const std::filesystem::path&) {
+    if (op == InterposedLocalStoreFiles::Op::append) throw std::runtime_error("injected append failure");
+  });
+  EXPECT_THROW((void)store->touch(object_id(small)), std::runtime_error);
+  EXPECT_TRUE(store->older_than(object_id(small), 1h));
+  files.before({});
+  for (const auto& data : {small, large}) {
+    EXPECT_TRUE(store->touch(object_id(data)));
+    EXPECT_FALSE(store->older_than(object_id(data), 1h));
+  }
+}
+
+// A loose copy verified once is not read again for a touch: the next put of it still goes by the
+// stamp the touch left.
+TEST(StoreLocalStore, ATouchLeavesALooseCopyVerified) {
+  StoreBed bed;
+  InterposedLocalStoreFiles files;
+  auto store = bed.open(bed.dir.path() / "store", packed_options(64ULL * 1024 * 1024, 1024 * 1024), LocalStoreMode::authoritative, {}, files);
+  const auto large = pattern(300 * 1024, 9);
+  ASSERT_TRUE(store->put(object_id(large), large));
+  bed.wall.advance(2h);
+  ASSERT_TRUE(store->touch(object_id(large)));
+  std::atomic<size_t> reads{0};
+  files.before([&](InterposedLocalStoreFiles::Op op, const std::filesystem::path&) {
+    if (op == InterposedLocalStoreFiles::Op::read) ++reads;
+  });
+  EXPECT_TRUE(store->put(object_id(large), large));
+  EXPECT_EQ(reads.load(), 0u);
+  files.before({});
+}
+
+// A sealed copy put again is the object put again: the one held is made young, by a record that
+// survives a restart where it is packed.
+TEST(StoreLocalStore, ASealedCopyPutAgainRenewsTheOneHeld) {
+  StoreBed bed;
+  const auto root = bed.dir.path() / "store";
+  const auto options = packed_options(64ULL * 1024 * 1024, 1024 * 1024);
+  const auto small = pattern(10 * 1024, 10);
+  const auto large = pattern(300 * 1024, 11);
+  {
+    auto store = bed.open(root, options);
+    for (const auto& data : {small, large}) ASSERT_TRUE(store->put(object_id(data), data));
+    ASSERT_TRUE(store->is_packed(object_id(small)));
+    ASSERT_FALSE(store->is_packed(object_id(large)));
+    bed.wall.advance(2h);
+    for (const auto& data : {small, large}) {
+      const auto id = object_id(data);
+      ASSERT_TRUE(store->older_than(id, 1h));
+      const auto sealed = store->get_sealed(id);
+      ASSERT_TRUE(sealed.has_value());
+      EXPECT_TRUE(store->put_sealed(id, *sealed));
+      EXPECT_FALSE(store->older_than(id, 1h));
+    }
+  }
+  auto store = bed.open(root, options);
+  for (const auto& data : {small, large}) {
+    EXPECT_FALSE(store->older_than(object_id(data), 1h));
+    EXPECT_EQ(store->get(object_id(data)), std::optional<Bytes>(data));
+  }
+}
+
+// And is not confirmed when the one held cannot be made young.
+TEST(StoreLocalStore, ASealedCopyPutAgainIsNotConfirmedWhenTheOneHeldCannotBeRenewed) {
+  StoreBed bed;
+  InterposedLocalStoreFiles files;
+  auto store = bed.open(bed.dir.path() / "store", packed_options(64ULL * 1024 * 1024, 1024 * 1024), LocalStoreMode::authoritative, {}, files);
+  const auto small = pattern(10 * 1024, 12);
+  const auto large = pattern(300 * 1024, 13);
+  for (const auto& data : {small, large}) ASSERT_TRUE(store->put(object_id(data), data));
+  const auto packed = store->get_sealed(object_id(small));
+  const auto loose = store->get_sealed(object_id(large));
+  ASSERT_TRUE(packed && loose);
+  bed.wall.advance(2h);
+  files.refuse_times(true);
+  files.before([](InterposedLocalStoreFiles::Op op, const std::filesystem::path&) {
+    if (op == InterposedLocalStoreFiles::Op::append) throw std::runtime_error("injected append failure");
+  });
+  EXPECT_THROW((void)store->put_sealed(object_id(small), *packed), std::runtime_error);
+  EXPECT_THROW((void)store->put_sealed(object_id(large), *loose), std::runtime_error);
+  files.before({});
+  for (const auto& data : {small, large}) {
+    EXPECT_TRUE(store->older_than(object_id(data), 1h));
+    EXPECT_EQ(store->get(object_id(data)), std::optional<Bytes>(data));
+  }
+}
+
 // Every object held, packed and loose, once each.
 TEST(StoreLocalStore, ListsEveryObjectOnce) {
   StoreBed bed;
