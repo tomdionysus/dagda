@@ -40,7 +40,7 @@ name the wrong key. Mended in `53f51fd9` (feature/space-references), not compile
 has the mend; run7b keeps one without it, so **run7b ends "red7b 1; green7b 1; mended7b 0;"**: its green step is this fault's red. run5cd and run7a predate the function.
 LDC is told of B2 and of the loose renewal's durability with stage 1's report.
 **Counts in at 14:05Z:** stage 1's red1 66 ran, 9 failed, the nine expected; class placement's redplace 15 ran, 14 failed, as expected; the queued-cancel run's red step 2 ran, both failed (the durable case as expected; the older one
-too, whose cause is still to be read in `red-run.log`: its expectation of no replicas is new in `11383ca2`).
+too, only on its new expectation of `11383ca2`, that no replica was tried: "a node was tried: it began").
 **Then, in order:** run7a to run7g, run5cd. run7h is not run.
 **The push of 02:26Z is done** (Decisions). Six branches never go to GitHub.
 Dannan's `no_space_named` is on its develop, `130851d2`, last of cluster::Reason.
