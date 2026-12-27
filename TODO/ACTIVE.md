@@ -6,27 +6,24 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 03:20Z. Detail and rulings: "Decisions", and "Working notes" below.
-**Running on build-host-3, one wake-up each:** `runbound.sh` (claim "main", until 04:41Z; no result read yet); `runrw.sh` (claim "rewritten", until 04:43Z): the rewritten tree's library and the two
-test files the rewrite changed, to `/root/dagda-rw/rw.exit`.
-**First: the history rewrite (the maintainer, 2026-12-27, asked directly in this session: "Yes, once it passes").** Machine names, addresses and home paths come out of every branch and tag.
-The order is the coordinator's `history-rewrite-order.txt` in its `build/`. A separate copy is rewritten (`build/scratch/scrub/`), scanned to zero, built and tested on a build host, and only then
-force-pushed, to GitHub alone, each ref leased against `build/scratch/github-before-20261227.txt` (176 branches, 25 tags). Nothing goes to the forge until the coordinator says so; the six held branches
-stay off GitHub; no remote ref is deleted. GitHub's 2 pull request refs cannot be rewritten: report them. The backup, verified: `~/devroot/history-backups/dagda-before-scrub-20261227.bundle`.
-**State:** the list (`build/scratch/scrub/list.txt`) is tried on `trial.git` there: 2817 of 3524 commits move, none dropped, every ref kept; tags 0.1.0 to 0.4.0 (12) are clean, 0.5.0 to 0.8.6 (13) move; outside the
-notes only one comment in each of `maintenance_steps_test.cpp` and `store_repair_test.cpp` changes. `cmp.py old new tags` prints that. `scan.git` is the same list's result run again with looser expressions (`loose.txt`):
-a commit it moves is a leftover, and it moved none (03:15Z): messages, contents and paths are clean. Next: the map to the coordinator, `feature/cluster-merges` built from the rewritten copy with the two
-changed test files on a build host, the push, then the checkouts. Commits made here since the copy was taken are rewritten with the same list before the push.
-Afterwards every checkout moves to the new history, the hashes quoted here change with it, and stage 1 goes on.
+State at 2026-12-27, 04:30Z. Detail and rulings: "Decisions", and "Working notes" below. Nothing of ours runs on a build host.
+**First: the local move to the rewritten history.** GitHub has it since 04:25Z (`COMPLETED.md`). Every checkout here still stands on the old one until moved: never push an old ref again. To do: rewrite a fresh copy with the
+same list (`build/scratch/scrub/list.txt`; the ids come out the same), so that commits made since are in it; move every local branch, tag and clean worktree; keep `build/wt-bounded` (an unfinished merge) and
+`build/wt-heal085` (an uncommitted test edit) until their work is safe; two worktrees are another session's, told through the coordinator; the hashes quoted in these notes from after 0.4.0 are the old ones, to be
+mended from the commit map. **Nothing goes to the forge** until the coordinator says so, and that forced push needs a yes of its own.
+**Second: two findings of the bounded-calls run** (counts in `COMPLETED.md`):
+- `StoreRepair.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses` fails every time (20 of 20), on bounded-calls and on cluster-merges: after a loader read and `wait_local_copies_settled()` the joiner holds no copy
+  (`held()` 0, not 1). Class work of 5c, first run now. Find the mechanism before mending: the test's or the product's.
+- `StoreCallBound.AWriteCancelledWhileItWaitsForAWorkerNeverBegins` PASSED where it should have failed (`redcancel`, 17 of 17), so it does not prove `7a8bb481c`. Force the case, red first.
 
 **In hand: stage 1 of the collection rule, the renewals, on feature/space-references (B1, B2 and A1 are written: seam `1aacbefa4`, red tests `14f3d0650`, code `eb8f6f18d`; nothing compiled).** The code is read; the design, with its
 places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-collection-rule.md`. Next: A2 and A3 (same file, the last two sections). The first half of their seam is `ac0e4e348`: `LocalStore::renew`, `StoragePool::renew`,
 `TreeShape::changes` and two `ClaimBarrier` virtuals, declared, renewing nothing yet. Still to declare: the two renewals of `DistributedStore` with
 `StoreClaimBarrier`'s overrides, the flag of `hold_beyond_own`, and the tests' ports (a store-files option in `ClusterNodeOptions`, a wall and node b in `AuthorAlone`).
 Then one commit of red tests, then the code, then the script of stage 1's red and green runs.
-Nothing is compiled before runbound's result. LDC is told of B2 and of the loose renewal's durability with stage 1's report.
+LDC is told of B2 and of the loose renewal's durability with stage 1's report.
 **Then, in order:** runplace (class placement 5 (e), written, not compiled), run7a to run7g, run5cd. run7h is not run.
-**The push of 02:26Z is done** (Decisions). Commits of this branch since `83f922528` are local, and go out on the rewritten history. Six branches never go to GitHub.
+**The push of 02:26Z is done** (Decisions). Commits of this branch since `83f922528` are local, and go out on the rewritten history by ordinary pushes. Six branches never go to GitHub.
 Dannan's `no_space_named` is on its develop, `13fc7162`, last of cluster::Reason.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
@@ -54,7 +51,7 @@ suites 101 of 102, only the lone-genesis case failing; in COMPLETED.md). The men
 
 **No CLEAR** (the maintainer through LDC, 22:50Z: "No need for CLEAR. Dannan, Dagda and Ilmarinen are to continue until there is no work to do."). The
 branches are still to be pushed to both remotes.
-**Bounded calls: written on feature/bounded-calls (build/wt-boundcalls, tip `777fe8e94`, local), nothing compiled or run.** `runbound.sh` was rebuilt on whole trees, one per commit
+**Bounded calls: written on feature/bounded-calls (build/wt-boundcalls), run 2026-12-27: green 42 of 42, the suites 703 ran with one failure (above).** `runbound.sh` was rebuilt on whole trees, one per commit
 with the held-ledger mend carried in, because its partial tars were cut from `faed18cb9` and would not fit build-host-3's older tree. It is next on build-host-3 (`runfound.exit` is there). In turn: `StoreCallBound*` red
 12 of 12; the margin red 2 (the 12 pass beside it); the options red 1 (the margin's 2 pass); the dropped forms red 1; a write cancelled in the queue red 1 (all others pass); the device admission red 2; the classed
 reads red 1; then all green, `ContextClassedObjects*` with them, and the store, context and simulation suites. The details and what is owed are in its block below.
@@ -66,8 +63,7 @@ no longer usable here and no newer than the committed one; six answers carry it 
 **Next:** `run7g.sh` (made, with its whole-tree tars, on build-host-3; needs `run7f.exit`; its header holds the counts expected of six red sets and the green) for all of (c); then (d) and test 12.
 **(c)'s docs are done:** `58e8d0aad` on feature/space-references folds the changelog's 0.10.0 section into 0.9.0 and mends upgrade.md, restore.md, objects.md and CONTRIBUTING.md.
 **For step 6 (layout v20):** `dagda/node.cpp`'s startup WARN and two expectations in `node_seams_test.cpp` still say "0.10.0"; change them there, with the changelog's and upgrade.md's v19 lines.
-**Queued since 23:54Z:** two cores on build-host-3 only, for `runbound.sh` (one background wait; its end is the wake-up; then claim and start it with `bash`).
-**build-host-3's order, one claim of 2 cores each:** runbound (queued behind Dannan's lone-genesis run), run7a, run7b, run7c, run7d, run7e, run7f, run7g, run5cd (which must bring its own CMake lists).
+**build-host-3's order, one claim of 2 cores each:** runplace, run7a, run7b, run7c, run7d, run7e, run7f, run7g, run5cd (which must bring its own CMake lists).
 **Every public call bounded by its caller: a breach, in current work** (the maintainer through LDC, 2026-12-26: "That shouldn't be possible at all. All calls are bounded as per
 the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts the mend. On feature/bounded-calls, red then code:
 - A queued call is answered at its deadline, or by the stop, by whoever takes it out of the queue: `53182f532`, `a566e00af`, then `75f3cb8bf` (`bbbac7f8b` mends my own fault in it, an
@@ -83,7 +79,7 @@ the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts
   caller's time was read: each is background work (prompt copies, local persistence, repair) or a write or read given no deadline, which no public form allows. `retain_data_here`,
   `Control::put` and `Tickets::wait`'s blocking form wait on no peer past the caller's time. `runbound.sh` now has the step `redadmit` (2 ran, 2 failed expected) before the green. Told to LDC.
 
-Owed there: the runs, which confirm the asynchronous write and read too.
+The runs are done (`COMPLETED.md`); owed there: the cancelled write's red.
 **Dannan's lone-genesis recovery is on its develop, `bd474f1c`** (its suite 3336 of 3336). The founding tests pass against it, test 13 UNCHANGED (74 of 74, in COMPLETED.md).
 To do when the base moves to it: `SpaceFounding.*` and the other `*DurableStore*` suites. No node that others belong with may be given `RecoverOptions{.alone = true}`; a one-node fixture that recovers an empty store needs it.
 A host's operator sets `cluster.agree.recover_alone`: goes in our founding docs with the move. Still open at Dannan: a space first served after a restored node took its votes back does not recover first.
@@ -1876,6 +1872,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 - **Slow peer answers get a counter a host can read (LDC, from Ilmarinen's limit warnings, 2026-12-27):** for each peer, with the bound passed; today they are only logged. It goes with the
   collection rule's operator figures, after the rule itself, its test first.
+
+### The rewritten history went out with one case failing (the maintainer, asked directly in this session, 2026-12-27)
+"Push now (Recommended)", told of `StoreRepair.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`: the original files compile to a byte-identical test binary, so the rewrite did not cause it. The yes was for that one
+push to GitHub; it is no standing leave to force, and it does not cover the forge.
 
 ### Device admission has one time over the credit and the slot, and it is required (Dagda, 2026-12-26)
 Contract 10's `Devices::admit_data` always takes a wait, fixed once at the call: the device slot gets what the credit left of it. `Objects::cache_local` takes a deadline.

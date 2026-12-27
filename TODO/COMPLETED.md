@@ -4,6 +4,23 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## The history rewritten on GitHub (2026-12-27)
+
+Machine names, private addresses and home paths are out of every branch and tag on GitHub, on the maintainer's order. 3524 commits, 2817 moved, none dropped; a second pass with looser expressions moved none, and no
+path names a machine. Pushed 04:25Z, all or nothing, each ref leased: 169 branches and 13 tags moved, 19 refs unchanged, all 201 then the same as the copy. Tags 0.1.0 to 0.4.0 keep their ids; 0.5.0 to 0.8.6 moved. No tag was
+signed. Not rewritten: GitHub's 2 pull request refs (both merged). Backup: `~/devroot/history-backups/dagda-before-scrub-20261227.bundle`.
+
+- Built from the rewritten tree of feature/cluster-merges on build-host-3, `runrw.sh`, only the two test files the rewrite changed: 151 ran, 149 passed, 1 skipped, 1 failed
+  (`StoreRepair.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`). The original files give a byte-identical binary.
+
+## Every call bounded by its caller: the runs (2026-12-27)
+
+Release build on build-host-3, `runbound.sh`, feature/bounded-calls; ended 04:23Z.
+
+- Red as expected: margin 14 ran, 2 failed; options 3 ran, 1 failed; dropped forms 2 ran, 1 failed; device admission 2 ran, 2 failed; classed reads 1 ran, 1 failed. `redbound` failed as a step; its count is not checked here yet.
+- NOT as expected: `redcancel` 17 ran, 17 passed, so the cancelled write in the queue has no red yet.
+- Green: 42 of 42. The store, context and simulation suites: 703 ran, 700 passed, 1 failed, the case named above.
+
 ## A lone genesis node that lost its disk, against Dannan's recovery (2026-12-27)
 
 Release build on build-host-3, `runf13.sh`: feature/cluster-merges at `5b7d3de7d` with Dannan `bd474f1c`, only `agree_founding_test.cpp` and `agree_durable_store_test.cpp` compiled.
