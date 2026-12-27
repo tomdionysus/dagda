@@ -275,7 +275,8 @@ answers, sorted, those no online backend made young, and takes a backend that th
 - CONTROL is renewed already: `DistributedStore::retain_control` puts each object again here before it claims it.
 - DATA is not: `retain_data_here` and the member's `retain_objects` handler ask only `has`. Both renew instead, inside the claim stripe, a marked object counting as not here.
   One that is here and cannot be renewed is "not here" (`elsewhere`, or `not_present`), so it is sought or sent again.
-- A mutation answering `unchanged` never reaches `claim`: only for a payload that leaves its clock out. Test it, and claim before that answer if it renews nothing.
+- A mutation answering `unchanged` never reaches `claim`: only for a payload that leaves its clock out. It renews what the mutation names and claims nothing, for the standing head's claims hold it;
+  a CONTROL renewal that fails fails the commit (`b97c188a`, `a8ecb9b9`).
 
 **A2.** After `hold_introduced` and `hold_beyond_own`, before `Space::accept`, over the same two differences:
 - New `TreeShape::changed_references(before, after, store, out, pause)`: DATA and named CONTROL of the records that differ, compared by key and bytes as `first_unsaid` does, child sequences and

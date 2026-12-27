@@ -22,8 +22,9 @@ needs a yes of its own. Left: clones on the build hosts deleted.
 
 **In hand: stage 1 of the collection rule, the renewals, on feature/space-references (B1, B2 and A1 are written: seam `72410119c`, red tests `dabad5884`, code `8d0c4fac4`; nothing compiled).** The code is read; the design, with its
 places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-collection-rule.md`. A2 and A3: red tests `89626e42` (14 cases: `StoreLocalStore.ABatch*` 3, `StoreStoragePool.ARenewal*` 2, `StoreDistributedStore` 3, `HeadsTree` 3, `HeadsTreeControl` 1, `HeadsExchange` 2),
-and their code `81ae67a6`, first compiled by the stage's run: `red1` at `dabad5884` (9 of 10 new cases fail), `red2` at `89626e42` (14 cases, all expected to fail), `named` and `green` at `81ae67a6`.
-Next, a pair of its own, red first: a commit answered `unchanged` renews what its mutation names (`space.cpp`, the branch before `cache_record`; its case beside `HeadsCommit.ThePayloadComparisonStandsForAnOwnerWithNoClockInIt`).
+and their code `81ae67a6`. A pair of its own: a commit answered `unchanged` renews what its mutation names (red `b97c188a`, `HeadsCommit.AnUnchangedAnswerMakesYoungWhatItsMutationNames`; code `a8ecb9b9`).
+All first compiled by the stage's run. Expected: `red1` at `dabad5884`, 9 of its 10 new cases fail; `red2` at `89626e42`, 14 ran, all fail; `red3` at `b97c188a`, 15 ran, 1 fails; `named` at `a8ecb9b9`, 15 pass; `green`, the store and heads files whole.
+Then stage 1's report to LDC, and stage 2 (claims naming their space, layout v20).
 Their seam is whole at `de4c2327` (first half `fa278d90d`): every new call is declared and renews nothing yet; `ClusterNodeOptions::store_files` and `AuthorAlone`'s wall and files let a case refuse a node's files.
 **A fault found on reading, in step 7's declaration:** `TreeShape`'s `first_unsaid` gave a leaf record to the shape reader from its key, so the key was read as the value: a declaration would be refused, or
 name the wrong key. Mended in `53f51fd9` (feature/space-references), not compiled. `HeadsDeclaration.*` forces it. Every queued tree on build-host-3 from run7c on
