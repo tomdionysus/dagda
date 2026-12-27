@@ -426,6 +426,36 @@ TEST_F(LedgerShadowClaims, AStateWithShadowsAndNoNamedLedgerIsRefused) {
   EXPECT_THROW((void)open(), std::runtime_error);
 }
 
+// Test 20: the shadow needs room in a record the released builds bound. A named claim whose shadow has none
+// is refused before the journal is written, with every claim made beside it: taken without its shadow, a
+// released build would free the object.
+TEST_F(LedgerShadowClaims, ANamedClaimWhoseShadowHasNoRoomIsRefusedBeforeItIsJournalled) {
+  constexpr size_t fits = (ObjectTrie::value_max - 4) / 24;
+  RetentionClock full;
+  std::map<RetentionDot, std::vector<ObjectId>> by_dot;
+  for (uint16_t n = 1; n <= fits; ++n) {
+    full[author(n)] = 2;
+    by_dot[{author(n), 2}] = {object(1)};
+  }
+  {
+    auto store = open();
+    store.retain_dots(data, by_dot);
+    ASSERT_EQ(store.claims(data, object(1)).adds, full);
+    EXPECT_THROW((void)store.retain_named(data, {{put(1, 1, 1), {object(1), object(2)}}}), std::runtime_error);
+    EXPECT_TRUE(store.named_claims(data, object(1)).empty()) << "claimed by name with no shadow";
+    EXPECT_FALSE(store.retained(data, object(2))) << "one call's claims are made together or not at all";
+  }
+  {
+    auto store = open();
+    EXPECT_EQ(store.claims(data, object(1)).adds, full);
+    EXPECT_TRUE(store.named_claims(data, object(1)).empty()) << "it was journalled";
+    (void)store.compact_if_needed(1);
+  }
+  auto store = open();
+  EXPECT_EQ(store.release_observed(data, {object(1)}, full), 1u) << "a full record is still released";
+  EXPECT_FALSE(store.retained(data, object(1)));
+}
+
 // Section 2: what a released build wrote opens with no act and is not rewritten, and its claims keep the
 // released rule.
 TEST_F(LedgerShadowClaims, AReleasedBuildsLedgerOpensAsItIsAndNothingInItIsRewritten) {

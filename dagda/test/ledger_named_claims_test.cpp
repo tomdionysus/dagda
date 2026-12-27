@@ -183,6 +183,31 @@ TEST_F(LedgerNamedClaims, NeitherTheSpacesNorTheAuthorsOfAnObjectAreBounded) {
   EXPECT_FALSE(store.retained(data, object(1)));
 }
 
+// A head's clock and the closed puts name every author the space ever had: a release under them is replayed
+// at the next start, and the ledger opens from its journal and from its checkpoint.
+TEST_F(LedgerNamedClaims, AReleaseUnderALongMarkTakesTheClaimsAndReopens) {
+  RetentionClock commits{{author(1), 1}};
+  RetentionClock closed{{author(2), 3}};
+  for (uint16_t n = 3; n <= 5000; ++n) commits[author(n)] = closed[author(n)] = 9;
+  const auto check = [&](const RetentionStore& store) {
+    EXPECT_FALSE(store.retained(data, object(1)));
+    EXPECT_FALSE(store.retained(data, object(2)));
+    EXPECT_TRUE(store.retained(data, object(3))) << "a put past the mark is open";
+  };
+  {
+    auto store = open();
+    (void)store.retain_named(data, {{commit(1, 1, 1), {object(1)}}, {put(1, 2, 3), {object(2)}}, {put(1, 2, 4), {object(3)}}});
+    EXPECT_EQ(store.release_named(data, {object(1), object(2), object(3)}, {space(1), commits, closed}), 2u);
+    check(store);
+  }
+  {
+    auto store = open();
+    check(store);
+    EXPECT_TRUE(store.compact_if_needed(1));
+  }
+  check(open());
+}
+
 TEST_F(LedgerNamedClaims, AClaimAndAReleaseOutliveARestartAndACheckpoint) {
   const auto check = [&](RetentionStore& store) {
     EXPECT_TRUE(store.retained(data, object(1)));
