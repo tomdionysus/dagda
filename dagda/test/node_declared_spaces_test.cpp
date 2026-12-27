@@ -1221,7 +1221,7 @@ TEST(NodeClosedPuts, NothingIsAskedWhileTheHeadsCoverTheClaims) {
   ASSERT_TRUE(pair.b.api().heads().read(pair.space, HeadRead::converged, call_deadline).finished);
   const heads::HeadClock wanted{{claim.author, claim.number}};
   // The commit's own message brings them, and may come after the read that had its history.
-  ASSERT_TRUE(wait_until([&] { return closed_puts(pair.b, pair.space).contains(claim.author); }));
+  ASSERT_TRUE(test::wait_until([&] { return closed_puts(pair.b, pair.space).contains(claim.author); }));
   const auto asked = pair.a.calls_of(heads::message::Types{}.get_authors);
   EXPECT_EQ(pair.closed_at(pair.b, wanted), wanted);
   EXPECT_EQ(pair.a.calls_of(heads::message::Types{}.get_authors), asked);
@@ -1308,10 +1308,10 @@ TEST(NodeClosedPuts, AMemberSaysWhatAnAuthorThatLeftHadClosed) {
   const auto claim = hold->claim();
   ASSERT_TRUE(commit_under(a, space, "k", {}, std::move(hold)));
   const auto head = head_now(a, space);
-  ASSERT_TRUE(wait_until([&] { return closed_puts(b, space).contains(claim.author); })) << "no member knows it, so nothing is tested";
+  ASSERT_TRUE(test::wait_until([&] { return closed_puts(b, space).contains(claim.author); })) << "no member knows it, so nothing is tested";
   a.stop();
 
-  ASSERT_TRUE(wait_until([&] { return c.api().heads().read(space, HeadRead::converged, call_deadline).finished && head_now(c, space) == head; }));
+  ASSERT_TRUE(test::wait_until([&] { return c.api().heads().read(space, HeadRead::converged, call_deadline).finished && head_now(c, space) == head; }));
   const heads::HeadClock wanted{{claim.author, claim.number}};
   auto* exchange = c.dagda_node().spaces()->exchange(space);
   ASSERT_TRUE(exchange->closed_puts(wanted, dannan::sched::FrameType::speculative).empty()) << "known here already, so the member's answer is not tested";
@@ -1343,7 +1343,7 @@ TEST(NodeClosedPuts, AHeadDeliveredLaterBringsWhatItCloses) {
   const auto claim = hold->claim();
   ASSERT_TRUE(commit_under(a, space, "k", {}, std::move(hold)));
   const auto head = head_now(a, space);
-  EXPECT_TRUE(wait_until([&] { return head_now(b, space) == head && closed_puts(b, space).contains(claim.author); }));
+  EXPECT_TRUE(test::wait_until([&] { return head_now(b, space) == head && closed_puts(b, space).contains(claim.author); }));
   EXPECT_EQ(closed_puts(b, space), (heads::HeadClock{{claim.author, claim.number}}));
   b.stop();
   a.stop();
@@ -1375,7 +1375,7 @@ TEST(NodeClosedPuts, OneHeadIsEnoughAndAHeadSetAsideHoldsAllBack) {
   const auto claim = hold->claim();
   ASSERT_TRUE(commit_under(pair.a, pair.space, "k", {}, std::move(hold)));
   ASSERT_TRUE(pair.b.api().heads().read(pair.space, HeadRead::converged, call_deadline).finished);
-  ASSERT_TRUE(wait_until([&] { return closed_puts(pair.b, pair.space).contains(claim.author); }));
+  ASSERT_TRUE(test::wait_until([&] { return closed_puts(pair.b, pair.space).contains(claim.author); }));
   pair.answer(refused);
   const heads::HeadClock wanted{{claim.author, claim.number}};
   ASSERT_NO_FATAL_FAILURE(pair.accept_at_b(sibling));
