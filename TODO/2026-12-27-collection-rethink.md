@@ -340,7 +340,7 @@ shadow (test 22); older builds still list it, so hosts are asked whether they co
 **How tests 3 (the head's half), 21 and 22 are written (`0c280c5a`: `NodeSpaceFacts`, 4 cases; `StoreRemove.TheClaimsThatNameTheirSpaceAreListedAsSuch`; not compiled or run yet, `runredfour.sh` on build-host-4 after the shadow run, 14 ran and 14 failed expected). Test 21 steps the clock by 11 days a pass: to be tightened to the grace itself before the pin is called met.**
 
 - The file is `facts.meta` in the space's directory (`heads::space_directory(state, space)`, beside
-  `heads.meta`). It speaks of every standing head, each by its hash, since more than one may stand.
+  `heads.meta`). Its shape is the next section's.
 - `closed_puts` is today inside the head's hash (`heads/record.cpp:68-81`) and after the payload in the
   record and the history entry (`:117-138`, `:214-250`). Test 3's record half: a head whose commit closed
   a put has the hash `record_hash(generation, previous, payload)` gives, and `encode_record` of it is
@@ -364,3 +364,35 @@ shadow (test 22); older builds still list it, so hosts are asked whether they co
   puts read them from the facts instead.
 - The declaration that a space's values say their references is a field of the owner's own payload
   (`HeadFields::values_say_references`), joined by the owner's merge: it needs no move.
+
+**The facts file's design (Dagda's, 27 December, from the code; within the coordinator's agreed B3).**
+
+One statement for the space, not one record a head: `closed` (per author, the highest put number at or
+below which every one is closed) and `beside` (the heads it was learnt beside, by generation and hash).
+It is the shape and the rule of an authors' answer (`Exchange::closed_puts`), made durable.
+
+- **Valid here** only while every head in `beside` is known here: it stands, or it is an ancestor of one
+  that stands. Closing never undoes itself, so:
+  - facts of an earlier head stay true once a released build has committed on top of it (a lower bound);
+  - facts of a later head than any here are refused whole, which is the direction that could lose data;
+  - missing or unreadable facts are "not known", never "closes none".
+- **Rebuilt with no operator:** the node's own numbers come from its author's file
+  (`Replica::own_closed_puts`), a peer's from its authors' answer. Both exist and are asked already when a
+  claim is not covered; what they say is folded into the facts.
+- **On the wire,** `put_commit`, `put_history_entry` and the history replies carry the released entry, and
+  a commit's closed numbers go beside it, whole and not as a change. A receiver holds them by that commit's
+  hash and folds them in only when the commit is accepted here; lost, they are asked for.
+- **A merge** needs nothing: both sides' numbers are already in the one statement (the greater an author).
+- **Written** at the collector's pass and at a clean stop, never by a commit: a crash loses nothing that
+  is not relearnt, and no commit gains a write or a sync.
+- **Bounded:** an author no head's clock has, and no claim here is of, is dropped (R17). The noughts beside
+  a delta entry go, with `closed_puts_change()` and the pure `closed_puts_after()`.
+- **Leaves the code:** `Record::closed_puts`, `HistoryEntry::closed_puts`, `record_hash()`'s fourth
+  argument, the trailing bytes in both encodings and in `offline_restamp.cpp:193`.
+
+Places to change: record.h/.cpp; replica.cpp 402, 602-617 (kept as the proposer's sum, no longer in the
+record), 875-895, 1021-1031, 1425, 1444, 1532, 1549, 1715, 1787, 1875-1880, 1941-1978, 2340; exchange.cpp
+533, 596, 649-650, 704-753 (`_closed_learnt` becomes the facts), 887, 903-924, 937-965, 1483-1488, 1570;
+space.cpp:778 (the proposed record); spaces.cpp 369, 451-508 (the handlers); messages (the wire form beside an entry);
+heads_fuzz.cpp 234-300; fixtures/heads.h `record_closing`. The model for the file is `AuthorProofs`
+(replica.cpp:671-724). `Replica::closed_facts(head)` is the bare declaration the tests use.
