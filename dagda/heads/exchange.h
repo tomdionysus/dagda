@@ -410,13 +410,15 @@ class DAGDA_EXPORT Exchange {
   /// asked at once and given survey_call. A peer that fails, does not have the space open or is of a build that does
   /// not know the question is left out, and so is this node. Throws only what `pause` throws.
   std::vector<message::AuthorsReply> peer_authors(dannan::sched::FrameType frame, const TreePause& pause = {});
-  /// What this node answers one that asks peer_authors: its closed put numbers, then its heads.
+  /// What this node answers one that asks peer_authors: its closed put numbers, then its heads. No numbers while it
+  /// knows its heads were lost.
   message::AuthorsReply authors_answer() const;
   /// Of the authors in `wanted`, each with the highest number a claim held here bears, up to which number the puts are
   /// closed, as a holder may release by: no head this node lacks can name what was put under one. An author with
-  /// nothing closed has no entry. Nothing at all while a head accepted here cannot be used. Peers are asked, as
-  /// peer_authors asks, only for what the heads, this node's own numbers and earlier answers leave uncovered. Read
-  /// what the heads name after this, never before. Throws only what `pause` throws. Thread-safe.
+  /// nothing closed has no entry. Nothing at all while a head accepted here cannot be used, or while this node knows
+  /// its heads were lost. Peers are asked, as peer_authors asks, only for what the heads, this node's own numbers and
+  /// earlier answers leave uncovered. Read what the heads name after this, never before. Throws only what `pause`
+  /// throws. Thread-safe.
   HeadClock closed_puts(const HeadClock& wanted, dannan::sched::FrameType frame, const TreePause& pause = {});
   /// Expires what was set aside past the grace, then re-roots history past the thresholds.
   /// Under the space's mutation lock, so a commit waits for it.
@@ -636,6 +638,12 @@ class DAGDA_EXPORT Exchange {
   // The peers whose every head was taken here since the open; nothing runs under it.
   mutable dannan::contract::Mutex _compared_mutex;
   std::set<NodeId> _compared DANNAN_GUARDED_BY(_compared_mutex);
+
+  // The accepted heads, where every one of them can be used here; nothing where one cannot, or there is none.
+  std::optional<std::vector<Record>> every_head_usable() const;
+  // The put numbers peers answered are closed, of the authors last asked for: no others are kept. Nothing runs under it.
+  dannan::contract::Mutex _closed_mutex;
+  HeadClock _closed_learnt DANNAN_GUARDED_BY(_closed_mutex);
 
   // Each peer's write-copies advert as last seen; nothing runs under it.
   dannan::contract::Mutex _roster_mutex;

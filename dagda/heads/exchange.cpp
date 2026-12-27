@@ -682,17 +682,75 @@ std::vector<message::AuthorsReply> Exchange::peer_authors(FrameType frame, const
 }
 
 message::AuthorsReply Exchange::authors_answer() const {
+  auto& replica = _space->replica();
   message::AuthorsReply out;
-  out.authors = _space->replica().own_authors();
-  // Seam: the heads first, which a commit between the two reads makes too old for the numbers.
-  for (const auto& head : certificates()) out.heads.push_back({head.generation, head.hash});
+  out.authors = replica.own_authors();
+  // The numbers first: a commit that closes one after this is in the heads and not in the numbers, never the reverse.
+  // Heads known to be lost may be what closed one, so none is told until they are recovered.
+  if (!replica.recovery_required()) out.closed_puts = replica.own_closed_puts();
   enter_stage("authors-closed-read");
-  out.closed_puts = _space->replica().own_closed_puts();
+  for (const auto& head : certificates()) out.heads.push_back({head.generation, head.hash});
   return out;
 }
 
-// Seam: nothing is said to be closed yet.
-HeadClock Exchange::closed_puts(const HeadClock&, FrameType, const TreePause&) { return {}; }
+std::optional<std::vector<Record>> Exchange::every_head_usable() const {
+  auto usable = _space->usable_heads();
+  const bool all = std::ranges::all_of(
+      certificates(), [&](const auto& accepted) { return std::ranges::any_of(usable, [&](const Record& head) { return head.hash == accepted.hash; }); });
+  if (!all || usable.empty()) return std::nullopt;
+  return usable;
+}
+
+HeadClock Exchange::closed_puts(const HeadClock& wanted, FrameType frame, const TreePause& pause) {
+  auto& replica = _space->replica();
+  HeadClock out;
+  const auto raise = [&](const HeadClock& closed) {
+    for (const auto& [author, _] : wanted) {
+      const auto found = closed.find(author);
+      if (found == closed.end()) continue;
+      auto& number = out[author];
+      number = std::max(number, found->second);
+    }
+  };
+  {
+    Lock lock(_closed_mutex);
+    std::erase_if(_closed_learnt, [&](const auto& learnt) { return !wanted.contains(learnt.first); });
+    raise(_closed_learnt);
+  }
+  if (wanted.empty() || replica.recovery_required()) return {};
+  // This node's own numbers before its heads, as authors_answer.
+  raise(replica.own_closed_puts());
+  auto heads = every_head_usable();
+  if (!heads) return {};
+  for (const auto& head : *heads) raise(head.closed_puts);
+  const auto covered = [&] {
+    return std::ranges::all_of(wanted, [&](const auto& item) {
+      const auto found = out.find(item.first);
+      return found != out.end() && found->second >= item.second;
+    });
+  };
+  if (covered()) return out;
+
+  const auto answers = peer_authors(frame, pause);
+  // Judged by the heads as they are now: one that came meanwhile may be what an answer waits for.
+  heads = every_head_usable();
+  if (!heads) return {};
+  for (const auto& head : *heads) raise(head.closed_puts);
+  const auto known = [&](const HeadIdentity& named) {
+    return std::ranges::any_of(*heads, [&](const Record& head) { return head.hash == named.hash || replica.history_is_ancestor(named.hash, head.hash); });
+  };
+  for (const auto& answer : answers) {
+    if (answer.heads.empty() || !std::ranges::all_of(answer.heads, known)) continue;
+    raise(answer.closed_puts);
+    Lock lock(_closed_mutex);
+    for (const auto& [author, number] : answer.closed_puts) {
+      if (!wanted.contains(author)) continue;
+      auto& learnt = _closed_learnt[author];
+      learnt = std::max(learnt, number);
+    }
+  }
+  return out;
+}
 
 bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause) {
   auto& local = _space->replica();
