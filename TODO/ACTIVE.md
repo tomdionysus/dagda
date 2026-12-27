@@ -10,14 +10,14 @@ State at 2026-12-27, 13:45Z. Detail and rulings: "Decisions", and "Working notes
 (`runplace.sh`, ends in `runplace.exit`, two cores), both running; its first step, `redsurvey`, ran 2 and failed 2, as expected.
 On build-host-4: stage 1 of the collection rule (`/root/dagda-stage1/runstage1.sh`, ends in `stage1.exit`, two cores), started again: its first build failed on two lines of step 7's `TreeChildWriter` (the store's pointer passed for the store),
 mended in `ae4ec57f`. Every tree queued on build-host-3 from red7a on had the same two lines and is mended in its tar. The stage's builds now go past an error (`-k 0`), so one build names every compile fault;
-do the same in run7a to run7g and run5cd before each starts.
+run7a to run7g and run5cd do the same now.
 **The history is rewritten here too** (`COMPLETED.md`). Never push a ref from before it. Kept on the old history on purpose: `build/wt-bounded` (detached, an unresolved conflict of 8 files; its branch has moved),
 `build/wt-050`, `build/wt-070`, two worktrees of another session, `refs/backup`. `build/wt-heal085` keeps its uncommitted test edit. **Nothing goes to the forge** until the coordinator says so, and that forced push
 needs a yes of its own. Left: clones on the build hosts deleted.
 **First: two findings of the bounded-calls run, causes read in the code** (counts in `COMPLETED.md`):
-- `StoreRepair.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`: a fault of the test, mended in `b28e3b26`, running. It reads as `loader`; only a foreground or read-ahead read asks for a copy to be kept (`read_stages`, `interactive`; the store
-  map's cache table, row 13), so nothing is held and the case never reached what it tests. Mend: read as `foreground`; everything it expects stays. On feature/cluster-merges, then every branch holding it. The
-  classes of a kept copy are unproven until it passes.
+- `StoreRepair.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`: a fault of the test, mended in `b28e3b26`: its suite ran 6 and passed 6, this case among them. It reads as `loader`; only a foreground or read-ahead read asks for a copy to be kept (`read_stages`, `interactive`; the store
+  map's cache table, row 13), so nothing is held and the case never reached what it tests. Mend: read as `foreground`; everything it expects stays. On feature/cluster-merges; still to be carried to
+  feature/bounded-calls, class-placement, object-classes and space-references.
 - `StoreCallBound.AWriteCancelledWhileItWaitsForAWorkerNeverBegins` passed before the mend `8970dd2ec`: at `replicated` this node's own admission sees the flag and refuses, so no peer is asked. The fault is real at
   `durable`, where every member is asked at once before the flag is looked at: a write its caller had ended is sent to its owner. A second case forces that, and both say that no node was tried
   (added in `11383ca2`, running): red with the test on `d101892ae`, green on feature/bounded-calls.

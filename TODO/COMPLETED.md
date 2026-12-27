@@ -5185,3 +5185,8 @@ On develop at d64556dda. Hosted CI on it (run 51699661856) is green: check, tidy
 the last debt paid, 0.7.0 to 0.8.4 compact to a journal of no frames, which makes no file, so there is nothing to
 rename. The old journal is kept and no debt is lost. Mended in 0.8.5 (`2bcfca57f`). Also answered: a control store
 full at its limit takes puts again when opened with a higher one (the limit is not kept on disk). Neither was run.
+
+## The kept copy's classes, proven (2026-12-27, build-host-3)
+
+`StoreRepair.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses` failed 20 of 20 through a fault of the test: it read as `loader`, and only a foreground or read-ahead read keeps a copy.
+Mended in `b28e3b26` on feature/cluster-merges (it reads as `foreground`; every expectation stays). The run's `kept` step: 6 ran, 6 passed.
