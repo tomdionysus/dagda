@@ -63,6 +63,9 @@ struct DAGDA_EXPORT RemovedObject {
   ObjectId id{};                                 ///< The object.
   RemoveState state = RemoveState::unreachable;  ///< What the node did with it.
   std::vector<contract::RetentionDot> claims;    ///< For kept_by_claim: the claims that remain and name no space, by origin and sequence.
+  /// For kept_by_claim: the claims that remain and name their space. No caller's clock ends one, so
+  /// none is listed in `claims`, whatever the ledger keeps to stand for it.
+  std::vector<contract::NamedClaim> named;
 };
 
 /// One node's answer. For refused, `why` is the scope source's reason and `scope_generation` the

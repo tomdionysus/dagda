@@ -1377,6 +1377,151 @@ TEST(NodeClosedPuts, ANodeThatLostItsHeadsSaysNothingIsClosed) {
   a.stop();
 }
 
+// The collection rule, the facts file: what a head says of puts is kept beside the head in a file of the space's
+// own, bound to that head, and the head's record stays as the released builds write and read it.
+
+std::filesystem::path facts_of(ClusterNode& node, const heads::SpaceId& space) { return heads::space_directory(node.state(), space) / "facts.meta"; }
+
+// An object `node` puts under a hold and names under `key` by the commit the hold is moved into.
+store::ObjectId held_and_named(ClusterNode& node, const heads::SpaceId& space, const std::string& key, uint64_t n) {
+  const auto data = test::numbered(n);
+  const auto id = store::object_id(data);
+  auto hold = hold_on(node, space);
+  if (!hold) return id;
+  EXPECT_GE(node.api().objects().write(*hold, id, std::span<const uint8_t>(data), durable_within(call_deadline)).holders(), 1u);
+  EXPECT_TRUE(commit_under(node, space, key, {ref_to(id)}, std::move(hold)));
+  return id;
+}
+
+// Test 3, the head's half: a build that knows nothing of puts opens the state at its true head.
+TEST(NodeSpaceFacts, AHeadThatClosesAPutIsWrittenInTheReleasedForm) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  auto& replica = a.dagda_node().spaces()->find(space)->replica();
+  const auto beside_the_payload = [&] {
+    const auto entry = replica.history_entry(replica.committed().hash);
+    return entry ? heads::encode_history_entry(*entry).size() - entry->payload.size() : size_t{0};
+  };
+  const auto closing_none = beside_the_payload();
+  ASSERT_NE(closing_none, 0u);
+  (void)held_and_named(a, space, "k", 310);
+
+  const auto head = replica.committed();
+  EXPECT_EQ(head.hash, heads::record_hash(head.generation, head.previous, head.payload)) << "a released build refuses this hash";
+  EXPECT_EQ(heads::encode_record(head).size(), 8 + 32 + 32 + 4 + head.payload.size()) << "something follows the payload";
+  EXPECT_EQ(beside_the_payload(), closing_none) << "something follows the payload in the history";
+  a.stop();
+}
+
+// What the head closes is known beside it, and still is after a restart.
+TEST(NodeSpaceFacts, WhatAHeadClosesIsKeptBesideIt) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  auto hold = hold_on(a, space);
+  ASSERT_TRUE(hold);
+  const auto claim = hold->claim();
+  ASSERT_TRUE(commit_under(a, space, "k", {}, std::move(hold)));
+  const heads::HeadClock closed{{claim.author, claim.number}};
+  const auto head = head_now(a, space);
+  EXPECT_EQ(a.dagda_node().spaces()->find(space)->replica().closed_facts(head.hash), closed);
+  a.stop();
+  EXPECT_TRUE(std::filesystem::exists(facts_of(a, space)));
+  a.start();
+  ASSERT_EQ(open_space(a), space);
+  ASSERT_EQ(head_now(a, space), head);
+  EXPECT_EQ(a.dagda_node().spaces()->find(space)->replica().closed_facts(head.hash), closed);
+  a.stop();
+}
+
+// Test 21: a released build committed here and wrote no facts, so on coming forward they speak of an earlier head,
+// or are gone. The node rebuilds them by itself: what the space replaced goes, with nobody doing anything, and
+// what it names stays.
+TEST(NodeSpaceFacts, FactsMissingOrOfAnEarlierHeadAreRebuiltByTheNodeItself) {
+  for (const bool missing : {false, true}) {
+    SCOPED_TRACE(missing ? "missing" : "of an earlier head");
+    Bed bed;
+    auto& a = bed.cluster.add("a", bed.options());
+    a.start();
+    const auto space = open_space(a);
+    ASSERT_TRUE(declare(a, space));
+    const auto kept = held_and_named(a, space, "kept", 320);
+    const auto replaced = held_and_named(a, space, "k", 321);
+    a.stop();
+    const auto facts = facts_of(a, space);
+    ASSERT_TRUE(std::filesystem::exists(facts)) << "no facts are kept, so nothing is tested";
+    dannan::test::TempDir saved;
+    std::filesystem::copy_file(facts, saved.path() / "facts.meta");
+
+    a.start();
+    ASSERT_EQ(open_space(a), space);
+    ASSERT_TRUE(put(a, space, "k", {}));
+    const auto later = held_and_named(a, space, "later", 322);
+    ASSERT_TRUE(put(a, space, "later", {}));
+    const auto head = head_now(a, space);
+    a.stop();
+    std::filesystem::remove(facts);
+    if (!missing) std::filesystem::copy_file(saved.path() / "facts.meta", facts);
+
+    a.start();
+    ASSERT_EQ(open_space(a), space);
+    ASSERT_EQ(head_now(a, space), head) << "the head is not the one that build left";
+    ASSERT_TRUE(a.data().has(replaced));
+    ASSERT_TRUE(a.data().has(later));
+    collect(a, bed.wall);
+    EXPECT_FALSE(a.data().has(replaced)) << "held for ever by facts nobody rebuilt";
+    EXPECT_FALSE(a.data().has(later)) << "held for ever by facts nobody rebuilt";
+    EXPECT_TRUE(a.data().has(kept));
+    EXPECT_TRUE(a.dagda_node().spaces()->find(space)->replica().closed_facts(head_now(a, space).hash)) << "not rebuilt";
+    a.stop();
+  }
+}
+
+// The dangerous way round: the facts are newer than the head this node stands on. Taken for that head's, they would
+// call closed a put whose commit is not here, and its object would go.
+TEST(NodeSpaceFacts, FactsOfALaterHeadAreNotTakenForAnEarlierOne) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  const auto before = head_now(a, space);
+  a.stop();
+  const auto directory = heads::space_directory(a.state(), space);
+  dannan::test::TempDir saved;
+  std::filesystem::copy(directory, saved.path() / "space", std::filesystem::copy_options::recursive);
+
+  a.start();
+  ASSERT_EQ(open_space(a), space);
+  auto hold = hold_on(a, space);
+  ASSERT_TRUE(hold);
+  const auto claim = hold->claim();
+  ASSERT_TRUE(commit_under(a, space, "k", {}, std::move(hold)));
+  a.stop();
+  const auto facts = facts_of(a, space);
+  ASSERT_TRUE(std::filesystem::exists(facts)) << "no facts are kept, so nothing is tested";
+  std::filesystem::copy_file(facts, saved.path() / "facts.meta");
+  std::filesystem::remove_all(directory);
+  std::filesystem::copy(saved.path() / "space", directory, std::filesystem::copy_options::recursive);
+  std::filesystem::copy_file(saved.path() / "facts.meta", facts, std::filesystem::copy_options::overwrite_existing);
+
+  // Opened and not read, as a read would bring the head up to date.
+  a.start();
+  auto spec = test::founded_spec(space_name);
+  spec.values_say_references = true;
+  const auto opened = a.api().heads().open(std::move(spec), call_deadline);
+  ASSERT_TRUE(opened.opened) << opened.why;
+  ASSERT_EQ(head_now(a, space), before) << "not the earlier head, so nothing is tested";
+  const auto known = a.dagda_node().spaces()->find(space)->replica().closed_facts(before.hash);
+  EXPECT_TRUE(!known || !known->contains(claim.author) || known->at(claim.author) < claim.number) << "a later head's facts were taken for this one's";
+  a.stop();
+}
+
 // A value names no writer, so a peer's author is proven by that peer's own answer: what the peer
 // replaced goes here too, and what it still names stays.
 TEST(NodeDeclaredSpaces, WhatAPeerReplacedGoesHereToo) {

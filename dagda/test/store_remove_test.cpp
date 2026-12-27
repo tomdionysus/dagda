@@ -496,6 +496,35 @@ TEST(StoreRemove, AClaimThatNamesItsSpaceKeepsTheCopy) {
   }
 }
 
+// The collection rule, test 22: the answer lists each claim that names its space as what it is, from the node
+// asked and from a peer, and never among those a caller could end with a clock of its own.
+TEST(StoreRemove, TheClaimsThatNameTheirSpaceAreListedAsSuch) {
+  Owners owners;
+  Cluster cluster;
+  auto& a = cluster.add("a", options(2));
+  auto& b = cluster.add("b", options(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  for (auto* node : {&a, &b}) owners.publish(*node);
+  const auto id = write_everywhere(a, 29, 2);
+  claim(a, id, {a.id(), 1});
+  const std::vector<contract::NamedClaim> named{by(contract::ClaimKind::commit, a.id()), by(contract::ClaimKind::put, a.id())};
+  for (auto* node : {&a, &b}) ASSERT_TRUE(node->claims().retain_named(RetentionClass::data, {{named[0], {id}}, {named[1], {id}}}).empty());
+
+  const auto evidence = a.api().objects().remove({id}, {{a.id(), 1}}, {}, deadline);
+  EXPECT_TRUE(evidence.finished) << evidence.why;
+  for (auto* node : {&a, &b}) {
+    SCOPED_TRACE(node->name());
+    const auto* answer = evidence.on(node->id());
+    ASSERT_TRUE(answer);
+    const auto* object = answer->object(id);
+    ASSERT_TRUE(object);
+    EXPECT_EQ(object->state, RemoveState::kept_by_claim);
+    EXPECT_TRUE(object->claims.empty()) << "a claim no caller can end is listed as one it can";
+    EXPECT_EQ(object->named, named);
+  }
+}
+
 // Claimed here by name alone and released since: that is a claim of this node's all the same.
 TEST(StoreRemove, WithNoOwnerWhatWasClaimedOnlyByNameGoesOnceReleased) {
   Cluster cluster;

@@ -222,6 +222,14 @@ class DAGDA_EXPORT Replica {
   // Waits as author_waits.
   void keep_author_proofs(const AuthorProofs& proofs) DANNAN_EXCLUDES(_proofs_mutex);
 
+  // Per author, the highest put number `head` closes, from the space's facts file (facts.meta), which the
+  // released builds neither read nor write. Nothing where this node does not know it: no facts, or facts
+  // that speak of other heads. Not known is never "closes none": what waits on it keeps its claims.
+  std::optional<HeadClock> closed_facts(const Hash256& head) const {
+    (void)head;
+    return std::nullopt;
+  }
+
   std::optional<HistoryEntry> history_entry(const Hash256& hash) const DANNAN_EXCLUDES(_mutex);
   std::optional<HistoryLinks> history_links(const Hash256& hash) const DANNAN_EXCLUDES(_mutex);
   bool history_contains(const Hash256& hash) const DANNAN_EXCLUDES(_mutex);
