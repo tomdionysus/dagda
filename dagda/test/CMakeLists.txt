@@ -122,6 +122,7 @@ add_executable(dagda_tests
   store_object_id_test.cpp
   store_persistent_cache_test.cpp
   store_presence_index_test.cpp
+  store_put_claim_test.cpp
   store_remove_test.cpp
   store_repair_test.cpp
   store_replica_selector_test.cpp

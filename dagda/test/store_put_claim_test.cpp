@@ -1,0 +1,178 @@
+//
+// Dagda - The Distributed Object Store
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+// A put's claim on its holders (the collection rule, stage 2): every holder a write counts has claimed
+// the object for the put before it stored the bytes, so no delete takes them while the number is open.
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <future>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "dagda/store/distributed_store.h"
+#include "dagda/store/put_claim.h"
+#include "dagda/test/fixtures/cluster.h"
+#include "dagda/test/fixtures/store.h"
+#include "dannan/test/fixtures/stepped_time.h"
+
+namespace dagda::store {
+namespace {
+
+using namespace std::chrono_literals;
+using contract::ClaimKind;
+using contract::RetentionClass;
+using test::Cluster;
+using test::ClusterNodeOptions;
+using test::pattern;
+
+ClusterNodeOptions copies(size_t count) {
+  ClusterNodeOptions out;
+  out.store.replication = count;
+  out.store.write_copies = count;
+  return out;
+}
+
+contract::PutClaim claim_of(uint64_t number) {
+  contract::PutClaim out;
+  out.space.bytes.fill(0x51);
+  out.author.bytes.fill(0xa1);
+  out.number = number;
+  return out;
+}
+
+WriteOptions under(const contract::PutClaim& claim) {
+  WriteOptions out;
+  out.ack_level = Durability::durable;
+  out.claim = claim;
+  return out;
+}
+
+std::vector<contract::NamedClaimState> standing(const contract::PutClaim& claim) { return {{claim.space, ClaimKind::put, claim.author, claim.number, 0}}; }
+
+// The put's number is closed and its claim released there, as a head that covers it does.
+void close(contract::ClaimStore& claims, const ObjectId& id, const contract::PutClaim& claim) {
+  contract::SpaceMark mark;
+  mark.space = claim.space;
+  mark.closed_puts[claim.author] = claim.number;
+  ASSERT_EQ(claims.release_named(RetentionClass::data, {id}, mark), 1u);
+}
+
+TEST(StorePutClaim, StandsOnEveryHolderTheWriteCounts) {
+  Cluster cluster;
+  auto& a = cluster.add("a", copies(2));
+  auto& b = cluster.add("b", copies(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  const auto claim = claim_of(7);
+  for (const bool deferred : {false, true}) {
+    SCOPED_TRACE(deferred ? "deferred" : "at once");
+    const auto data = pattern(4096, deferred ? 2 : 1);
+    auto options = under(claim);
+    options.deferred = deferred;
+    const auto wrote = a.store().write(object_id(data), data, options);
+    ASSERT_EQ(wrote.holders(), 2u);
+    for (auto* node : {&a, &b}) EXPECT_EQ(node->claims().named_claims(RetentionClass::data, object_id(data)), standing(claim)) << node->name();
+  }
+}
+
+TEST(StorePutClaim, AWriteThatNamesNoneMakesNone) {
+  Cluster cluster;
+  auto& a = cluster.add("a", copies(2));
+  auto& b = cluster.add("b", copies(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(4096, 3);
+  WriteOptions options;
+  options.ack_level = Durability::durable;
+  ASSERT_TRUE(a.store().write(object_id(data), data, options).met);
+  for (auto* node : {&a, &b}) EXPECT_TRUE(node->claims().named_claims(RetentionClass::data, object_id(data)).empty()) << node->name();
+}
+
+// The writer thinks its hold open, and every holder has seen it closed and let the object go: storing the
+// bytes again would keep them for nobody.
+TEST(StorePutClaim, AClosedNumberIsRefusedByNameAndStoresNothing) {
+  Cluster cluster;
+  auto& a = cluster.add("a", copies(2));
+  auto& b = cluster.add("b", copies(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(4096, 4);
+  const auto id = object_id(data);
+  const auto claim = claim_of(7);
+  for (auto* node : {&a, &b}) {
+    ASSERT_TRUE(node->claims().retain_named(RetentionClass::data, {{claim.claim(), {id}}}).empty());
+    close(node->claims(), id, claim);
+  }
+
+  const auto refused = a.store().write(id, data, under(claim));
+  EXPECT_FALSE(refused.met);
+  EXPECT_TRUE(refused.lost);
+  ASSERT_EQ(refused.replicas.size(), 2u);
+  for (const auto& replica : refused.replicas) {
+    EXPECT_EQ(replica.state, ReplicaState::refused);
+    EXPECT_NE(replica.why.find("409 put_closed"), std::string::npos) << replica.why;
+  }
+  for (auto* node : {&a, &b}) EXPECT_FALSE(node->data().has(id)) << node->name();
+
+  EXPECT_TRUE(a.store().write(id, data, under(claim_of(8))).met);
+}
+
+// The delete passed its check before the put came. The put waits it out, claims, and its bytes stay.
+TEST(StorePutClaim, APutThatMeetsADeleteWaitsAndKeepsItsBytes) {
+  Cluster cluster;
+  auto& a = cluster.add("a", copies(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(4096, 5);
+  const auto id = object_id(data);
+  WriteOptions plain;
+  plain.ack_level = Durability::durable;
+  ASSERT_TRUE(a.store().write(id, data, plain).met);
+
+  auto& locks = a.data().claim_locks();
+  const auto claim = claim_of(7);
+  std::future<WriteEvidence> put;
+  {
+    const auto deletion = locks.deletion(id, [] { return false; });
+    ASSERT_FALSE(deletion.claimed());
+    put = std::async(std::launch::async, [&] { return a.store().write(id, data, under(claim)); });
+    while (locks.waiting() == 0 && put.wait_for(1ms) != std::future_status::ready) {
+    }
+    EXPECT_EQ(locks.waiting(), 1u) << "the put did not wait for the delete";
+    EXPECT_TRUE(a.data().remove(id));
+  }
+  EXPECT_TRUE(put.get().met);
+  EXPECT_TRUE(a.data().has(id));
+  EXPECT_EQ(a.claims().named_claims(RetentionClass::data, id), standing(claim));
+}
+
+// Past its end it says a delete has the object, never that the claim stands.
+TEST(StorePutClaim, PastItsEndADeleteIsSaidAndNoClaimMade) {
+  Cluster cluster;
+  auto& a = cluster.add("a", copies(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto id = object_id(pattern(4096, 6));
+  auto& locks = a.data().claim_locks();
+  dannan::test::SteppedTime time;
+  const auto claim = claim_of(7);
+  {
+    const auto deletion = locks.deletion(id, [] { return false; });
+    EXPECT_EQ(claim_put(locks, a.claims(), RetentionClass::data, id, claim, time, time.now()), PutClaimed::deleting);
+    EXPECT_TRUE(a.claims().named_claims(RetentionClass::data, id).empty());
+  }
+  EXPECT_EQ(locks.waiting(), 0u);
+  EXPECT_EQ(claim_put(locks, a.claims(), RetentionClass::data, id, claim, time, time.now()), PutClaimed::stands);
+  EXPECT_EQ(a.claims().named_claims(RetentionClass::data, id), standing(claim));
+}
+
+}  // namespace
+}  // namespace dagda::store

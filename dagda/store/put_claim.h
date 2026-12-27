@@ -1,0 +1,38 @@
+//
+// Dagda - The Distributed Object Store
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+#pragma once
+
+#include <cstdint>
+
+#include "dagda/contract/claim_store.h"
+#include "dagda/export.h"
+#include "dagda/store/object_id.h"
+#include "dagda/store/object_lock.h"
+#include "dannan/contract/thread_safety.h"
+#include "dannan/contract/time_source.h"
+
+namespace dagda::store {
+
+/// What became of a put's claim on one holder.
+enum class PutClaimed : uint8_t {
+  stands,    ///< Made, durably, or there already: the bytes may follow.
+  closed,    ///< The number was closed and its claims released here: put again under a new one.
+  deleting,  ///< A delete had the object until the end: try again later.
+};
+
+/// Claims `id` for the put that is about to store it, on this holder: before the bytes, so that no
+/// delete passes its check between the two. The object need not be here yet, and a claim whose bytes
+/// then fail to land does no harm; it goes when its number is closed. Waits for a delete that has the
+/// object marked, at most until `end`, then on the claims' journal; the object's claim guard is let go
+/// before it returns, so it is never held across the DATA device. A holder's one way to claim for a
+/// put, its own copy's and a peer's. Thread-safe.
+DAGDA_EXPORT PutClaimed claim_put(ClaimLocks& locks, contract::ClaimStore& claims, contract::RetentionClass object_class, const ObjectId& id,
+                                  const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end)
+    DANNAN_EXCLUDES(dannan::contract::no_io);
+
+}  // namespace dagda::store

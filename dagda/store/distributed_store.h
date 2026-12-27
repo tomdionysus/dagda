@@ -218,6 +218,9 @@ struct DAGDA_EXPORT WriteOptions {
   std::string prefix;  ///< The prefix the scope is checked under; empty, the domain's name.
   /// The object class it is written under, which every copy records; empty, its stored kind's.
   std::string object_class{};
+  /// The claim every holder makes before it stores the bytes, so they stay there until the number is
+  /// closed; a holder that finds it closed stores nothing and says `put_closed`. None: no claim.
+  std::optional<contract::PutClaim> claim{};
 };
 
 /// Dagda's owner on the node's retained-memory budget for object bytes a read or

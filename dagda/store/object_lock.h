@@ -127,6 +127,12 @@ class DAGDA_EXPORT ClaimLocks {
     return out;
   }
 
+  /// How many wait in await_delete() now.
+  size_t waiting() const {
+    dannan::contract::Lock lock(_deleting_mutex);
+    return _waiting;
+  }
+
   // Takes the id's stripe, asks `claimed`, and marks it if not; the stripe is
   // let go before this returns. Waits on what `claimed` waits on.
   template <typename Check>
@@ -187,6 +193,7 @@ class DAGDA_EXPORT ClaimLocks {
   // A multiset: two deletes of one id at once each hold a mark, so the first to
   // finish does not end the second's.
   std::multiset<ObjectId> _deleting DANNAN_GUARDED_BY(_deleting_mutex);
+  size_t _waiting DANNAN_GUARDED_BY(_deleting_mutex) = 0;
 };
 
 inline ClaimDeletion::~ClaimDeletion() {
