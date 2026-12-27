@@ -1,0 +1,187 @@
+# The collection rule, thought again (draft 3, a design note; no code until agreed)
+
+Status: PROPOSED, 2026-12-27. Reopened by the maintainer ("The whole collection rule"). It replaces
+part of "Stage 2, as designed" and the removal rule of draft 2 in `2026-12-27-collection-rule.md`.
+The rulings stand: holders keep references; spaces say when they end; every member answered or was
+retired; an absent member holds back only the sooner way; tests first, red before green.
+
+The four conditions it must meet are in `ACTIVE.md` under Decisions: (1) old data opens unchanged and
+nothing a head names is freed; (2) no build, older or newer, frees what a claim holds; (3) the store
+shrinks in ordinary running, with no hold that waits on an operator; (4) going back is safe by
+construction.
+
+## What went wrong, and the one cause
+
+Four problems of the last days have one cause: **a claim that names its space lives only in a second
+place, which not every reader of claims looks at.**
+
+1. An older build looks only in the first place, so it reads such a claim as no claim. The cover was a
+   marker that makes it refuse, and a way back that rested on the operator. Both are rejected.
+2. Inside the new build every reader had to be taught the second place. Five were missed (the unkept
+   answer, the instant delete, the unreferenced listing, the claims reply, repair). More would be.
+3. The removal rule asked "does any space name this" of all spaces together, so one unreadable space
+   touched everything, and the rule grew a T per space, numbered sweeps, a catch-up, a node-wide stop.
+4. State with no stated end: the released memory of ended spaces and dropped authors.
+
+## The design
+
+### 1. Every claim that names its space has a shadow in the ledger every release reads
+
+The named ledgers of stage 2 stay: one record per (object, space, kind, author), exact, with no limit
+per object. Beside them, **an object with at least one standing named claim also has one ordinary
+claim in the old ledger, under one fixed origin no head's clock ever lists** (the shadow).
+
+- Written shadow first, named claim second; released named claim first, and the shadow when the last
+  named claim of the object goes. Both under the store's lock. A crash between leaves a shadow with
+  no named claim, which keeps more than needed; the next pass, or the open, releases it.
+- The named ledgers keep their own journal. The old ledger's journal and marker hold only what
+  released builds wrote themselves: there is no marker "2", no bring-up, and the state's marker does
+  not move for this.
+
+What follows by construction:
+
+- **"Is it claimed" is answered by the old ledger alone**, for every reader, old or new. A reader
+  cannot miss the second place, because it does not need it. Only release and the operator's figures
+  read the named ledgers. Problem 2 cannot recur.
+- **An older build sees every claim** (condition 2, the second way allowed). Its release takes only
+  an add that the head's clock dominates, and "one from an origin the clock has not seen, stays"
+  (`dagda/ledger/retention.cpp:187`). No clock lists the shadow's origin, so it releases none: it
+  keeps more than needed, never less. It needs no refusal and no tool.
+- **Going back needs nothing** (condition 4): the older build opens the state as it is and ignores
+  the named ledgers. Coming forward again, the new build finds them as it left them.
+
+This is the coordinator's first direction. The second (marker at first open, a `--reverse` that
+converts) is rejected: an older build is then safe only if the tool ran to its end on every node
+first, which is safety by procedure.
+
+**Weighed and rejected: one ledger only**, each named claim as an ordinary claim under an origin
+derived from (space, kind, author). It needs no second place at all, but the code rules it out: an
+object's record keeps one sequence per origin, the highest (`retention.cpp:164`), so two open puts by
+one author on one object collapse into one; and a record is at most 16 KiB
+(`dagda/ledger/object_trie.h:100`, about 680 origins), a hard limit an object shared by a few hundred
+spaces and authors would reach. Raising either changes the format older builds read.
+
+### 2. Old data
+
+Claims written before 0.9.0 keep the rule the released builds apply, unchanged: released only by a
+head's clock and against every space together. Nothing is converted; an older ledger opens as it is.
+At a found-over, each space's first complete list here claims by name everything it names (below),
+so from then on old objects are held twice, and either build's release of the old claim frees nothing.
+
+### 3. Release and removal are two loops, and removal asks only the claims
+
+**Release, per space.** For space S, at a head it pins: a named claim of S goes when no standing head
+of S here names the object and the head has seen the claim (a commit's sequence in its clock; a put's
+number closed). Commits after the pin make later claims, which this pass cannot take, so a commit
+before every pass stops nothing (today's known red). A space that is unreadable or not arrived
+releases nothing of its own and holds back nothing of any other space.
+
+**Removal, per node.** An object goes when no claim on it stands here (one read of the old ledger),
+no hold is on it, and it has waited: the grace, or for CONTROL the shorter wait once every member
+present has answered that nothing there keeps it. Checked again under the object's lock at the
+unlink. No live set is read at removal: so no catch-up, no failed catch-up, no node-wide stop, no
+two-list compare.
+
+That is safe while one thing holds on every node: **what a standing head here names, and this node
+holds, is claimed here.** Four things keep it:
+
+- a commit claims what its changed keys name on every holder counted, before its head stands
+  (stage 1, proven);
+- a head arriving that does not descend from the head S released against has its difference walked,
+  and what it names that is held and unclaimed here is claimed under that head's own dot before the
+  head stands here;
+- while that walk is unfinished, removal skips the objects S once claimed here (their released
+  records say which): S holds back exactly its own, since when and how many bytes shown to the
+  operator;
+- a space joined, or founded over an existing store, is not caught up until its first complete list
+  here has claimed everything it names; until every space found at the found-over has done so once,
+  unclaimed objects from before the act stay (the coordinator's condition 2). It ends by itself.
+
+The release pass's list is also the audit: an object it finds named, held and unclaimed is claimed
+there and then and counted as a fault the operator sees. It should never count.
+
+So "T of a space", numbered sweeps and sightings stamped by sweep go. Per space there is one fact:
+caught up or not, and since when. The sightings file keeps its form and its wall-clock times, so an
+older build reads it as written.
+
+### 4. Ends, so nothing grows without removal
+
+- A put's claim ends as agreed: the naming head arrives, its number is seen closed, the writer
+  withdraws, or the author is gone and every remaining member answered or was retired.
+- A space that ends (decided) has its named records dropped, released ones included.
+- A dropped author's records go with R17's mark. A released record goes when its object does.
+- A named claim whose space is not open here is shown to the operator (bytes, since when) and stands
+  until the space opens or is ended.
+
+### 5. The way back after a found-over, without the operator's timing
+
+The hazard was never the claims: the metadata preserved at the act names objects the running cluster
+later replaces. So the preserved metadata becomes a holder like any other: the act claims, under its
+own origin, everything the preserved heads name. Those claims end when the preserved metadata is
+deleted, in the same act; the node deletes it itself after the grace (30 days of running), and a
+revert after that is refused by name. Meanwhile everything the preserved heads never named is
+collected as usual (condition 3). Whether to offer this at all is question 1.
+
+## What stays of the proven work, and what changes
+
+| Work | Fate |
+|---|---|
+| Stage 1, renewals (invariant A) | Stays, unchanged. It is what makes removal by claims alone safe. |
+| Put numbers, one per hold, never reused; the commit that closes its number | Stay. |
+| `closed_puts` in the head's record; R17's own case | Stay. |
+| The named ledgers and their records (object, space, kind, author); `retain_named`, `release_named` | Stay, with the shadow added and their own journal. |
+| The put and the CONTROL question carrying the claim; claim durable before the ticket; the probe; owed copies; the holder's question | Stay. |
+| The declaration and `53f51fd9`; the tree's CONTROL references | Stay: release needs each space's own names. |
+| The shorter wait, the members' answers, "gone, read again" | Stay. The CONTROL epoch guard stays until the arrival walk is proven to cover it. |
+| Tombstones; the operator's figures; the slow-answer counter | Stay. |
+| The ledger marker "2" and the bring-up of "1" | Dropped. Their cases become "an older ledger opens unchanged, and stays readable by the release that wrote it". |
+| The state's v20 marker (`94a921e4`, `30a00a01`); `--reverse` refusing by name | Dropped; tests 1 and 3 replace them. |
+| The named-claims mend (`df832a1c`, `1620d677`) | Its six cases stay. The readers go back to the one read; the cases then pass by the shadow. |
+| Draft 2's removal rule (catch-up, T, numbered sweeps, node-wide stop, two-list compare) | Replaced by section 3. S1 to S10, L1 to L6 and A to G are kept or restated one by one, each named; E1 to E3 are restated as tests 5 and 8. |
+| Holding removal after a found-over | Dropped; section 5 replaces it. |
+
+## Red tests, before any code
+
+1. The 0.8.6 binary over a copy of a state 0.9.0 has written: it opens, and frees nothing a named
+   claim holds, through its release and its sweep past its grace. And the released release rule, as
+   a unit, over a ledger with shadows: none goes.
+2. After any order of named claims and releases, the shadow stands exactly when a named claim does;
+   with a crash forced between the two writes, the shadow stands where the named claim may.
+3. The old ledger's marker and journal hold nothing a released build did not write, after named
+   claims and releases. The state's marker is unchanged.
+4. Each reader of claims (the six cases, the claims reply, a copy repair makes) answers "claimed" for
+   a named claim with only the old ledger read.
+5. An unreadable space: its own objects stay, every other space's garbage goes.
+6. Release for one space leaves another space's claim on the same object by the same author; two open
+   puts by one author on one object, one closed: the object stays.
+7. A commit before every pass starves no release (the known red, unchanged).
+8. A head arrives that names what was released and is still held: forced between the arrival and the
+   unlink, the object is there. With the walk unfinished, that space's former objects stay and
+   another space's garbage goes.
+9. Founded over an old store: an old object a space names stays before the first complete list, is
+   claimed by name after it, and then survives the old claim's release by either build.
+10. The preserved metadata: an object replaced after the act is there at a revert; after the grace the
+    revert is refused by name; what the preserved heads never named went meanwhile.
+11. The sightings file written by 0.9.0 is read by the older reader with the times written.
+12. The audit: an object named, held and unclaimed (planted) is claimed by the pass, kept and counted.
+
+## Verified in the code, and still to verify
+
+Verified: an origin is 16 bytes; the released release rule never takes an add from an origin the
+clock does not list; a record keeps one sequence per origin and is at most 16 KiB.
+
+To verify before the tests are written:
+
+- that a released build ignores files it does not know under the ledger's directory (test 1 decides);
+- what a released build does with a head record that carries `closed_puts` and the declaration:
+  refuse the space or ignore the fields. Either is safe (it can release no shadow, and after test 9
+  everything named has one); which it is decides what an operator sees;
+- how stage 2's code journals a named claim today, and the least change that gives it its own journal.
+
+## Questions for the coordinator's batch
+
+1. Section 5: offer the way back at all? If so, is a preserved copy that ends by itself after the
+   grace, a revert refused by name after it, acceptable in place of "keep newer aside" with no end?
+   Recommendation: yes to both.
+2. Under an older build, bytes put as scratch (`grace_only`, no claim by design) go by that build's
+   wall-clock grace. Recommendation: accept; it is the released rule, and no claimed object is touched.
