@@ -14,6 +14,9 @@ fails, Dannan takes the reason text at once. Then release that claim, delete the
 The order is the coordinator's `history-rewrite-order.txt` in its `build/`. A separate copy is rewritten (`build/scratch/scrub/`), scanned to zero, built and tested on a build host, and only then
 force-pushed, to GitHub alone, each ref leased against `build/scratch/github-before-20261227.txt` (176 branches, 25 tags). Nothing goes to the forge until the coordinator says so; the six held branches
 stay off GitHub; no remote ref is deleted. GitHub's 2 pull request refs cannot be rewritten: report them. The backup, verified: `~/devroot/history-backups/dagda-before-scrub-20261227.bundle`.
+**State:** the list (`build/scratch/scrub/list.txt`) is tried on `trial.git` there: 2817 of 3524 commits move, none dropped, every ref kept; tags 0.1.0 to 0.4.0 (12) are clean, 0.5.0 to 0.8.6 (13) move; outside the
+notes only one comment in each of `maintenance_steps_test.cpp` and `store_repair_test.cpp` changes. `cmp.py old new tags` prints that. `scan.git` is the same list's result run again with looser expressions (`loose.txt`):
+a commit it moves is a leftover. If none, `trial.git` is what is built, tested and pushed. Next: the map to the coordinator, the build on a build host, the push, then the checkouts.
 Afterwards every checkout moves to the new history, the hashes quoted here change with it, and stage 1 goes on.
 
 **In hand: stage 1 of the collection rule, the renewals, on feature/space-references (B1, B2 and A1 are written: seam `1aacbefa4`, red tests `14f3d0650`, code `eb8f6f18d`; nothing compiled).** The code is read; the design, with its
