@@ -190,6 +190,13 @@ struct DAGDA_EXPORT HoldOpened {
   std::string why;                             ///< What refused it; empty with a hold.
 };
 
+/// What a CONTROL put under a writer's hold came to (Context::Control::put, contract version 10).
+struct DAGDA_EXPORT ControlPut {
+  bool held = false;        ///< Claimed for the put and durable here.
+  bool put_closed = false;  ///< The hold's number was closed here already: put again under a new hold.
+  std::string why;          ///< Why it is not held; empty when it is.
+};
+
 /// How a mutation settled, for a host deciding what to do next without reading MutationEvidence::why.
 /// Exactly one holds for every evidence returned.
 enum class MutationSettled : uint8_t {
@@ -487,6 +494,23 @@ class DAGDA_EXPORT Context {
     void write(const ObjectId& id, store::Bytes data, WriteOptions options, boost::asio::any_io_executor executor, WriteDone done);
     /// The same, blocking on the caller's own thread with no worker hop.
     WriteEvidence write(const ObjectId& id, std::span<const uint8_t> data, WriteOptions options);
+    /// The writes under a writer's hold (Heads::hold, contract version 10): what a value of that space is to
+    /// name is put this way. The object is the hold's before the call returns, and every holder counted in
+    /// the evidence has claimed it for the hold's number before it stored the bytes, so it stays there
+    /// until the commit given the hold has closed the number. A holder that found the number closed says
+    /// `put_closed` in its evidence: put again under a new hold. Where no number can be given, nothing is
+    /// sent: the write is lost, and this node's own entry says why. The call keeps no share of `hold`: keep
+    /// it until the write has answered. Taking the hold and its number waits on the state device on this
+    /// thread, the asynchronous forms included, and comes off the deadline. Each throws as the form without
+    /// a hold does, and std::invalid_argument for options.claim set as well.
+    void write(heads::OperationHold& hold, store::Bytes data, WriteOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+               WriteDone done);
+    /// The same, waited for on this thread.
+    WriteEvidence write(heads::OperationHold& hold, std::span<const uint8_t> data, WriteOptions options, std::chrono::milliseconds deadline);
+    /// The same naming the id, its deadline options.deadline, which must be positive.
+    void write(heads::OperationHold& hold, const ObjectId& id, store::Bytes data, WriteOptions options, boost::asio::any_io_executor executor, WriteDone done);
+    /// The same, blocking on the caller's own thread with no worker hop.
+    WriteEvidence write(heads::OperationHold& hold, const ObjectId& id, std::span<const uint8_t> data, WriteOptions options);
     /// Version 2's read: on the caller's own thread, its deadline options.deadline, zero
     /// being none of its own.
     ReadResult read(const ObjectId& id, ReadOptions options);
@@ -1204,6 +1228,12 @@ class DAGDA_EXPORT Context {
     /// store could not take it. An object this node's claims know, held or released, is
     /// recorded as put again, and waits the whole deletion grace from now.
     bool put(const ObjectId& id, std::span<const uint8_t> data);
+    /// The same under a writer's hold (contract version 10): the object is the hold's, and this node claims
+    /// it for the hold's number before the bytes, so it stays here until the commit given the hold has closed
+    /// the number. Waits for a delete that has the object, until `deadline`. Throws std::invalid_argument for
+    /// a deadline that is not positive, and std::runtime_error when the bytes are not the id's or the claim
+    /// cannot be written.
+    ControlPut put(heads::OperationHold& hold, const ObjectId& id, std::span<const uint8_t> data, std::chrono::milliseconds deadline);
     /// Made local from a peer that holds it, verified by its id; true at once when
     /// held here, false when no peer could supply it.
     /// @deprecated Since contract version 9: use ensure_local(id, deadline) or its
@@ -1243,6 +1273,15 @@ class DAGDA_EXPORT Context {
     void offer(const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, OfferDone done);
     /// The same, waited for on this thread.
     store::ControlOffer offer(const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline);
+    /// The offer under a writer's hold (contract version 10): every node counted in `held_by` has first claimed
+    /// every object for the hold's number. `put_closed` says that a node had closed it: put again under a new
+    /// hold. Where no number can be given nothing is offered and `why` says so. The call keeps no share of
+    /// `hold`: keep it until the offer has answered. Taking the hold and its number waits on the state
+    /// device on this thread, and comes off the deadline. Otherwise as offer(ids, deadline).
+    void offer(heads::OperationHold& hold, const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+               OfferDone done);
+    /// The same, waited for on this thread.
+    store::ControlOffer offer(heads::OperationHold& hold, const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline);
 
     /// A CONTROL copy count's completion.
     using CopiesDone = std::function<void(store::DistributedStore::CopyCount)>;

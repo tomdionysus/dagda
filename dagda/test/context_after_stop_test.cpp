@@ -27,8 +27,10 @@
 #include <vector>
 
 #include "dagda/context.h"
+#include "dagda/heads/operation_hold.h"
 #include "dagda/node.h"
 #include "dagda/test/fixtures/cluster.h"
+#include "dagda/test/fixtures/heads_space.h"
 #include "dannan/test/fixtures/stepped_time.h"
 
 namespace dagda {
@@ -57,6 +59,45 @@ T on_strand(boost::asio::strand<boost::asio::io_context::executor_type>& strand,
   });
   EXPECT_EQ(future.wait_for(std::chrono::seconds(30)), std::future_status::ready);
   return future.get();
+}
+
+// The forms that put under a writer's hold, the hold taken before the stop and kept past it.
+TEST(ContextAfterStop, APutUnderAHoldIsRefusedByName) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto deadline = std::chrono::milliseconds(10000);
+  auto strand = boost::asio::make_strand(cluster.io().context);
+  Context& api = a.api();
+  const auto opened = api.heads().open(test::founded_spec("test/after-stop-hold"), deadline);
+  ASSERT_TRUE(opened.opened) << opened.why;
+  const auto read = api.heads().read(opened.space, HeadRead::converged, deadline);
+  ASSERT_TRUE(read.view) << read.why;
+  const auto held = api.heads().hold(opened.space, *read.view);
+  ASSERT_TRUE(held.hold) << held.why;
+  a.dagda_node().stop();
+
+  auto& hold = *held.hold;
+  const store::Bytes data{1, 2, 3, 4};
+  const auto id = store::object_id(data);
+  WriteOptions options;
+  options.deadline = deadline;
+  EXPECT_TRUE(on_strand<WriteEvidence>(strand, [&](boost::asio::any_io_executor executor, Context::Objects::WriteDone done) {
+                api.objects().write(hold, data, options, deadline, executor, std::move(done));
+              }).lost);
+  EXPECT_TRUE(on_strand<WriteEvidence>(strand, [&](boost::asio::any_io_executor executor, Context::Objects::WriteDone done) {
+                api.objects().write(hold, id, data, options, executor, std::move(done));
+              }).lost);
+  EXPECT_TRUE(api.objects().write(hold, std::span<const uint8_t>(data), options, deadline).lost);
+  EXPECT_TRUE(api.objects().write(hold, id, std::span<const uint8_t>(data), options).lost);
+  EXPECT_EQ(api.control().put(hold, id, data, deadline).why, stopping);
+  EXPECT_EQ(
+      on_strand<store::ControlOffer>(strand, [&](boost::asio::any_io_executor executor,
+                                                 Context::Control::OfferDone done) { api.control().offer(hold, {id}, deadline, executor, std::move(done)); })
+          .why,
+      stopping);
+  EXPECT_EQ(api.control().offer(hold, {id}, deadline).why, stopping);
 }
 
 // Every call that touches the node's parts, made through a Context taken before the stop,

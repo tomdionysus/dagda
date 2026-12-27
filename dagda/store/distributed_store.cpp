@@ -1148,7 +1148,7 @@ std::vector<ObjectId> DistributedStore::retain_data_here(const std::vector<Objec
   (void)_data.claim_locks().in_batches(ids, [&](std::span<const ObjectId> part) {
     // Renewed before it is claimed: a key written again with the same object put nothing, so
     // the copy here may be as old as its first put.
-    const auto absent = renew_unless_deleting(_data.claim_locks(), part, [&](std::span<const ObjectId> ids) { return _data.renew(ids); });
+    const auto absent = renew_unless_deleting(_data.claim_locks(), part, [&](std::span<const ObjectId> present) { return _data.renew(present); });
     std::vector<ObjectId> held;
     for (const auto& id : part)
       if (!std::binary_search(absent.begin(), absent.end(), id)) held.push_back(id);
@@ -4508,11 +4508,11 @@ bool DistributedStore::offer_control_on(const NodeRecord& target, const std::vec
 ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& ids) { return offer_control(ids, _options.control_call + _options.metadata_call); }
 
 void DistributedStore::offer_control(std::vector<ObjectId> ids, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
-                                     std::function<void(ControlOffer)> done) {
+                                     std::function<void(ControlOffer)> done, std::optional<contract::PutClaim> claim) {
   auto shared = std::make_shared<std::function<void(ControlOffer)>>(std::move(done));
   auto input = std::make_shared<std::vector<ObjectId>>(std::move(ids));
-  const bool queued = submit([this, input, deadline, executor, shared] {
-    auto offered = offer_control(*input, deadline);
+  const bool queued = submit([this, input, deadline, executor, shared, claim] {
+    auto offered = offer_control(*input, deadline, claim);
     boost::asio::post(executor, [shared, offered = std::move(offered)]() mutable { (*shared)(std::move(offered)); });
   });
   if (!queued) boost::asio::post(executor, [shared]() mutable { (*shared)(ControlOffer{}); });

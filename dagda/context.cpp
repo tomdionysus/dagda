@@ -18,6 +18,7 @@
 #include "dagda/contract/stopping.h"
 #include "dagda/detail/deadline.h"
 #include "dagda/node.h"
+#include "dagda/store/put_claim.h"
 
 namespace dagda {
 
@@ -126,6 +127,46 @@ WriteEvidence lost_write(const ObjectId& id, store::Durability ack_level, bool d
   out.lost = true;
   return out;
 }
+
+// A write that sent nothing, `why` being this node's part of it.
+WriteEvidence unsent_write(Node& node, const ObjectId& id, store::Durability ack_level, bool deferred, std::string why) {
+  auto out = lost_write(id, ack_level, deferred);
+  auto& here = out.replicas.emplace_back();
+  here.node = node.dannan().nodes().self().id;
+  here.state = store::ReplicaState::refused;
+  here.why = std::move(why);
+  return out;
+}
+
+// What a put under a writer's hold goes out with.
+struct HeldPut {
+  std::optional<contract::PutClaim> claim;  // None: nothing may be sent, and `why` says why.
+  std::string why;
+  std::chrono::milliseconds left{0};  // Of the caller's deadline.
+};
+
+// Gives `ids` to the hold, then takes its claim. An id a delete had marked already needs nothing here: a
+// holder's claim waits that delete out before the bytes.
+HeldPut held_put(Node& node, heads::OperationHold& hold, std::span<const ObjectId> ids, std::chrono::milliseconds deadline) {
+  const auto& time = node.dannan().time();
+  const auto began = time.now();
+  HeldPut out;
+  try {
+    (void)hold.add(ids);
+    out.claim.emplace();
+  } catch (const std::exception& e) {
+    out.why = std::string("no put number could be given: ") + e.what();
+    return out;
+  }
+  out.left = deadline - std::chrono::ceil<std::chrono::milliseconds>(time.now() - began);
+  if (out.left.count() <= 0) {
+    out.claim.reset();
+    out.why = "the deadline passed before the put had its number";
+  }
+  return out;
+}
+
+void check_no_claim(const WriteOptions& options) { (void)options; }
 
 // Runs `job` on the spaces' thread and answers `done` with its result on `executor`,
 // never inline, or at `deadline` with `late`, whichever is first. Nothing starts for a
@@ -314,6 +355,49 @@ void Context::Objects::write(const ObjectId& id, store::Bytes data, WriteOptions
 
 WriteEvidence Context::Objects::write(const ObjectId& id, std::span<const uint8_t> data, WriteOptions options) {
   return NodeAlive::answer(_node, lost_write(id, options.ack_level, options.deferred), [&] { return _node.store().write(id, data, std::move(options)); });
+}
+
+void Context::Objects::write(heads::OperationHold& hold, store::Bytes data, WriteOptions options, std::chrono::milliseconds deadline,
+                             boost::asio::any_io_executor executor, WriteDone done) {
+  options.deadline = deadline;
+  const auto id = store::object_id(data);
+  write(hold, id, std::move(data), std::move(options), std::move(executor), std::move(done));
+}
+
+WriteEvidence Context::Objects::write(heads::OperationHold& hold, std::span<const uint8_t> data, WriteOptions options, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<WriteEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, WriteDone done) {
+    write(hold, store::Bytes(data.begin(), data.end()), options, deadline, std::move(executor), std::move(done));
+  });
+}
+
+void Context::Objects::write(heads::OperationHold& hold, const ObjectId& id, store::Bytes data, WriteOptions options, boost::asio::any_io_executor executor,
+                             WriteDone done) {
+  check_deadline(options.deadline);
+  check_no_claim(options);
+  const auto ack_level = options.ack_level;
+  const bool deferred = options.deferred;
+  if (!NodeAlive::run(_node, [&] {
+        const auto held = held_put(_node, hold, {&id, 1}, options.deadline);
+        if (!held.claim) {
+          refuse(executor, std::move(done), unsent_write(_node, id, ack_level, deferred, held.why));
+          return;
+        }
+        options.deadline = held.left;
+        _node.store().write(id, std::move(data), std::move(options), executor, std::move(done));
+      }))
+    refuse(executor, std::move(done), lost_write(id, ack_level, deferred));
+}
+
+WriteEvidence Context::Objects::write(heads::OperationHold& hold, const ObjectId& id, std::span<const uint8_t> data, WriteOptions options) {
+  check_deadline(options.deadline);
+  check_no_claim(options);
+  return NodeAlive::answer(_node, lost_write(id, options.ack_level, options.deferred), [&] {
+    const auto held = held_put(_node, hold, {&id, 1}, options.deadline);
+    if (!held.claim) return unsent_write(_node, id, options.ack_level, options.deferred, held.why);
+    options.deadline = held.left;
+    return _node.store().write(id, data, std::move(options));
+  });
 }
 
 ReadResult Context::Objects::read(const ObjectId& id, ReadOptions options) {
@@ -764,7 +848,7 @@ HoldOpened Context::Heads::hold(const heads::SpaceId& space, const heads::SpaceV
           out.why = "that head stands here no longer: read again";
           return;
         }
-        out.hold = std::make_shared<heads::OperationHold>(std::move(*head), _node.shared_holds(), [found] { return found->open_put(); });
+        out.hold = std::make_shared<heads::OperationHold>(space, std::move(*head), _node.shared_holds(), [found] { return found->open_put(); });
       }))
     out.why = node_stopping;
   return out;
@@ -1476,6 +1560,37 @@ bool Context::Control::put(const ObjectId& id, std::span<const uint8_t> data) {
   });
 }
 
+ControlPut Context::Control::put(heads::OperationHold& hold, const ObjectId& id, std::span<const uint8_t> data, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return NodeAlive::answer(_node, stopping_answer<ControlPut>(), [&] {
+    ControlPut out;
+    const auto& time = _node.dannan().time();
+    const auto end = time.now() + deadline;
+    const auto held = held_put(_node, hold, {&id, 1}, deadline);
+    if (!held.claim) {
+      out.why = held.why;
+      return out;
+    }
+    (void)end;
+    switch (store::PutClaimed::stands) {
+      case store::PutClaimed::stands:
+        break;
+      case store::PutClaimed::closed:
+        out.put_closed = true;
+        out.why = "the hold's put number is closed here: put again under a new hold";
+        return out;
+      case store::PutClaimed::deleting:
+        out.why = "a delete had the object until the deadline";
+        return out;
+    }
+    // On record before the bytes are renewed, as in the form without a hold.
+    (void)_node.claims().put_again(contract::RetentionClass::control, id, _node.options().wall->unix_ms());
+    out.held = _node.control().put(id, data);
+    if (!out.held) out.why = "this node's control store could not take it";
+    return out;
+  });
+}
+
 // Deprecated: bounded now as one peer's metadata call was, for every peer at once.
 bool Context::Control::ensure_local(const ObjectId& id) {
   return NodeAlive::answer(_node, false, [&] { return _node.store().ensure_control_local(id, _node.store().fetch_bound()).held; });
@@ -1507,6 +1622,28 @@ store::ControlOffer Context::Control::offer(const std::vector<ObjectId>& ids, st
   check_deadline(deadline);
   return await<store::ControlOffer>(_node, deadline,
                                     [&](boost::asio::any_io_executor executor, OfferDone done) { offer(ids, deadline, std::move(executor), std::move(done)); });
+}
+
+void Context::Control::offer(heads::OperationHold& hold, const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline,
+                             boost::asio::any_io_executor executor, OfferDone done) {
+  check_deadline(deadline);
+  if (!NodeAlive::run(_node, [&] {
+        const auto held = held_put(_node, hold, ids, deadline);
+        if (!held.claim) {
+          store::ControlOffer none;
+          none.why = held.why;
+          refuse(executor, std::move(done), std::move(none));
+          return;
+        }
+        _node.store().offer_control(ids, held.left, executor, std::move(done));
+      }))
+    refuse(executor, std::move(done), stopping_answer<store::ControlOffer>());
+}
+
+store::ControlOffer Context::Control::offer(heads::OperationHold& hold, const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<store::ControlOffer>(
+      _node, deadline, [&](boost::asio::any_io_executor executor, OfferDone done) { offer(hold, ids, deadline, std::move(executor), std::move(done)); });
 }
 
 void Context::Control::copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, CopiesDone done) {

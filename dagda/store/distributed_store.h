@@ -376,6 +376,8 @@ struct DAGDA_EXPORT ControlOffer {
   std::vector<dannan::identity::NodeId> given_up;
   /// Nodes known but not present, so not asked, sorted (contract version 9).
   std::vector<dannan::identity::NodeId> absent;
+  /// Why nothing was offered, for an offer under a writer's hold (contract version 10); empty for any other.
+  std::string why{};
 };
 
 /// Macha's figures (config.hpp:602-640), with its defaults, and Dagda's.
@@ -1051,7 +1053,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// The same, on the store's workers, its result posted to `executor`, never inline.
   /// The executor must outlive stop(): calls in flight at stop are answered on it.
   void offer_control(std::vector<ObjectId> ids, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
-                     std::function<void(ControlOffer)> done);
+                     std::function<void(ControlOffer)> done, std::optional<contract::PutClaim> claim = std::nullopt);
   /// The same, bounded by control_call and metadata_call together: what one peer
   /// could take before contract version 9, now for every peer at once.
   /// @deprecated Use offer_control(ids, deadline) or its asynchronous form.

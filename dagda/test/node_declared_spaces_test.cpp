@@ -19,7 +19,9 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -28,6 +30,7 @@
 #include "dagda/heads/control_node_store.h"
 #include "dagda/heads/messages.h"
 #include "dagda/heads/operation_hold.h"
+#include "dagda/heads/put_numbers.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
 #include "dagda/ledger/collector.h"
@@ -854,6 +857,255 @@ struct Pair {
 };
 
 dannan::net::Handled refused() { return dannan::net::Handled::failed(503, "refused", "refused by the test"); }
+
+// What stands on a holder that claimed an object for `hold`'s put and nothing else.
+std::vector<contract::NamedClaimState> claimed_for(heads::OperationHold& hold) {
+  const auto claim = hold.claim();
+  return {{claim.space, contract::ClaimKind::put, claim.author, claim.number, 0}};
+}
+
+// A hold of the space's head whose number is `opening`'s to give.
+std::unique_ptr<heads::OperationHold> hold_opening(ClusterNode& node, const heads::SpaceId& id, heads::OperationHold::Opening opening) {
+  auto* space = node.dagda_node().spaces()->find(id);
+  const auto view = space->current();
+  if (!view) return nullptr;
+  auto head = space->hold(*view);
+  if (!head) return nullptr;
+  return std::make_unique<heads::OperationHold>(id, std::move(*head), node.dagda_node().shared_holds(), std::move(opening));
+}
+
+WriteOptions durable_within(std::chrono::milliseconds deadline) {
+  WriteOptions out;
+  out.ack_level = store::Durability::durable;
+  out.deadline = deadline;
+  return out;
+}
+
+// The collection rule, stage 2: each form that writes under a hold has every holder it counts, this node
+// included, claim the object for the hold's space and number.
+TEST(NodeHeldPuts, AWriteIsClaimedOnEveryHolderItCounts) {
+  Pair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  auto hold = hold_on(pair.a, pair.space);
+  ASSERT_TRUE(hold);
+  auto& objects = pair.a.api().objects();
+  using Write = std::function<WriteEvidence(const store::Bytes&)>;
+  const std::vector<std::pair<std::string, Write>> forms{
+      {"blocking",
+       [&](const store::Bytes& data) { return objects.write(*hold, std::span<const uint8_t>(data), durable_within(call_deadline), call_deadline); }},
+      {"blocking, by id",
+       [&](const store::Bytes& data) { return objects.write(*hold, store::object_id(data), std::span<const uint8_t>(data), durable_within(call_deadline)); }},
+      {"asynchronous, by id",
+       [&](const store::Bytes& data) {
+         auto answered = std::make_shared<std::promise<WriteEvidence>>();
+         auto answer = answered->get_future();
+         objects.write(*hold, store::object_id(data), data, durable_within(call_deadline), pair.a.context().time().executor(),
+                       [answered](WriteEvidence evidence) { answered->set_value(std::move(evidence)); });
+         return answer.get();
+       }},
+  };
+  uint64_t n = 200;
+  for (const auto& [name, write] : forms) {
+    SCOPED_TRACE(name);
+    const auto data = test::numbered(n++);
+    const auto id = store::object_id(data);
+    EXPECT_EQ(write(data).holders(), 2u);
+    EXPECT_TRUE(pair.a.dagda_node().holds().held(id));
+    for (auto* node : {&pair.a, &pair.b}) EXPECT_EQ(node->claims().named_claims(RetentionClass::data, id), claimed_for(*hold)) << node->name();
+  }
+  EXPECT_EQ(hold->claim().space, pair.space);
+  hold.reset();
+  pair.b.stop();
+  pair.a.stop();
+}
+
+// One number for all the puts of a hold, and another for the next hold's.
+TEST(NodeHeldPuts, TheNumberIsTheHoldsOwn) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  const auto write = [&](heads::OperationHold& hold, uint64_t n) {
+    const auto data = test::numbered(n);
+    EXPECT_TRUE(a.api().objects().write(hold, store::object_id(data), std::span<const uint8_t>(data), durable_within(call_deadline)).met);
+    return a.claims().named_claims(RetentionClass::data, store::object_id(data));
+  };
+  auto first = hold_on(a, space);
+  auto second = hold_on(a, space);
+  ASSERT_TRUE(first && second);
+  const auto one = write(*first, 210);
+  EXPECT_EQ(write(*first, 211), one);
+  const auto other = write(*second, 212);
+  ASSERT_EQ(one.size(), 1u);
+  ASSERT_EQ(other.size(), 1u);
+  EXPECT_EQ(other.front().author, one.front().author);
+  EXPECT_NE(other.front().claimed, one.front().claimed);
+  first.reset();
+  second.reset();
+  a.stop();
+}
+
+// CONTROL objects put here under a hold and offered to a peer under it are claimed on both.
+TEST(NodeHeldPuts, AControlPutAndItsOfferAreClaimed) {
+  Pair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  auto hold = hold_on(pair.a, pair.space);
+  ASSERT_TRUE(hold);
+  auto& control = pair.a.api().control();
+  const auto data = test::numbered(220);
+  const auto id = store::object_id(data);
+  const auto put = control.put(*hold, id, data, call_deadline);
+  EXPECT_TRUE(put.held) << put.why;
+  EXPECT_TRUE(pair.a.dagda_node().holds().held(id));
+  EXPECT_EQ(pair.a.claims().named_claims(RetentionClass::control, id), claimed_for(*hold));
+  const auto offered = control.offer(*hold, {id}, call_deadline);
+  EXPECT_EQ(offered.held_by, 2u);
+  EXPECT_TRUE(offered.why.empty()) << offered.why;
+  EXPECT_EQ(pair.b.claims().named_claims(RetentionClass::control, id), claimed_for(*hold));
+  hold.reset();
+  pair.b.stop();
+  pair.a.stop();
+}
+
+// This node has seen the number closed: the CONTROL put says so by name and stores nothing.
+TEST(NodeHeldPuts, AControlPutUnderAClosedNumberSaysSo) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  auto hold = hold_on(a, space);
+  ASSERT_TRUE(hold);
+  const auto data = test::numbered(230);
+  const auto id = store::object_id(data);
+  const auto claim = hold->claim();
+  ASSERT_TRUE(a.claims().retain_named(RetentionClass::control, {{claim.claim(), {id}}}).empty());
+  contract::SpaceMark mark;
+  mark.space = claim.space;
+  mark.closed_puts[claim.author] = claim.number;
+  ASSERT_EQ(a.claims().release_named(RetentionClass::control, {id}, mark), 1u);
+  const auto put = a.api().control().put(*hold, id, data, call_deadline);
+  EXPECT_FALSE(put.held);
+  EXPECT_TRUE(put.put_closed);
+  EXPECT_FALSE(put.why.empty());
+  EXPECT_FALSE(a.control().has(id));
+  hold.reset();
+  a.stop();
+}
+
+// Where no number can be given nothing leaves this node or is stored on it, and the answer says why.
+TEST(NodeHeldPuts, WithNoNumberNothingIsSent) {
+  Pair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  auto hold = hold_opening(pair.a, pair.space, []() -> std::unique_ptr<heads::OpenPut> { throw std::runtime_error("the state device is gone"); });
+  ASSERT_TRUE(hold);
+  const auto data = test::numbered(240);
+  const auto id = store::object_id(data);
+  const auto wrote = pair.a.api().objects().write(*hold, std::span<const uint8_t>(data), durable_within(call_deadline), call_deadline);
+  EXPECT_TRUE(wrote.lost);
+  EXPECT_FALSE(wrote.met);
+  EXPECT_EQ(wrote.id, id);
+  EXPECT_EQ(wrote.replicas.size(), 1u);
+  if (!wrote.replicas.empty()) {
+    EXPECT_EQ(wrote.replicas.front().node, pair.a.id());
+    EXPECT_EQ(wrote.replicas.front().state, store::ReplicaState::refused);
+    EXPECT_NE(wrote.replicas.front().why.find("the state device is gone"), std::string::npos) << wrote.replicas.front().why;
+  }
+  const auto put = pair.a.api().control().put(*hold, id, data, call_deadline);
+  EXPECT_FALSE(put.held);
+  EXPECT_FALSE(put.put_closed);
+  EXPECT_NE(put.why.find("the state device is gone"), std::string::npos) << put.why;
+  for (auto* node : {&pair.a, &pair.b}) {
+    EXPECT_FALSE(node->data().has(id)) << node->name();
+    EXPECT_FALSE(node->control().has(id)) << node->name();
+  }
+
+  const auto known = control_object(pair.a, 241);
+  const auto offered = pair.a.api().control().offer(*hold, {known}, call_deadline);
+  EXPECT_EQ(offered.held_by, 0u);
+  EXPECT_NE(offered.why.find("the state device is gone"), std::string::npos) << offered.why;
+  EXPECT_FALSE(pair.b.control().has(known));
+  hold.reset();
+  pair.b.stop();
+  pair.a.stop();
+}
+
+// Taking the number is inside the caller's deadline: with none of it left, nothing is sent.
+TEST(NodeHeldPuts, ANumberThatTookTheWholeDeadlineSendsNothing) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  auto numbers = std::make_shared<heads::PutNumbers>();
+  auto hold = hold_opening(a, space, [&a, numbers] {
+    const auto& time = a.context().time();
+    const auto began = time.now();
+    while (time.now() - began < 20ms) std::this_thread::yield();
+    const heads::PutNumber put{a.id(), 1};
+    numbers->open(put);
+    return std::make_unique<heads::OpenPut>(numbers, put);
+  });
+  ASSERT_TRUE(hold);
+  const auto data = test::numbered(250);
+  const auto id = store::object_id(data);
+  const auto wrote = a.api().objects().write(*hold, id, std::span<const uint8_t>(data), durable_within(10ms));
+  EXPECT_TRUE(wrote.lost);
+  EXPECT_EQ(wrote.replicas.size(), 1u);
+  if (!wrote.replicas.empty()) EXPECT_NE(wrote.replicas.front().why.find("deadline"), std::string::npos) << wrote.replicas.front().why;
+  EXPECT_FALSE(a.data().has(id));
+  hold.reset();
+  a.stop();
+}
+
+// The hold is the claim: a caller that names one of its own as well has made a mistake.
+TEST(NodeHeldPuts, AClaimBesideAHoldIsRefused) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  auto hold = hold_on(a, space);
+  ASSERT_TRUE(hold);
+  const auto data = test::numbered(260);
+  auto options = durable_within(call_deadline);
+  options.claim.emplace();
+  options.claim->number = 1;
+  EXPECT_THROW((void)a.api().objects().write(*hold, store::object_id(data), std::span<const uint8_t>(data), options), std::invalid_argument);
+  EXPECT_THROW((void)a.api().objects().write(*hold, std::span<const uint8_t>(data), options, call_deadline), std::invalid_argument);
+  EXPECT_FALSE(a.data().has(store::object_id(data)));
+  hold.reset();
+  a.stop();
+}
+
+// A host puts several objects of one commit at once, under one hold: all are held, and all go with it.
+TEST(NodeHeldPuts, SeveralThreadsAddToOneHold) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  auto hold = hold_on(a, space);
+  ASSERT_TRUE(hold);
+  const auto before = a.dagda_node().holds().size();
+  constexpr uint64_t threads = 4;
+  constexpr uint64_t each = 2000;
+  std::vector<std::vector<store::ObjectId>> ids(threads);
+  for (uint64_t t = 0; t < threads; ++t)
+    for (uint64_t n = 0; n < each; ++n) ids[t].push_back(store::object_id(test::numbered(10000 + t * each + n)));
+  {
+    std::vector<std::jthread> adding;
+    for (const auto& mine : ids)
+      adding.emplace_back([&hold, &mine] {
+        for (const auto& id : mine) EXPECT_TRUE(hold->add({&id, 1}).empty());
+      });
+  }
+  EXPECT_EQ(a.dagda_node().holds().size(), before + threads * each);
+  hold.reset();
+  EXPECT_EQ(a.dagda_node().holds().size(), 0u);
+  a.stop();
+}
 
 // A value names no writer, so a peer's author is proven by that peer's own answer: what the peer
 // replaced goes here too, and what it still names stays.
