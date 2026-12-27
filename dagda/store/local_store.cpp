@@ -1534,6 +1534,14 @@ bool LocalStore::touch(const ObjectId& id) {
   return true;
 }
 
+std::vector<ObjectId> LocalStore::renew(std::span<const ObjectId> ids) {
+  std::vector<ObjectId> absent;
+  for (const auto& id : ids)
+    if (!has(id)) absent.push_back(id);
+  std::sort(absent.begin(), absent.end());
+  return absent;
+}
+
 bool LocalStore::older_than(const ObjectId& id, std::chrono::milliseconds age) const {
   ObjectLock object_guard(_object_locks.mutex(id));
   {

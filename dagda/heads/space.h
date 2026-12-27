@@ -282,6 +282,17 @@ class DAGDA_EXPORT ClaimBarrier {
   virtual std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const Dot& dot) = 0;
   /// Claims here; false when the claim did not hold.
   virtual bool retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) = 0;
+  /// Makes each of these CONTROL objects held here young, durably, and returns, sorted, those not here.
+  /// Throws std::runtime_error when one here cannot be. None is missing here.
+  virtual std::vector<ObjectId> renew_control_here(const std::vector<ObjectId>& ids) {
+    (void)ids;
+    return {};
+  }
+  /// The same for DATA objects; one that cannot be made young is answered as not here. None is missing here.
+  virtual std::vector<ObjectId> renew_data_here(const std::vector<ObjectId>& ids) {
+    (void)ids;
+    return {};
+  }
   /// A commit's claims on this node stand: what a claim's waiters wake on. Does nothing here.
   virtual void claimed() {}
   /// Records, durably before it returns, that every other member is owed the claims just made here under

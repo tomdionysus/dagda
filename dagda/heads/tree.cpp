@@ -772,6 +772,14 @@ std::optional<std::string> TreeShape::first_unsaid(const std::optional<ObjectId>
   return std::nullopt;
 }
 
+TreeChanges TreeShape::changes(const std::optional<ObjectId>& before, const ObjectId& after, const TreeNodeStore& store, const TreePause& pause) const {
+  TreeChanges out;
+  collect_changes(before, after, store, out.nodes, pause);
+  std::sort(out.nodes.begin(), out.nodes.end());
+  out.nodes.erase(std::unique(out.nodes.begin(), out.nodes.end()), out.nodes.end());
+  return out;
+}
+
 void TreeShape::require_same_control(const std::string& key, std::span<const uint8_t> value, const std::vector<ObjectId>& children,
                                      std::vector<ObjectId> said) const {
   Reader reader(value);

@@ -399,6 +399,10 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   /// be durable. Waits on the device under the object's lock, and first on the
   /// start-up scan.
   bool touch(const ObjectId&);
+  /// Marks each of `ids` used now, as touch() does, and returns once every mark is as durable as a put's.
+  /// Returns, sorted, those not here. Throws std::runtime_error when one here cannot be marked; those
+  /// before it may be. Waits on the device under each object's lock in turn, then for the marks' barrier.
+  std::vector<ObjectId> renew(std::span<const ObjectId> ids);
   /// Whether the object is held as a pack record rather than a loose file.
   bool is_packed(const ObjectId&) const;
   /// Rewrites the pack with the most dead bytes, if any. False if it could

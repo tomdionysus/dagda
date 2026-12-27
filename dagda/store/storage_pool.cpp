@@ -766,6 +766,14 @@ bool StoragePool::put_sealed(const ObjectId& id, const LocalStore::SealedObject&
   return false;
 }
 
+std::vector<ObjectId> StoragePool::renew(std::span<const ObjectId> ids) {
+  std::vector<ObjectId> absent;
+  for (const auto& id : ids)
+    if (!has(id)) absent.push_back(id);
+  std::sort(absent.begin(), absent.end());
+  return absent;
+}
+
 std::optional<LocalStore::SealedObject> StoragePool::get_sealed(const ObjectId& id) const {
   for (const auto& backend : ranked(id)) {
     std::shared_ptr<LocalStore> store;

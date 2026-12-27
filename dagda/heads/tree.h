@@ -339,6 +339,17 @@ struct DAGDA_EXPORT TreeScanStep {
 // untouched.
 using TreePause = std::function<void()>;
 
+// What a tree brings beside the one before it, each list sorted and unique.
+struct DAGDA_EXPORT TreeChanges {
+  // The tree's own nodes: those the tree before does not share, and every child sequence and spill of a
+  // record that differs, whole, though the record before it named some of the same.
+  std::vector<ObjectId> nodes;
+  // What the records that differ name, wherever each says it: in its leaf, its child sequence or its spill.
+  std::vector<ObjectId> data;
+  std::vector<ObjectId> control;
+  bool operator==(const TreeChanges&) const = default;
+};
+
 // The part of a tree that does not depend on the type of its values. Every read
 // is safe from any thread if the store's are; the store's waits are the
 // operation's. A node that cannot be read throws DecodeError unless an operation
@@ -375,6 +386,12 @@ class DAGDA_EXPORT TreeShape {
   // direction. No `before` means everything is new.
   void collect_changes(const std::optional<ObjectId>& before, const ObjectId& after, const TreeNodeStore& store, std::vector<ObjectId>& out,
                        const TreePause& pause = {}) const;
+
+  // Everything the keys that changed hold: what a member counted for `after` answers for. A record
+  // standing as it is in both trees brings nothing, wherever its leaf now lies. Reads no child sequence
+  // of a record in `before` alone. Where `before` cannot be read every record of a changed leaf counts as
+  // changed, the safe direction. No `before` means everything.
+  TreeChanges changes(const std::optional<ObjectId>& before, const ObjectId& after, const TreeNodeStore& store, const TreePause& pause = {}) const;
 
   // The first key, in key order, whose value does not say all it references
   // (TreeRecordShape::says_all); none when every value does. With `before`, only what `after`
