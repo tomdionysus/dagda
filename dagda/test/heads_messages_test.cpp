@@ -257,6 +257,14 @@ TEST(HeadsWire, EveryPayloadIsTheFormsKnownAnswer) {
                                                           "00000050" +
                                                           hex(acceptance_bytes)));
 
+  // An acceptance offered to a peer: the certificate, u32-prefixed, then the numbers its commit closes as a clock.
+  const auto accept_bytes = bytes_of("00000050" + hex(acceptance_bytes) + "00000001" + repeated("01", 16) + "0000000000000007");
+  EXPECT_EQ(message::encode_accept({acceptance, {{low, 7}}}), accept_bytes);
+  EXPECT_EQ(message::decode_accept(accept_bytes).acceptance.hash, acceptance.hash);
+  EXPECT_EQ(message::decode_accept(accept_bytes).acceptance.replicas, (std::vector<NodeId>{low, high}));
+  EXPECT_EQ(message::decode_accept(accept_bytes).closed_puts, (HeadClock{{low, 7}}));
+  EXPECT_EQ(message::encode_accept({acceptance, {}}), bytes_of("00000050" + hex(acceptance_bytes) + "00000000"));
+
   // A record: u64 generation, previous, hash, then the payload as a blob.
   const auto payload = Bytes{0x41, 0x42};
   auto record = test::make_record(3, filled(0xEE), payload);
@@ -317,6 +325,12 @@ TEST(HeadsWire, NoFormTakesATrailingByteAndAnIdIsOnlyAnId) {
                DecodeError)
       << "a number of 0 closes nothing, and an author with nothing closed has no entry";
   EXPECT_THROW((void)message::decode_authors(bytes_of("000000000000000000ffffffff")), DecodeError) << "more heads counted than sent";
+
+  const Acceptance certificate{7, filled(0xDD), 1, {NodeId{{1}}}};
+  const auto accept = message::encode_accept({certificate, {}});
+  EXPECT_THROW((void)message::decode_accept(trailing(accept)), DecodeError);
+  EXPECT_THROW((void)message::decode_accept(encode_acceptance(certificate)), DecodeError) << "a certificate alone";
+  EXPECT_THROW((void)message::decode_accept(std::span(accept).first(accept.size() - 4)), DecodeError) << "no closed numbers";
 
   const auto space = filled(0x99);
   const auto decode = [](std::span<const uint8_t> bytes) { return message::decode_hash(bytes); };
@@ -631,8 +645,8 @@ TEST_F(HeadsWireFixture, RealHistoryCrossesTheWireAsItIs) {
       }
       const auto accepts = captured.of(types.accept_commit);
       ASSERT_FALSE(accepts.empty());
-      EXPECT_EQ(decode_acceptance(accepts.back()).hash, certificate.hash);
-      for (const auto& accept : accepts) EXPECT_EQ(encode_acceptance(decode_acceptance(accept)), accept);
+      EXPECT_EQ(message::decode_accept(accepts.back()).acceptance.hash, certificate.hash);
+      for (const auto& accept : accepts) EXPECT_EQ(message::encode_accept(message::decode_accept(accept)), accept);
 
       EXPECT_EQ(target.space().replica().committed().hash, certificate.hash);
       EXPECT_EQ(target.space().replica().committed().payload, record.payload);
@@ -900,7 +914,7 @@ TEST(HeadsExchange, ACommitOvertakesImportsAndOnePeersOrderHolds) {
   for (uint64_t generation = 2; generation <= 5; ++generation) send(types.put_history_entry, a_full_entry(generation), FrameType::speculative);
   // Give the queue its four: they wait on the first, and the accept is sent after them all.
   ASSERT_TRUE(wait_until([&] { return b.context().diagnostics().work.ordered_pending_jobs == 4; }, 5s));
-  send(types.accept_commit, encode_acceptance({9, filled(9), 1, {a.id()}}), FrameType::control);
+  send(types.accept_commit, message::encode_accept({{9, filled(9), 1, {a.id()}}, {}}), FrameType::control);
   ASSERT_TRUE(wait_until([&] { return b.context().diagnostics().work.ordered_pending_jobs == 5; }, 5s));
   first_running.open();
   for (auto& done : pending) EXPECT_TRUE(done->get_future().get().reply.has_value());
@@ -1091,8 +1105,8 @@ class AuthorAlone {
     for (const auto& peer : _a->context().nodes().active()) {
       if (peer.id != _b->id()) continue;
       auto answered = std::make_shared<std::promise<dannan::net::CallOutcome>>();
-      (void)_a->context().routes().call(peer, ExchangeOptions{}.types.accept_commit, message::with_space(encode_acceptance(*found), _id), FrameType::control,
-                                        10s, _a->context().time().executor(),
+      (void)_a->context().routes().call(peer, ExchangeOptions{}.types.accept_commit, message::with_space(message::encode_accept({*found, {}}), _id),
+                                        FrameType::control, 10s, _a->context().time().executor(),
                                         [answered](dannan::net::CallOutcome outcome) { answered->set_value(std::move(outcome)); });
       const auto outcome = answered->get_future().get();
       if (!outcome.reply) return std::nullopt;

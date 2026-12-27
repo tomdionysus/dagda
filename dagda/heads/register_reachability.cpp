@@ -412,6 +412,7 @@ void RegisterReachability::remember(const std::vector<Open>& spaces) {
         if (_known_nodes.contains(author)) kept.nodes.insert(author);
       space->replica().keep_author_proofs(kept);
     }
+    space->replica().keep_facts();
   }
 }
 

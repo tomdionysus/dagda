@@ -340,8 +340,7 @@ Record Space::maybe_reconfigure(const Record& initial) {
   proposed.generation = initial.generation + 1;
   proposed.previous = initial.hash;
   proposed.payload = _spec.codec->encode_full(changed);
-  proposed.closed_puts = initial.closed_puts;
-  proposed.hash = record_hash(proposed.generation, proposed.previous, proposed.payload, proposed.closed_puts);
+  proposed.hash = record_hash(proposed.generation, proposed.previous, proposed.payload);
   if (_services.publish_policy) {
     _services.publish_policy(proposed);
   } else {
@@ -569,10 +568,8 @@ std::unique_ptr<OpenPut> Space::open_put() {
       at = std::max(at, number);
     }
   };
-  for (const auto& head : usable_heads()) {
-    raise(standing, _spec.codec->head_fields(state_of(head)).clock);
-    raise(closed, head.closed_puts);
-  }
+  for (const auto& head : usable_heads()) raise(standing, _spec.codec->head_fields(state_of(head)).clock);
+  if (const auto facts = _replica->facts()) raise(closed, facts->closed);
   return _replica->open_put(_services.self, standing, closed);
 }
 
@@ -775,8 +772,9 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
     Record proposed;
     proposed.generation = current.generation + 1;
     proposed.previous = current.hash;
-    proposed.closed_puts = _replica->closed_puts_after(current.closed_puts, _spec.codec->head_fields(next).clock, closing ? closing() : std::nullopt);
-    proposed.hash = record_hash(proposed.generation, proposed.previous, payload, proposed.closed_puts);
+    auto closed_puts = _replica->closed_puts_after(_replica->closed_facts(current.hash).value_or(HeadClock{}), _spec.codec->head_fields(next).clock,
+                                                   closing ? closing() : std::nullopt);
+    proposed.hash = record_hash(proposed.generation, proposed.previous, payload);
     if (_costs) _costs->record_bytes_hashed.fetch_add(payload.size(), std::memory_order_relaxed);
     proposed.payload = std::move(payload);
 
@@ -806,6 +804,7 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
       const bool reached_before = reached;
       reached = true;
       // Once one of this number's proposals stands, a head that covers the number may be that one's.
+      _replica->await_closed(proposed.hash, std::move(closed_puts));
       const auto became = accept_locally(proposed, delta_payload, &out.body, stands ? nullptr : &*dot, &stands);
       if (became != Replica::Own::taken) {
         reached = reached_before || stands.has_value();

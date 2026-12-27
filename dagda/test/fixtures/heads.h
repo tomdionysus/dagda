@@ -490,16 +490,6 @@ inline Record make_record(uint64_t generation, const Hash256& previous, Bytes pa
   return record;
 }
 
-inline Record record_closing(uint64_t generation, const Hash256& previous, const NeutralHead& head, HeadClock closed_puts) {
-  Record record;
-  record.generation = generation;
-  record.previous = previous;
-  record.payload = neutral_payload(head);
-  record.hash = heads::record_hash(generation, previous, record.payload, closed_puts);
-  record.closed_puts = std::move(closed_puts);
-  return record;
-}
-
 inline Record record_after(const Record& previous, Bytes payload) { return make_record(previous.generation + 1, previous.hash, std::move(payload)); }
 
 inline NeutralHead head_with(std::initializer_list<const char*> notes, HeadClock clock = {}, uint32_t floor = 1) {

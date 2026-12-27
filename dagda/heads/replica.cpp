@@ -41,6 +41,10 @@ using dannan::net::Reader;
 using dannan::net::Writer;
 
 constexpr Magic author_proofs_magic{'D', 'G', 'A', 'P', 'R', 'F', '0', '1'};
+constexpr Magic facts_magic{'D', 'G', 'A', 'F', 'C', 'T', '0', '1'};
+
+// How many commits' closed puts wait for the commit to be accepted; past it the oldest go, and are asked for.
+constexpr size_t waiting_closed_max = 64;
 
 constexpr uint8_t journal_prepare_full = 1;
 constexpr uint8_t journal_prepare_delta = 2;
@@ -156,6 +160,7 @@ Replica::Replica(ReplicaOptions options)
       _author_chain_broken_path(options.directory / "author-chain-broken"),
       _set_aside_path(options.directory / "set-aside.meta"),
       _author_proofs_path(options.directory / "author-proofs.meta"),
+      _facts_path(options.directory / "facts.meta"),
       _recovery_path(options.directory / "recovery.required"),
       _content_key(required_key(options.content_key)),
       _local_key(required_key(options.local_key)),
@@ -167,6 +172,7 @@ Replica::Replica(ReplicaOptions options)
       _author_aad(options.aad(options.magics.author)),
       _set_aside_aad(options.aad(options.magics.set_aside)),
       _author_proofs_aad(options.aad(author_proofs_magic)),
+      _facts_aad(options.aad(facts_magic)),
       _codec(required_codec(options.codec)),
       _genesis(genesis_record(options.codec->genesis())),
       _accept_pristine_genesis_authority(options.accept_pristine_genesis_authority),
@@ -183,6 +189,7 @@ Replica::Replica(ReplicaOptions options)
   std::filesystem::create_directories(options.directory);
   settle_own_files(std::filesystem::is_empty(options.directory));
   open(std::move(options.recovery_seed));
+  load_facts();
   _opening = false;
 }
 
@@ -193,10 +200,14 @@ void Replica::settle_own_files(bool fresh) {
       [this](const NodeId& next) DANNAN_REQUIRES(_mutex) {
         // Before the directory is marked as this node's own again, so a stop between the two is found by the next open.
         drop_author_proofs();
+        drop_facts();
         follow_author_locked(next);
       });
   // A copy in which nobody has written has no author to turn.
-  if (opened == OwnFiles::Opened::copy) drop_author_proofs();
+  if (opened == OwnFiles::Opened::copy) {
+    drop_author_proofs();
+    drop_facts();
+  }
 }
 
 // Who authors here, by the record alone; nobody where there is none, or where it does not open,
@@ -398,8 +409,6 @@ std::shared_ptr<const Materialization> Replica::make_materialization(Record reco
   uint64_t bytes = sizeof(Materialization) + sizeof(Bytes) + 64;
   bytes += record.payload.size();
   bytes += _codec->resident_bytes(state);
-  // A map's entry and its links.
-  bytes += record.closed_puts.size() * (sizeof(HeadClock::value_type) + 40);
   auto fields = _codec->head_fields(state);
   return std::make_shared<const Materialization>(Materialization{std::move(record), std::move(state), std::move(fields), bytes});
 }
@@ -607,6 +616,8 @@ HeadClock Replica::own_closed_puts() {
 HeadClock Replica::closed_puts_after(const HeadClock& parent, const HeadClock& clock, const std::optional<PutNumber>& closing) {
   Lock lock(_mutex);
   auto out = parent;
+  // An author dropped from the clock is not spread again.
+  std::erase_if(out, [&](const auto& entry) { return !clock.contains(entry.first); });
   if (!read_author_locked()) return out;
   for (const auto& [author, upto] : _puts->closed(closing)) {
     if (!clock.contains(author)) continue;
@@ -720,6 +731,151 @@ void Replica::keep_author_proofs(const AuthorProofs& proofs) {
     } catch (const std::exception& kept) {
       _logger.warn(kept.what());
     }
+  }
+}
+
+bool Replica::known_here_locked(const Hash256& head) const {
+  if (_accepted_heads.contains(head)) return true;
+  if (!_history.contains(head)) return false;
+  return std::any_of(_accepted_heads.begin(), _accepted_heads.end(),
+                     [&](const auto& accepted) DANNAN_REQUIRES(_mutex) { return history_is_ancestor_locked(head, accepted.first, false); });
+}
+
+std::vector<HeadIdentity> Replica::accepted_identities_locked() const {
+  std::vector<HeadIdentity> out;
+  out.reserve(_accepted_heads.size());
+  for (const auto& [hash, value] : _accepted_heads) out.push_back({value.generation, hash});
+  return out;
+}
+
+void Replica::restate_facts_locked() {
+  if (!_facts) return;
+  const bool stand = !_accepted_heads.empty() && !_facts->beside.empty() &&
+                     std::all_of(_facts->beside.begin(), _facts->beside.end(),
+                                 [this](const HeadIdentity& head) DANNAN_REQUIRES(_mutex) { return known_here_locked(head.hash); });
+  if (stand)
+    _facts->beside = accepted_identities_locked();
+  else
+    _facts.reset();
+}
+
+void Replica::raise_facts_locked(const HeadClock& closed) {
+  if (_accepted_heads.empty()) return;
+  if (!_facts) _facts.emplace();
+  for (const auto& [author, number] : closed) {
+    auto& known = _facts->closed[author];
+    known = std::max(known, number);
+  }
+  _facts->beside = accepted_identities_locked();
+}
+
+void Replica::take_waiting_closed_locked(const Hash256& commit) {
+  const auto found = std::find_if(_waiting_closed.begin(), _waiting_closed.end(), [&](const auto& waiting) { return waiting.first == commit; });
+  if (found == _waiting_closed.end()) return;
+  const auto closed = std::move(found->second);
+  _waiting_closed.erase(found);
+  raise_facts_locked(closed);
+}
+
+std::optional<Replica::Facts> Replica::facts() const {
+  Lock lock(_mutex);
+  return _facts;
+}
+
+std::optional<HeadClock> Replica::closed_facts(const Hash256& head) const {
+  Lock lock(_mutex);
+  if (!_facts) return std::nullopt;
+  for (const auto& known : _facts->beside)
+    if (known.hash != head && !history_is_ancestor_locked(known.hash, head, false)) return std::nullopt;
+  return _facts->closed;
+}
+
+bool Replica::learn_closed(const HeadClock& closed, const std::vector<HeadIdentity>& beside) {
+  Lock lock(_mutex);
+  if (beside.empty()) return false;
+  for (const auto& head : beside)
+    if (!known_here_locked(head.hash)) return false;
+  raise_facts_locked(closed);
+  return true;
+}
+
+void Replica::await_closed(const Hash256& commit, HeadClock closed) {
+  if (closed.empty()) return;
+  Lock lock(_mutex);
+  std::erase_if(_waiting_closed, [&](const auto& waiting) { return waiting.first == commit; });
+  if (_waiting_closed.size() >= waiting_closed_max) _waiting_closed.pop_front();
+  _waiting_closed.emplace_back(commit, std::move(closed));
+}
+
+void Replica::trim_facts(const HeadClock& wanted) {
+  Lock lock(_mutex);
+  if (!_facts) return;
+  std::set<NodeId> listed;
+  for (const auto& [hash, _] : _accepted_heads) {
+    const auto head = materialized_locked(hash);
+    if (!head) return;
+    for (const auto& [author, sequence] : head->fields.clock) listed.insert(author);
+  }
+  std::erase_if(_facts->closed, [&](const auto& entry) { return !wanted.contains(entry.first) && !listed.contains(entry.first); });
+}
+
+void Replica::load_facts() {
+  Lock file(_facts_file_mutex);
+  try {
+    if (!std::filesystem::exists(_facts_path)) return;
+    const auto plaintext = open_file(*_local_key, facts_magic, _facts_aad, read_whole(_facts_path));
+    Reader reader(plaintext);
+    Facts read;
+    for (auto left = reader.u32(); left > 0; --left) {
+      const NodeId author{reader.fixed<16>()};
+      read.closed[author] = reader.u64();
+    }
+    for (auto left = reader.u32(); left > 0; --left) {
+      HeadIdentity head;
+      head.generation = reader.u64();
+      head.hash = Hash256{reader.fixed<32>()};
+      read.beside.push_back(head);
+    }
+    reader.finish();
+    _facts_kept = read;
+    Lock lock(_mutex);
+    _facts = std::move(read);
+    restate_facts_locked();
+    if (!_facts) _logger.info("the record of the puts closed speaks of heads not known here; it is learnt again");
+  } catch (const std::exception& error) {
+    // Not known holds claims back until it is learnt again; it frees nothing.
+    _logger.warn("the record of the puts closed is unreadable: " + std::string(error.what()));
+  }
+}
+
+void Replica::drop_facts() const {
+  std::error_code error;
+  const bool removed = std::filesystem::remove(_facts_path, error);
+  if (error) throw std::runtime_error("cannot remove " + _facts_path.string() + ": " + error.message());
+  if (removed) sync_directory(_facts_path, _files);
+}
+
+void Replica::keep_facts() {
+  Lock file(_facts_file_mutex);
+  const auto now = facts();
+  if (!now || now == _facts_kept) return;
+  Writer plain;
+  plain.u32(static_cast<uint32_t>(now->closed.size()));
+  for (const auto& [author, number] : now->closed) {
+    plain.fixed(author.bytes);
+    plain.u64(number);
+  }
+  plain.u32(static_cast<uint32_t>(now->beside.size()));
+  for (const auto& head : now->beside) {
+    plain.u64(head.generation);
+    plain.fixed(head.hash.bytes);
+  }
+  try {
+    replace_file(_facts_path, seal_file(*_local_key, facts_magic, _facts_aad, plain.data()));
+    _facts_kept = now;
+  } catch (const std::exception& error) {
+    // What the file held stays true beside the heads it names; the next call writes again.
+    _logger.warn("the record of the puts closed cannot be written: " + std::string(error.what()));
   }
 }
 
@@ -1028,7 +1184,6 @@ void Replica::load_history() {
         record.previous = entry.previous;
         record.hash = entry.hash;
         record.payload = entry.payload;
-        record.closed_puts = entry.closed_puts;
         if (!valid_record_counted(record)) throw DecodeError("invalid full metadata history record");
         // Not decoded: the frame and the hash bind the identity, and a head is
         // decoded and cross-checked when materialised.
@@ -1141,6 +1296,7 @@ void Replica::load_heads() {
 }
 
 void Replica::persist_heads_locked() {
+  restate_facts_locked();
   std::vector<Acceptance> values;
   values.reserve(_accepted_heads.size());
   for (const auto& [_, value] : _accepted_heads) values.push_back(value);
@@ -1422,7 +1578,6 @@ void Replica::ensure_history_root(const Record& record) {
   root.merge_parents = _codec->head_fields(decode_counted(record.payload)).merge_parents;
   root.body = HistoryEntry::Body::full;
   root.payload.assign(record.payload.begin(), record.payload.end());
-  root.closed_puts = record.closed_puts;
   append_history(root);
   (void)cache_materialization_locked(record);
 }
@@ -1441,7 +1596,6 @@ HistoryEntry Replica::history_for_current(std::span<const uint8_t> delta) {
   } else {
     entry.body = HistoryEntry::Body::full;
     entry.payload.assign(_current.payload.begin(), _current.payload.end());
-    entry.closed_puts = _current.closed_puts;
   }
   return entry;
 }
@@ -1529,7 +1683,6 @@ std::shared_ptr<const Materialization> Replica::materialized_locked(const Hash25
       working_record.previous = anchor.previous;
       working_record.hash = anchor.hash;
       working_record.payload = std::move(anchor.payload);
-      working_record.closed_puts = std::move(anchor.closed_puts);
       if (!valid_record_counted(working_record)) return {};
       working_state = decode_counted(working_record.payload);
       if (_codec->head_fields(working_state).merge_parents != anchor.merge_parents) return {};
@@ -1546,7 +1699,6 @@ std::shared_ptr<const Materialization> Replica::materialized_locked(const Hash25
       next.previous = child.previous;
       next.hash = child.hash;
       next.payload = encode_after_counted(child.payload, working_state);
-      next.closed_puts = heads::closed_puts_after(std::move(working_record.closed_puts), child.closed_puts);
       if (!valid_record_counted(next) || _codec->head_fields(working_state).merge_parents != child.merge_parents) return {};
       working_record = std::move(next);
     }
@@ -1712,7 +1864,6 @@ std::optional<HistoryEntry> Replica::full_history_record(const Hash256& hash) co
   entry.merge_parents = value->fields.merge_parents;
   entry.body = HistoryEntry::Body::full;
   entry.payload.assign(value->record.payload.begin(), value->record.payload.end());
-  entry.closed_puts = value->record.closed_puts;
   return entry;
 }
 
@@ -1784,7 +1935,6 @@ bool Replica::reanchor_history(const HistoryEntry& input) {
   record.previous = input.previous;
   record.hash = input.hash;
   record.payload = input.payload;
-  record.closed_puts = input.closed_puts;
   if (!valid_record_counted(record)) return false;
   State state;
   try {
@@ -1872,12 +2022,10 @@ bool Replica::import_history(const HistoryEntry& input) {
     State state;
     if (entry.body == HistoryEntry::Body::full) {
       record.payload = entry.payload;
-      record.closed_puts = entry.closed_puts;
       state = decode_counted(record.payload);
     } else {
       state = apply_delta(parent->state, entry.payload);
       record.payload = encode_after_counted(entry.payload, state);
-      record.closed_puts = heads::closed_puts_after(parent->record.closed_puts, entry.closed_puts);
     }
     if (!valid_record_counted(record) || _codec->head_fields(state).merge_parents != entry.merge_parents) return false;
     candidate = make_materialization(std::move(record), std::move(state));
@@ -1938,15 +2086,12 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
   }
 
   const auto base = !encoded_delta.empty() && entry.previous_known ? materialized(entry.previous) : nullptr;
-  if (base) entry.closed_puts = closed_puts_change(base->record.closed_puts, record.closed_puts);
-  // A change of more authors than an entry may name goes as a whole body.
-  if (base && entry.closed_puts.size() <= clock_authors_max) {
+  if (base) {
     entry.body = HistoryEntry::Body::delta;
     entry.payload.assign(encoded_delta.begin(), encoded_delta.end());
   } else {
     entry.body = HistoryEntry::Body::full;
     entry.payload.assign(record.payload.begin(), record.payload.end());
-    entry.closed_puts = record.closed_puts;
   }
 
   std::shared_ptr<const Materialization> reconstructed;
@@ -1966,7 +2111,6 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
       value.previous = entry.previous;
       value.hash = entry.hash;
       value.payload = encode_after_counted(entry.payload, state);
-      value.closed_puts = heads::closed_puts_after(parent->record.closed_puts, entry.closed_puts);
       reconstructed = make_materialization(std::move(value), std::move(state));
     }
   } catch (const MaintenanceStopping&) {
@@ -1975,7 +2119,7 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
     return false;
   }
   if (!reconstructed || reconstructed->record.generation != record.generation || reconstructed->record.previous != record.previous ||
-      reconstructed->record.hash != record.hash || reconstructed->record.payload != record.payload || reconstructed->record.closed_puts != record.closed_puts) {
+      reconstructed->record.hash != record.hash || reconstructed->record.payload != record.payload) {
     // The caller falls back to a whole body; this log is the delta's only trace.
     if (entry.body == HistoryEntry::Body::delta)
       _logger.debug("metadata delta body rejected generation=" + std::to_string(record.generation) + " reason=" +
@@ -2029,8 +2173,10 @@ Replica::Own Replica::accept(const Acceptance& input, const Dot* own, bool* head
   {
     Lock lock(_mutex);
     if (const auto found = _accepted_heads.find(value.hash);
-        found != _accepted_heads.end() && found->second.generation == value.generation && certificate_adds_nothing(found->second, value))
+        found != _accepted_heads.end() && found->second.generation == value.generation && certificate_adds_nothing(found->second, value)) {
+      take_waiting_closed_locked(value.hash);
       return Own::taken;
+    }
   }
 
   // Warm the cache off the lock so the locked validation below hits it.
@@ -2139,6 +2285,8 @@ Replica::Own Replica::accept(const Acceptance& input, const Dot* own, bool* head
         }
       }
     }
+    // Behind by its clock alone, the commit is not shown to be in any head here.
+    if (incoming == Behind::by_history || _accepted_heads.contains(value.hash)) take_waiting_closed_locked(value.hash);
   }
   if (pending_checkpoint) persist_checkpoint(*pending_checkpoint);
   return Own::taken;
@@ -2320,7 +2468,6 @@ std::shared_ptr<const Materialization> Replica::materialized(const Hash256& hash
       working_record.previous = anchor.previous;
       working_record.hash = anchor.hash;
       working_record.payload = std::move(anchor.payload);
-      working_record.closed_puts = std::move(anchor.closed_puts);
       if (!valid_record_counted(working_record)) return {};
       working_state = decode_counted(working_record.payload);
       if (_codec->head_fields(working_state).merge_parents != anchor.merge_parents) return {};
@@ -2337,7 +2484,6 @@ std::shared_ptr<const Materialization> Replica::materialized(const Hash256& hash
       record.previous = child.previous;
       record.hash = child.hash;
       record.payload = encode_after_counted(child.payload, working_state);
-      record.closed_puts = heads::closed_puts_after(std::move(working_record.closed_puts), child.closed_puts);
       if (!valid_record_counted(record) || _codec->head_fields(working_state).merge_parents != child.merge_parents) return {};
       working_record = std::move(record);
     }
@@ -2442,7 +2588,6 @@ bool Replica::compact_history_if_safe(size_t record_threshold, uint64_t byte_thr
   root.merge_parents = _codec->head_fields(decode_counted(_committed.payload)).merge_parents;
   root.body = HistoryEntry::Body::full;
   root.payload.assign(_committed.payload.begin(), _committed.payload.end());
-  root.closed_puts = _committed.closed_puts;
 
   auto file = encode_history_frame(root);
   std::map<Hash256, HistoryIndexEntry> history;
@@ -2456,7 +2601,6 @@ bool Replica::compact_history_if_safe(size_t record_threshold, uint64_t byte_thr
     entry.merge_parents = old.merge_parents;
     entry.body = HistoryEntry::Body::full;
     entry.payload.assign(value->record.payload.begin(), value->record.payload.end());
-    entry.closed_puts = value->record.closed_puts;
     const auto frame = encode_history_frame(entry);
     auto index = index_history_entry(entry, file.size(), frame.size());
     index.stored_at = old.stored_at;

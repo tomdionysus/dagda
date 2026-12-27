@@ -632,71 +632,72 @@ TEST(MigrateHeads, WhatDagdaWroteGoesBackWithTheRest) {
   EXPECT_EQ(opened.history_records, 14u);
 }
 
-// Layout v18 has no place for a put number, nor for the puts a head says are closed: Macha would not open an author file
-// that goes on past what it knows, and would read such a record as damaged.
+// Layout v18 has no place for a put number: Macha would not open an author file that goes on past what it knows.
 TEST(MigrateHeads, PutNumbersAreRefusedByNameGoingBackBeforeAnyWrite) {
-  const auto closing = [](const heads::Record& head) {
-    auto record = test::record_after(head, Bytes(head.payload.begin(), head.payload.end()));
-    record.closed_puts = {{test::author(1), 7}};
-    record.hash = heads::record_hash(record.generation, record.previous, record.payload, record.closed_puts);
-    return record;
-  };
-  const auto refused = [](const std::string& where, const std::function<void(HeadsBed&, heads::Replica&)>& change) {
-    SCOPED_TRACE(where);
-    HeadsBed bed;
-    bed.write_metadata(every_kind(*bed.domain_key));
-    // The mark would have the put leave the author it finds.
-    std::filesystem::remove(bed.v18_dir() / "author-chain-broken");
-    (void)bed.forward();
-    {
-      heads::Replica replica(macha_options(bed.v19_dir(), true, bed, std::make_shared<macha::OpaqueCodec>()));
-      change(bed, replica);
-    }
-    const auto digest = bed.digest();
-    try {
-      (void)bed.back();
-      ADD_FAILURE() << "not refused";
-    } catch (const MigrationRefused& error) {
-      const std::string said = error.what();
-      EXPECT_NE(said.find(where), std::string::npos) << said;
-      EXPECT_NE(said.find("layout v18 has no place for"), std::string::npos) << said;
-    }
-    EXPECT_EQ(bed.digest(), digest);
-  };
-  refused("author.meta", [](HeadsBed& bed, heads::Replica& replica) { ASSERT_NE(replica.open_put(bed.node, {}, {}), nullptr); });
-  refused("history.log", [&](HeadsBed&, heads::Replica& replica) { test::commit_record(replica, closing(replica.committed())); });
-  refused("the cache seed", [&](HeadsBed& bed, heads::Replica& replica) {
-    macha::write_file(bed.v19_seed(), heads::seal_file(*bed.domain_key, mm::seed_magic, v19_seed_aad(machas_space(), mm::seed_magic),
-                                                       heads::encode_record(closing(replica.committed()))));
-  });
-}
-
-// What a head says of closed puts is part of its hash, so the written-down form of it says both.
-TEST(MigrateHeads, AHeadsClosedPutsAreWrittenDown) {
   HeadsBed bed;
-  bed.write_metadata(macha::read_checked_in("state-scratch"));
+  bed.write_metadata(every_kind(*bed.domain_key));
+  // The mark would have the put leave the author it finds.
+  std::filesystem::remove(bed.v18_dir() / "author-chain-broken");
   (void)bed.forward();
   {
     heads::Replica replica(macha_options(bed.v19_dir(), true, bed, std::make_shared<macha::OpaqueCodec>()));
-    const auto head = replica.committed();
-    auto record = test::record_after(head, Bytes(head.payload.begin(), head.payload.end()));
-    record.closed_puts = {{test::author(1), 7}};
-    record.hash = heads::record_hash(record.generation, record.previous, record.payload, record.closed_puts);
-    test::commit_record(replica, record);
+    ASSERT_NE(replica.open_put(bed.node, {}, {}), nullptr);
   }
+  const auto digest = bed.digest();
+  try {
+    (void)bed.back();
+    ADD_FAILURE() << "not refused";
+  } catch (const MigrationRefused& error) {
+    const std::string said = error.what();
+    EXPECT_NE(said.find("author.meta"), std::string::npos) << said;
+    EXPECT_NE(said.find("layout v18 has no place for"), std::string::npos) << said;
+  }
+  EXPECT_EQ(bed.digest(), digest);
+}
+
+// What a head closes is beside it in a file of its own, so a head whose commit closed puts goes back as any other does. The
+// file goes with it, unread there, and is as it was on coming forward.
+TEST(MigrateHeads, WhatAHeadClosesGoesBackBesideItAndComesForward) {
+  HeadsBed bed;
+  bed.write_metadata(macha::read_checked_in("state-scratch"));
+  (void)bed.forward();
+  const heads::HeadClock closed{{test::author(1), 7}};
+  heads::Record record;
+  {
+    heads::Replica replica(macha_options(bed.v19_dir(), true, bed, std::make_shared<macha::OpaqueCodec>()));
+    const auto head = replica.committed();
+    record = test::record_after(head, Bytes(head.payload.begin(), head.payload.end()));
+    replica.await_closed(record.hash, closed);
+    test::commit_record(replica, record);
+    replica.keep_facts();
+  }
+  const auto file = macha::read_file(bed.v19_dir() / "facts.meta");
   MetadataManifestInput input;
   input.state = bed.state;
   input.cache = bed.cache;
   input.domain_key = bed.file_key();
   input.node_local_key = bed.local_key();
-  const auto closed = "closed puts " + dannan::identity::to_string(test::author(1)) + " 7";
-  size_t said = 0;
-  metadata_manifest_reader()->read(input, [&](const MetadataFact& fact) {
-    const std::string text(fact.value.begin(), fact.value.end());
-    EXPECT_EQ(text.find("does not recompute"), std::string::npos) << fact.name << ": " << text;
-    if (fact.kind == "history" && text.find(closed) != std::string::npos) ++said;
-  });
-  EXPECT_EQ(said, 1u);
+  const auto listed = [&] {
+    std::vector<std::string> found;
+    metadata_manifest_reader()->read(input, [&](const MetadataFact& fact) {
+      const std::string text(fact.value.begin(), fact.value.end());
+      EXPECT_EQ(text.find("does not recompute"), std::string::npos) << fact.name << ": " << text;
+      if (fact.name == "facts.meta") found.push_back(fact.kind + " " + text);
+    });
+    return found;
+  };
+  const auto before = listed();
+  ASSERT_EQ(before.size(), 1u);
+
+  (void)bed.back();
+  EXPECT_EQ(macha::read_file(bed.v18_dir() / "facts.meta"), file);
+  EXPECT_EQ(listed(), before);
+  EXPECT_EQ(open_replica(bed.v18_dir(), false, bed).committed, record.hash);
+
+  (void)bed.forward();
+  heads::Replica replica(macha_options(bed.v19_dir(), true, bed, std::make_shared<macha::OpaqueCodec>()));
+  EXPECT_EQ(replica.committed().hash, record.hash);
+  EXPECT_EQ(replica.closed_facts(record.hash), closed);
 }
 
 // ---- C44 ----------------------------------------------------------------------------------

@@ -97,10 +97,20 @@ DAGDA_EXPORT uint64_t decode_notice(std::span<const uint8_t> payload);
 DAGDA_EXPORT Bytes encode_identity(const HeadIdentity& identity);
 DAGDA_EXPORT HeadIdentity decode_identity(std::span<const uint8_t> payload);
 
-/// What a node says of the authors it made for a space.
+/// accept_commit: a head's certificate, and what the sender knows is closed beside that head.
+struct AcceptedCommit {
+  Acceptance acceptance;  ///< The head's certificate, as record.h writes it.
+  HeadClock closed_puts;  ///< Per author, the number up to which its puts are closed beside the head; none where not known.
+};
+/// The certificate's length as a u32 and its bytes, then the numbers as a clock.
+DAGDA_EXPORT Bytes encode_accept(const AcceptedCommit& accepted);
+/// Throws DecodeError for anything else, a form cut short or trailed included.
+DAGDA_EXPORT AcceptedCommit decode_accept(std::span<const uint8_t> payload);
+
+/// What a node says of the authors it made for a space, and of the puts closed in it.
 struct AuthorsReply {
   Replica::OwnAuthors authors;      ///< Whose they are.
-  HeadClock closed_puts;            ///< Per author that closed any, the number up to which its puts are closed.
+  HeadClock closed_puts;            ///< Per author, its own or another it knows of, the number up to which its puts are closed.
   std::vector<HeadIdentity> heads;  ///< Every head it had accepted, those set aside too, read after the numbers.
 };
 /// authors_reply: the node's own authors, a count and each, then whether a node id follows and that id; the closed

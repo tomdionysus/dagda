@@ -1874,9 +1874,9 @@ TEST(HeadsMessages, ARefusedScopeStoresNothingAndSaysWhy) {
     if (record.id == b.id()) peer = record;
   const auto& numbers = a.options().exchange.types;
   const heads::Acceptance certificate{head.generation, head.hash, 1, {a.id()}};
-  const auto refused = a.context().routes().call_and_wait(peer, numbers.accept_commit,
-                                                          heads::message::with_space(heads::encode_acceptance(certificate), a.api().heads().id_of(space_name)),
-                                                          dannan::sched::FrameType::control, 10s);
+  const auto refused = a.context().routes().call_and_wait(
+      peer, numbers.accept_commit, heads::message::with_space(heads::message::encode_accept({certificate, {}}), a.api().heads().id_of(space_name)),
+      dannan::sched::FrameType::control, 10s);
   ASSERT_TRUE(refused.reply.has_value()) << refused.failure;
   const auto refusal = dannan::net::refusal_of(*refused.reply);
   ASSERT_TRUE(refusal.has_value());
@@ -1916,7 +1916,7 @@ TEST(HeadsMessages, AHeadBehindByItsClockAloneIsNotAnsweredAsHeld) {
   const auto offer = [&](const heads::Record& record) {
     const auto answer = a.context().routes().call_and_wait(
         peer, a.options().exchange.types.accept_commit,
-        heads::message::with_space(heads::encode_acceptance(test::accepted_by_two(record)), a.api().heads().id_of(space_name)),
+        heads::message::with_space(heads::message::encode_accept({test::accepted_by_two(record), {}}), a.api().heads().id_of(space_name)),
         dannan::sched::FrameType::control, 10s);
     EXPECT_TRUE(answer.reply.has_value()) << answer.failure;
     if (!answer.reply) throw std::runtime_error("no reply");

@@ -33,31 +33,6 @@ void hash_u64(dannan::identity::Sha256Hasher& hash, uint64_t value) {
   hash.update(encoded);
 }
 
-bool any_zero(const HeadClock& clock) {
-  return std::any_of(clock.begin(), clock.end(), [](const auto& entry) { return entry.second == 0; });
-}
-
-/// The closed puts after a payload: nothing at all when there are none. Only a delta's may hold a 0.
-void encode_closed_puts(Writer& out, const HeadClock& closed_puts, bool delta) {
-  if (closed_puts.empty()) return;
-  if (!delta && any_zero(closed_puts)) throw std::runtime_error("a metadata record closes puts from 1 on");
-  encode_clock(out, closed_puts);
-}
-
-HeadClock decode_closed_puts(Reader& in, bool delta) {
-  HeadClock closed_puts;
-  if (in.remaining() == 0) return closed_puts;
-  const auto count = in.u32();
-  // An empty section would be a second form of the same record.
-  if (count == 0 || count > clock_authors_max) throw DecodeError("bad count of closed puts");
-  for (uint32_t i = 0; i < count; ++i) {
-    const NodeId author{in.fixed<16>()};
-    const auto number = in.u64();
-    if ((number == 0 && !delta) || !closed_puts.emplace(author, number).second) throw DecodeError("bad closed puts entry");
-  }
-  return closed_puts;
-}
-
 }  // namespace
 
 bool clock_covers(const HeadClock& clock, const Dot& dot) {
@@ -65,46 +40,17 @@ bool clock_covers(const HeadClock& clock, const Dot& dot) {
   return found != clock.end() && found->second >= dot.sequence;
 }
 
-Hash256 record_hash(uint64_t generation, const Hash256& previous, std::span<const uint8_t> payload, const HeadClock& closed_puts) {
+Hash256 record_hash(uint64_t generation, const Hash256& previous, std::span<const uint8_t> payload) {
   if (payload.size() > std::numeric_limits<uint32_t>::max()) throw std::runtime_error("encoded blob too large");
   dannan::identity::Sha256Hasher hash;
   hash_u64(hash, generation);
   hash.update(previous.bytes);
   hash_u32(hash, static_cast<uint32_t>(payload.size()));
   hash.update(payload);
-  if (!closed_puts.empty()) {
-    Writer section;
-    encode_clock(section, closed_puts);
-    hash.update(section.take());
-  }
   return hash.finish();
 }
 
-HeadClock closed_puts_change(const HeadClock& before, const HeadClock& now) {
-  HeadClock change;
-  for (const auto& [author, number] : now) {
-    const auto found = before.find(author);
-    if (found == before.end() || found->second != number) change.emplace(author, number);
-  }
-  for (const auto& [author, _] : before)
-    if (!now.contains(author)) change.emplace(author, 0);
-  return change;
-}
-
-HeadClock closed_puts_after(HeadClock before, const HeadClock& change) {
-  for (const auto& [author, number] : change) {
-    if (number == 0)
-      before.erase(author);
-    else
-      before[author] = number;
-  }
-  return before;
-}
-
-bool valid_record(const Record& record) {
-  if (record.generation == 0 || record.closed_puts.size() > clock_authors_max || any_zero(record.closed_puts)) return false;
-  return record_hash(record.generation, record.previous, record.payload, record.closed_puts) == record.hash;
-}
+bool valid_record(const Record& record) { return record.generation != 0 && record_hash(record.generation, record.previous, record.payload) == record.hash; }
 
 Record genesis_record(std::span<const uint8_t> payload) {
   Record record;
@@ -120,7 +66,6 @@ Bytes encode_record(const Record& record) {
   writer.fixed(record.previous.bytes);
   writer.fixed(record.hash.bytes);
   writer.bytes(record.payload);
-  encode_closed_puts(writer, record.closed_puts, false);
   return writer.take();
 }
 
@@ -131,7 +76,6 @@ Record decode_record(std::span<const uint8_t> bytes) {
   record.previous.bytes = reader.fixed<32>();
   record.hash.bytes = reader.fixed<32>();
   record.payload = reader.bytes();
-  record.closed_puts = decode_closed_puts(reader, false);
   reader.finish();
   if (!valid_record(record)) throw DecodeError("bad metadata hash");
   return record;
@@ -222,7 +166,6 @@ Bytes encode_history_entry(const HistoryEntry& entry) {
   writer.u32(static_cast<uint32_t>(entry.merge_parents.size()));
   for (const auto& parent : entry.merge_parents) writer.fixed(parent.bytes);
   writer.bytes(entry.payload);
-  encode_closed_puts(writer, entry.closed_puts, entry.body == HistoryEntry::Body::delta);
   return writer.take();
 }
 
@@ -246,7 +189,6 @@ HistoryEntry decode_history_entry(std::span<const uint8_t> bytes) {
     entry.merge_parents.push_back(parent);
   }
   entry.payload = reader.bytes();
-  entry.closed_puts = decode_closed_puts(reader, entry.body == HistoryEntry::Body::delta);
   reader.finish();
   if (entry.generation == 0 || entry.hash == Hash256{}) throw DecodeError("bad metadata history identity");
   if (entry.generation <= 1 && entry.previous_known) throw DecodeError("genesis metadata history has a predecessor");

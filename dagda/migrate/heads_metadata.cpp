@@ -153,30 +153,8 @@ struct Forms {
   Bytes seed_aad(const Magic& magic) const { return v19 ? v19_seed_aad(space, magic) : v18_aad(magic); }
 };
 
-// What a head says of closed puts, as text; nothing where it says nothing.
-std::string closed_puts_text(const heads::HeadClock& closed_puts) {
-  std::string out;
-  for (const auto& [author, number] : closed_puts)
-    out += (out.empty() ? " closed puts " : ", ") + dannan::identity::to_string(author) + " " + std::to_string(number);
-  return out;
-}
-
-// Whether a file's plaintext holds put numbers, which came after layout v18. One that does not decode holds none this
-// tool can name, and is carried as it is.
-bool entry_closes_puts(const Bytes& plaintext) {
-  try {
-    return !heads::decode_history_entry(plaintext).closed_puts.empty();
-  } catch (const std::exception&) {
-    return false;
-  }
-}
-bool record_closes_puts(const Bytes& plaintext) {
-  try {
-    return !heads::decode_record(plaintext).closed_puts.empty();
-  } catch (const std::exception&) {
-    return false;
-  }
-}
+// Whether an author file's plaintext holds put numbers, which came after layout v18. One that does not decode holds none
+// this tool can name, and is carried as it is.
 bool author_gave_puts(const Bytes& plaintext) {
   try {
     dannan::net::Reader reader(plaintext);
@@ -290,12 +268,10 @@ void HeadsPass::classify_frames(FramesPlan& plan) {
   plan.size = std::filesystem::file_size(plan.path);
   if (plan.size) _sealed_content = true;
   const std::vector<Bytes> aads{_from->aad(plan.magic), _to->aad(plan.magic)};
-  walk_frames(plan.path, _domain_key, aads, [&](const FrameSpan& span, const Bytes* plaintext) {
+  walk_frames(plan.path, _domain_key, aads, [&](const FrameSpan& span, const Bytes*) {
     switch (span.kind) {
       case FrameSpan::Kind::frame:
         ++(span.opened_by == 0 ? plan.from : plan.to);
-        if (_options.reverse && _newer.empty() && plaintext && entry_closes_puts(*plaintext))
-          _newer = plan.path.string() + " holds a head that says which puts are closed";
         break;
       case FrameSpan::Kind::damaged:
         ++plan.damaged;
@@ -326,11 +302,8 @@ void HeadsPass::classify_sealed(SealedPlan& plan) {
   const auto& to_key = content ? *_to->content : *_to->standing;
   if (const auto plaintext = try_open(from_key, plan.magic, _from->aad(plan.magic), bytes)) {
     plan.form = Form::from;
-    if (_options.reverse && _newer.empty()) {
-      if (content && record_closes_puts(*plaintext)) _newer = plan.path.string() + " holds a head that says which puts are closed";
-      if (plan.magic == macha_metadata::author_magic && author_gave_puts(*plaintext))
-        _newer = plan.path.string() + " holds the numbers this node gave its puts";
-    }
+    if (_options.reverse && _newer.empty() && plan.magic == macha_metadata::author_magic && author_gave_puts(*plaintext))
+      _newer = plan.path.string() + " holds the numbers this node gave its puts";
   } else if (try_open(to_key, plan.magic, _to->aad(plan.magic), bytes)) {
     plan.form = Form::to;
   } else {
@@ -357,10 +330,8 @@ void HeadsPass::classify_seed() {
   const auto form_of = [&](const std::filesystem::path& path, const Forms& forms) {
     if (path.empty() || !std::filesystem::exists(path, ec)) return Form::absent;
     const auto bytes = read_file(path);
-    if (const auto plaintext = try_open(*forms.content, macha_metadata::seed_magic, forms.seed_aad(macha_metadata::seed_magic), bytes)) {
+    if (try_open(*forms.content, macha_metadata::seed_magic, forms.seed_aad(macha_metadata::seed_magic), bytes)) {
       _proved = true;
-      if (_options.reverse && _newer.empty() && record_closes_puts(*plaintext))
-        _newer = "the cache seed " + path.string() + " holds a head that says which puts are closed";
       return Form::from;
     }
     return Form::neither;
@@ -670,10 +641,10 @@ void read_frames(const std::string& kind, const std::filesystem::path& path, con
       text << "generation " << entry.generation << " hash " << hash_text(entry.hash) << " previous " << hash_text(entry.previous) << " known "
            << (entry.previous_known ? 1 : 0) << " body " << (entry.body == heads::HistoryEntry::Body::full ? "full" : "delta") << " parents";
       for (const auto& parent : entry.merge_parents) text << " " << hash_text(parent);
-      text << " payload " << digest_text(entry.payload) << closed_puts_text(entry.closed_puts) << "; ";
+      text << " payload " << digest_text(entry.payload) << "; ";
       bool indexed = false;
       if (entry.body == heads::HistoryEntry::Body::full) {
-        if (heads::record_hash(entry.generation, entry.previous, entry.payload, entry.closed_puts) == entry.hash) {
+        if (heads::record_hash(entry.generation, entry.previous, entry.payload) == entry.hash) {
           text << "its hash recomputes";
           indexed = true;
         } else {
@@ -892,7 +863,7 @@ void HeadsMetadataReader::read(const MetadataManifestInput& input, const std::fu
           const auto record = heads::decode_record(*plain);
           facts.push_back(fact("checkpoint", checkpoint_name,
                                "generation " + std::to_string(record.generation) + " hash " + hash_text(record.hash) + " previous " +
-                                   hash_text(record.previous) + " payload " + digest_text(record.payload.span()) + closed_puts_text(record.closed_puts)));
+                                   hash_text(record.previous) + " payload " + digest_text(record.payload.span())));
         } catch (const std::exception& error) {
           facts.push_back(fact("checkpoint", checkpoint_name, std::string("opens and does not decode (") + error.what() + "): " + hex(*plain)));
         }
@@ -964,7 +935,7 @@ void HeadsMetadataReader::read(const MetadataManifestInput& input, const std::fu
         const auto record = heads::decode_record(*plain);
         facts.push_back(fact("seed", "seed",
                              "generation " + std::to_string(record.generation) + " hash " + hash_text(record.hash) + " previous " + hash_text(record.previous) +
-                                 " payload " + digest_text(record.payload.span()) + closed_puts_text(record.closed_puts)));
+                                 " payload " + digest_text(record.payload.span())));
       } catch (const std::exception& error) {
         facts.push_back(fact("seed", "seed", std::string("opens and does not decode (") + error.what() + "): " + hex(*plain)));
       }

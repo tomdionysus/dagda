@@ -647,7 +647,7 @@ std::optional<Record> Exchange::fetch_record(const Hash256& hash, FrameType fram
       const auto reply = reply_of(wait_call(pending));
       if (reply.type != _options.types.history_entry_reply) continue;
       auto entry = decode_history_entry(reply.payload);
-      Record record{entry.generation, entry.previous, entry.hash, std::move(entry.payload), std::move(entry.closed_puts)};
+      Record record{entry.generation, entry.previous, entry.hash, std::move(entry.payload)};
       if (entry.body == HistoryEntry::Body::full && record.hash == hash && valid_record(record)) return record;
       _logger.warn("metadata record: " + owner.host + " returned another than the one asked for, hash=" + dannan::encoding::hex(hash.bytes));
     } catch (const std::exception& error) {
@@ -681,13 +681,26 @@ std::vector<message::AuthorsReply> Exchange::peer_authors(FrameType frame, const
   return answers;
 }
 
+namespace {
+void raise_clock(HeadClock& to, const HeadClock& from) {
+  for (const auto& [author, number] : from) {
+    auto& at = to[author];
+    at = std::max(at, number);
+  }
+}
+}  // namespace
+
 message::AuthorsReply Exchange::authors_answer() const {
   auto& replica = _space->replica();
   message::AuthorsReply out;
   out.authors = replica.own_authors();
   // The numbers first: a commit that closes one after this is in the heads and not in the numbers, never the reverse.
   // Heads known to be lost may be what closed one, so none is told until they are recovered.
-  if (!replica.recovery_required()) out.closed_puts = replica.own_closed_puts();
+  if (!replica.recovery_required()) {
+    out.closed_puts = replica.own_closed_puts();
+    // And what it knows of others: an author that has left answers nobody.
+    if (const auto facts = replica.facts()) raise_clock(out.closed_puts, facts->closed);
+  }
   enter_stage("authors-closed-read");
   for (const auto& head : certificates()) out.heads.push_back({head.generation, head.hash});
   return out;
@@ -712,17 +725,15 @@ HeadClock Exchange::closed_puts(const HeadClock& wanted, FrameType frame, const 
       number = std::max(number, found->second);
     }
   };
-  {
-    Lock lock(_closed_mutex);
-    std::erase_if(_closed_learnt, [&](const auto& learnt) { return !wanted.contains(learnt.first); });
-    raise(_closed_learnt);
-  }
+  replica.trim_facts(wanted);
   if (wanted.empty() || replica.recovery_required()) return {};
-  // This node's own numbers before its heads, as authors_answer.
-  raise(replica.own_closed_puts());
-  auto heads = every_head_usable();
-  if (!heads) return {};
-  for (const auto& head : *heads) raise(head.closed_puts);
+  const auto raise_known = [&] {
+    raise(replica.own_closed_puts());
+    if (const auto facts = replica.facts()) raise(facts->closed);
+  };
+  // The numbers before the heads, as authors_answer.
+  raise_known();
+  if (!every_head_usable()) return {};
   const auto covered = [&] {
     return std::ranges::all_of(wanted, [&](const auto& item) {
       const auto found = out.find(item.first);
@@ -733,22 +744,9 @@ HeadClock Exchange::closed_puts(const HeadClock& wanted, FrameType frame, const 
 
   const auto answers = peer_authors(frame, pause);
   // Judged by the heads as they are now: one that came meanwhile may be what an answer waits for.
-  heads = every_head_usable();
-  if (!heads) return {};
-  for (const auto& head : *heads) raise(head.closed_puts);
-  const auto known = [&](const HeadIdentity& named) {
-    return std::ranges::any_of(*heads, [&](const Record& head) { return head.hash == named.hash || replica.history_is_ancestor(named.hash, head.hash); });
-  };
-  for (const auto& answer : answers) {
-    if (answer.heads.empty() || !std::ranges::all_of(answer.heads, known)) continue;
-    raise(answer.closed_puts);
-    Lock lock(_closed_mutex);
-    for (const auto& [author, number] : answer.closed_puts) {
-      if (!wanted.contains(author)) continue;
-      auto& learnt = _closed_learnt[author];
-      learnt = std::max(learnt, number);
-    }
-  }
+  for (const auto& answer : answers) (void)replica.learn_closed(answer.closed_puts, answer.heads);
+  raise_known();
+  if (!every_head_usable()) return {};
   return out;
 }
 
@@ -908,17 +906,12 @@ HistoryEntry Exchange::commit_history_entry(const Record& record, std::span<cons
   entry.hash = record.hash;
   entry.previous_known = record.generation > 1 && record.previous != Hash256{};
   entry.merge_parents = _space->codec()->head_fields(_space->codec()->decode_full(record.payload)).merge_parents;
-  // A delta's closed puts are told from the primary parent's: without it here, or past what an entry
-  // may name, the body goes whole.
-  const auto parent = delta.empty() ? nullptr : _space->replica().materialized(record.previous);
-  if (parent) entry.closed_puts = closed_puts_change(parent->record.closed_puts, record.closed_puts);
-  if (parent && entry.closed_puts.size() <= clock_authors_max) {
+  if (!delta.empty()) {
     entry.body = HistoryEntry::Body::delta;
     entry.payload.assign(delta.begin(), delta.end());
   } else {
     entry.body = HistoryEntry::Body::full;
     entry.payload.assign(record.payload.begin(), record.payload.end());
-    entry.closed_puts = record.closed_puts;
   }
   return entry;
 }
@@ -934,6 +927,18 @@ std::vector<Hash256> Exchange::record_parents(const Record& record) const {
   return parents;
 }
 
+HeadClock Exchange::closed_beside(const Record& record) const {
+  auto& replica = _space->replica();
+  const auto facts = replica.facts();
+  if (!facts) return {};
+  auto behind = record_parents(record);
+  behind.push_back(record.hash);
+  const bool beside = std::ranges::all_of(facts->beside, [&](const HeadIdentity& head) {
+    return std::ranges::any_of(behind, [&](const Hash256& at) { return at == head.hash || replica.history_is_ancestor(head.hash, at); });
+  });
+  return beside ? facts->closed : HeadClock{};
+}
+
 bool Exchange::store_commit_on(const Peer& owner, const HistoryEntry& compact, const Record& record, FrameType frame, const TreePause& pause) {
   if (owner.id == self()) {
     auto& local = _space->replica();
@@ -945,16 +950,18 @@ bool Exchange::store_commit_on(const Peer& owner, const HistoryEntry& compact, c
     return local.store_commit(record);
   }
   try {
-    if (bool_of(owner, commit_call(owner, _options.types.put_commit, addressed(encode_history_entry(compact)), frame))) return true;
+    const auto put = [&](const HistoryEntry& entry) {
+      return bool_of(owner, commit_call(owner, _options.types.put_commit, addressed(encode_history_entry(entry)), frame));
+    };
+    if (put(compact)) return true;
     // A valid replica may not yet have the delta's parent. Supply it and retry the compact
     // body before a full fallback, so replica lag does not turn every reconciliation into
     // a full snapshot.
     if (compact.body == HistoryEntry::Body::delta) {
       if (push_history_to_peer(owner, compact.previous, frame, pause)) {
-        if (bool_of(owner, commit_call(owner, _options.types.put_commit, addressed(encode_history_entry(compact)), frame))) return true;
+        if (put(compact)) return true;
       }
-      const auto full = commit_history_entry(record);
-      return bool_of(owner, commit_call(owner, _options.types.put_commit, addressed(encode_history_entry(full)), frame));
+      return put(commit_history_entry(record));
     }
   } catch (const MaintenanceStopping&) {
     throw;
@@ -964,12 +971,14 @@ bool Exchange::store_commit_on(const Peer& owner, const HistoryEntry& compact, c
   return false;
 }
 
-bool Exchange::accept_commit_on(const Peer& owner, const Acceptance& acceptance, FrameType frame) {
+bool Exchange::accept_commit_on(const Peer& owner, const Record& record, const Acceptance& acceptance, FrameType frame) {
   // The space detects and announces accepted-head changes for the local path; nothing
   // here announces again.
   if (owner.id == self()) return _space->accept(acceptance);
   try {
-    return bool_of(owner, commit_call(owner, _options.types.accept_commit, addressed(encode_acceptance(acceptance)), frame));
+    // Every way a head reaches a peer ends here, so what is closed beside it goes with this.
+    const auto payload = message::encode_accept({acceptance, closed_beside(record)});
+    return bool_of(owner, commit_call(owner, _options.types.accept_commit, addressed(payload), frame));
   } catch (const MaintenanceStopping&) {
     throw;
   } catch (const std::exception& error) {
@@ -1027,7 +1036,7 @@ PublishedCommit Exchange::publish_commit(const std::vector<Peer>& nodes, const R
         }
       }
     }
-    const bool accepted_here = ancestry_ready && accept_commit_on(owner, out.acceptance, frame);
+    const bool accepted_here = ancestry_ready && accept_commit_on(owner, record, out.acceptance, frame);
     if (accepted_here) {
       out.accepted_on.push_back(owner.id);
       if (owner.id == me) local_accepted = true;
@@ -1192,7 +1201,7 @@ bool Exchange::replicate_accepted_head(const Peer& owner, const Record& record, 
     // replica without earlier ancestry.
     if (!store_commit_on(owner, commit_history_entry(record), record, frame, pause)) return false;
   }
-  return accept_commit_on(owner, acceptance, frame);
+  return accept_commit_on(owner, record, acceptance, frame);
 }
 
 Record Exchange::read_group(const std::vector<Peer>& given, FrameType frame, const TreePause& pause, PeersPassedOver* round, ReadBound* read) {
@@ -1479,13 +1488,7 @@ void Exchange::reconcile(const std::vector<Peer>& nodes, const Record& left, con
   reconciliation.generation = std::max(left.generation, right.generation) + 1;
   reconciliation.previous = left.hash;
   reconciliation.payload = codec.encode_full(result.state);
-  // A put closed on either side is closed: the greater of each author's.
-  reconciliation.closed_puts = left.closed_puts;
-  for (const auto& [author, number] : right.closed_puts) {
-    auto& closed = reconciliation.closed_puts[author];
-    closed = std::max(closed, number);
-  }
-  reconciliation.hash = record_hash(reconciliation.generation, reconciliation.previous, reconciliation.payload, reconciliation.closed_puts);
+  reconciliation.hash = record_hash(reconciliation.generation, reconciliation.previous, reconciliation.payload);
   if (auto* costs = _space->_costs) {
     costs->record_bytes_encoded.fetch_add(reconciliation.payload.size(), std::memory_order_relaxed);
     costs->record_bytes_hashed.fetch_add(reconciliation.payload.size(), std::memory_order_relaxed);

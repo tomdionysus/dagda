@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -73,7 +74,8 @@ struct DAGDA_EXPORT ReplicaDiagnostics {
 // Files, in `directory`: history.log, checkpoint.meta and journal.log are the
 // domain's content, under its key; heads.meta, author.meta and set-aside.meta are
 // this node's standing, under its node-local key, as is author-proofs.meta, what the
-// collector has learnt of the clock's authors; recovery.required and
+// collector has learnt of the clock's authors, and facts.meta, which puts are
+// closed; recovery.required and
 // author-chain-broken are text markers, whose authority is their existence. A
 // quarantine is `<name>.corrupt.<n>`, the first n free.
 //
@@ -182,8 +184,8 @@ class DAGDA_EXPORT Replica {
   std::unique_ptr<OpenPut> open_put(const NodeId& node, const HeadClock& standing, const HeadClock& closed) DANNAN_EXCLUDES(_mutex);
   // What this node's authors have closed, as a holder that asks is told: read it before the head.
   HeadClock own_closed_puts() DANNAN_EXCLUDES(_mutex);
-  // The closed puts of a record made here: `parent`'s, raised to what this node's authors have closed, for
-  // those `clock` lists. `closing` is the number of the hold this commit alone has.
+  // The closed puts that go beside a commit made here: `parent`'s, raised to what this node's authors have
+  // closed, for those `clock` lists alone. `closing` is the number of the hold this commit alone has.
   HeadClock closed_puts_after(const HeadClock& parent, const HeadClock& clock, const std::optional<PutNumber>& closing) DANNAN_EXCLUDES(_mutex);
   // Where this node still authors under a node id, as every space with no author record did
   // up to 0.5.0, it takes an author of its own, the node id kept among the past ones; true when
@@ -222,13 +224,31 @@ class DAGDA_EXPORT Replica {
   // Waits as author_waits.
   void keep_author_proofs(const AuthorProofs& proofs) DANNAN_EXCLUDES(_proofs_mutex);
 
-  // Per author, the highest put number `head` closes, from the space's facts file (facts.meta), which the
-  // released builds neither read nor write. Nothing where this node does not know it: no facts, or facts
-  // that speak of other heads. Not known is never "closes none": what waits on it keeps its claims.
-  std::optional<HeadClock> closed_facts(const Hash256& head) const {
-    (void)head;
-    return std::nullopt;
-  }
+  // Which puts are closed, as far as this node knows (facts.meta). The released builds neither read nor write the
+  // file, and no head's record or hash holds any of it. One statement for the space: a number once closed stays
+  // closed, so what was true beside earlier heads is true beside those made from them, and what speaks of a head not
+  // known here is refused whole. Not known is never "closes none": what waits on it keeps its claims. It is learnt
+  // again from this node's author's file, from commits as they come and from the members' answers.
+  struct Facts {
+    HeadClock closed;                  // Per author, the highest put number at or below which every one is closed.
+    std::vector<HeadIdentity> beside;  // The heads it is true beside: those accepted here, whenever it is read.
+    bool operator==(const Facts&) const = default;
+  };
+  // Nothing where it is not known.
+  std::optional<Facts> facts() const DANNAN_EXCLUDES(_mutex);
+  // The numbers alone, where they are true beside `head`: each head they were learnt beside is it or behind it.
+  std::optional<HeadClock> closed_facts(const Hash256& head) const DANNAN_EXCLUDES(_mutex);
+  // Takes what is said to be closed beside the heads `beside`; false, and nothing taken, where it names none or one
+  // that is neither accepted here nor behind one that is. In memory until keep_facts().
+  bool learn_closed(const HeadClock& closed, const std::vector<HeadIdentity>& beside) DANNAN_EXCLUDES(_mutex);
+  // What the commit `commit` closes, taken when it is accepted here. A bounded number wait, the oldest let go.
+  void await_closed(const Hash256& commit, HeadClock closed) DANNAN_EXCLUDES(_mutex);
+  // Lets go of every author that is neither in `wanted` nor in an accepted head's clock; of none while a head
+  // cannot be read.
+  void trim_facts(const HeadClock& wanted) DANNAN_EXCLUDES(_mutex);
+  // Writes the statement durably where it has changed since it was last written: at a collector's pass and at a
+  // clean stop, never by a commit. A failure is logged and tried again at the next call. Waits as author_waits.
+  void keep_facts() DANNAN_EXCLUDES(_facts_file_mutex, _mutex);
 
   std::optional<HistoryEntry> history_entry(const Hash256& hash) const DANNAN_EXCLUDES(_mutex);
   std::optional<HistoryLinks> history_links(const Hash256& hash) const DANNAN_EXCLUDES(_mutex);
@@ -404,6 +424,18 @@ class DAGDA_EXPORT Replica {
   void persist_set_aside_since_locked() DANNAN_REQUIRES(_mutex);
   void load_author_proofs_locked() DANNAN_REQUIRES(_proofs_mutex);
   void drop_author_proofs() const;
+  void load_facts() DANNAN_EXCLUDES(_facts_file_mutex, _mutex);
+  void drop_facts() const;
+  // Accepted here, or behind an accepted head by the links between them.
+  bool known_here_locked(const Hash256& head) const DANNAN_REQUIRES(_mutex);
+  std::vector<HeadIdentity> accepted_identities_locked() const DANNAN_REQUIRES(_mutex);
+  // After any change of the head set: the facts are said beside the heads that stand now, or forgotten where one
+  // they were learnt beside is no longer known.
+  void restate_facts_locked() DANNAN_REQUIRES(_mutex);
+  // `closed` is true beside heads known here.
+  void raise_facts_locked(const HeadClock& closed) DANNAN_REQUIRES(_mutex);
+  // `commit` is known here now: what waits for it is taken.
+  void take_waiting_closed_locked(const Hash256& commit) DANNAN_REQUIRES(_mutex);
   HistoryEntry history_for_current(std::span<const uint8_t> delta = {}) DANNAN_REQUIRES(_mutex);
   // The cached value for `record`, decoded and cached if it has none.
   std::shared_ptr<const Materialization> cache_materialization_locked(const Record& record) const DANNAN_REQUIRES(_mutex);
@@ -450,6 +482,7 @@ class DAGDA_EXPORT Replica {
   const std::filesystem::path _author_chain_broken_path;
   const std::filesystem::path _set_aside_path;
   const std::filesystem::path _author_proofs_path;
+  const std::filesystem::path _facts_path;
   const std::filesystem::path _recovery_path;
   const std::shared_ptr<const domain::StorageKey> _content_key;
   const std::shared_ptr<const domain::StorageKey> _local_key;
@@ -461,6 +494,7 @@ class DAGDA_EXPORT Replica {
   const Bytes _author_aad;
   const Bytes _set_aside_aad;
   const Bytes _author_proofs_aad;
+  const Bytes _facts_aad;
   const std::shared_ptr<const Codec> _codec;
   const Record _genesis;
   const bool _accept_pristine_genesis_authority;
@@ -488,6 +522,13 @@ class DAGDA_EXPORT Replica {
   mutable dannan::contract::IoMutex _proofs_mutex;
   // As the file holds them, once it has been read.
   std::optional<AuthorProofs> _author_proofs DANNAN_GUARDED_BY(_proofs_mutex);
+  // Held across the facts' file.
+  mutable dannan::contract::IoMutex _facts_file_mutex DANNAN_ACQUIRED_BEFORE(_mutex);
+  // As the file holds them.
+  std::optional<Facts> _facts_kept DANNAN_GUARDED_BY(_facts_file_mutex);
+  std::optional<Facts> _facts DANNAN_GUARDED_BY(_mutex);
+  // What commits not accepted here yet would close, the oldest first.
+  std::deque<std::pair<Hash256, HeadClock>> _waiting_closed DANNAN_GUARDED_BY(_mutex);
 
   Record _current DANNAN_GUARDED_BY(_mutex);
   Record _committed DANNAN_GUARDED_BY(_mutex);

@@ -265,6 +265,20 @@ const Registration acceptance(
     },
     [] { return std::vector<Bytes>{heads::encode_acceptance(sample_acceptance(4, 2)), heads::encode_acceptance(sample_acceptance(5, 0))}; });
 
+// The certificate with what is closed beside its head.
+const Registration accept_commit(
+    "heads_accept_commit",
+    [](std::span<const uint8_t> data) {
+      try {
+        (void)heads::message::decode_accept(data);
+      } catch (const DecodeError&) {
+      }
+    },
+    [] {
+      return std::vector<Bytes>{heads::message::encode_accept({sample_acceptance(4, 2), {}}),
+                                heads::message::encode_accept({sample_acceptance(5, 1), {{sample_node(1), 7}, {sample_node(2), 9}}})};
+    });
+
 const Registration acceptance_set(
     "heads_acceptance_set",
     [](std::span<const uint8_t> data) {

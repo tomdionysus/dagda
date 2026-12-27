@@ -190,8 +190,7 @@ OfflineRestampResult offline_restamp(const OfflineRestampTarget& target, const O
   record.generation = stored.generation + 1;
   record.previous = stored.hash;
   Bytes payload = opened.spec().codec->encode_full(rewritten.state);
-  record.closed_puts = stored.closed_puts;
-  record.hash = record_hash(record.generation, record.previous, payload, record.closed_puts);
+  record.hash = record_hash(record.generation, record.previous, payload);
   record.payload = std::move(payload);
 
   // Claimed before it is a head, as a commit's are (Space::claim), under the restamp's dot: the

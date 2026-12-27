@@ -128,6 +128,7 @@ void Spaces::stop() {
     _queue_changed.notify_all();
     _thread.join();
   }
+  for (auto* exchange : exchanges()) exchange->space().replica().keep_facts();
 }
 
 bool Spaces::submit(std::function<void()> job) {
@@ -448,37 +449,41 @@ dannan::net::Handled Spaces::handle(const dannan::membership::NodeRecord& peer, 
   const auto type = request.type;
 
   if (type == n.put_history_entry || type == n.put_commit) {
-    auto entry = message::addressed(payload, [](std::span<const uint8_t> bytes) { return decode_history_entry(bytes); });
-    auto* exchange = addressed_to(entry.space);
-    if (!exchange) return not_open(entry.space);
+    const auto commit = message::addressed(payload, [](std::span<const uint8_t> bytes) { return decode_history_entry(bytes); });
+    auto* exchange = addressed_to(commit.space);
+    if (!exchange) return not_open(commit.space);
     if (const auto why = exchange->scope_refusal(peer.id)) return Handled::failed(403, "scope_refused", *why);
-    const bool imported = exchange->space().replica().import_history(entry.form);
+    const bool imported = exchange->space().replica().import_history(commit.form);
     // An import can prune an accepted head and so move the committed one, with no accept.
     exchange->space().notice_if_moved();
     return yes_no(imported);
   }
   if (type == n.accept_commit) {
-    auto acceptance = message::addressed(payload, [](std::span<const uint8_t> bytes) { return decode_acceptance(bytes); });
-    auto* exchange = addressed_to(acceptance.space);
-    if (!exchange) return not_open(acceptance.space);
+    const auto accepted = message::addressed(payload, [](std::span<const uint8_t> bytes) { return message::decode_accept(bytes); });
+    const auto& acceptance = accepted.form.acceptance;
+    auto* exchange = addressed_to(accepted.space);
+    if (!exchange) return not_open(accepted.space);
     if (const auto why = exchange->scope_refusal(peer.id)) return Handled::failed(403, "scope_refused", *why);
     // The owner's admission of a peer's head (D6's HLC): refused with its reason, which the
     // offering peer records and offers again later.
-    if (const auto why = exchange->space().admit(acceptance.form.hash, peer.id)) return Handled::failed(409, "not_admitted", *why);
+    if (const auto why = exchange->space().admit(acceptance.hash, peer.id)) return Handled::failed(409, "not_admitted", *why);
     // A yes counts this node among the head's holders: it holds the tree the head introduced
     // first, whatever body brought the record (finding 1d).
-    if (!exchange->space().hold_introduced(acceptance.form.hash)) return yes_no(false);
+    if (!exchange->space().hold_introduced(acceptance.hash)) return yes_no(false);
     // And what the commits it missed before that one introduced, for as long as the peer waits for
     // a call that moves nothing; a later offer goes on from what was fetched.
     const auto& time = _services.context.time().source();
     const auto by = time.now() + _services.exchange.call_no_progress;
     const auto left = [&time, by] { return std::chrono::ceil<std::chrono::milliseconds>(by - time.now()); };
-    if (!exchange->space().hold_beyond_own(acceptance.form.hash, left, {}, true)) return yes_no(false);
+    if (!exchange->space().hold_beyond_own(acceptance.hash, left, {}, true)) return yes_no(false);
     // Nor does it count where the commit was let go on the clocks alone: they cannot tell it from another one under the
     // same number, which a node restored from an older copy of its state writes.
     bool behind_by_clock = false;
-    const bool taken = exchange->space().accept(acceptance.form, &behind_by_clock);
-    return yes_no(taken && !behind_by_clock);
+    const bool taken = exchange->space().accept(acceptance, &behind_by_clock);
+    if (!taken || behind_by_clock) return yes_no(false);
+    // Only now that the head is held here is the peer's word on what is closed beside it taken.
+    (void)exchange->space().replica().learn_closed(accepted.form.closed_puts, {{acceptance.generation, acceptance.hash}});
+    return yes_no(true);
   }
   if (type == n.notice) {
     const auto notice = message::addressed(payload, [](std::span<const uint8_t> bytes) { return message::decode_notice(bytes); });

@@ -91,6 +91,25 @@ HeadIdentity decode_identity(std::span<const uint8_t> payload) {
   return identity;
 }
 
+Bytes encode_accept(const AcceptedCommit& accepted) {
+  const auto certificate = encode_acceptance(accepted.acceptance);
+  Writer writer;
+  writer.u32(static_cast<uint32_t>(certificate.size()));
+  writer.raw(certificate);
+  encode_clock(writer, accepted.closed_puts);
+  return writer.take();
+}
+
+AcceptedCommit decode_accept(std::span<const uint8_t> payload) {
+  Reader reader(payload);
+  AcceptedCommit accepted;
+  const auto length = reader.u32();
+  accepted.acceptance = decode_acceptance(reader.raw(length));
+  accepted.closed_puts = decode_clock(reader);
+  reader.finish();
+  return accepted;
+}
+
 Bytes encode_authors(const AuthorsReply& reply) {
   const auto& authors = reply.authors;
   Writer writer;

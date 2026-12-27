@@ -698,20 +698,23 @@ TEST(HeadsReconcile, AHeadHoldingNoTreeIsSetAside) {
 
 // ---- The put numbers a record closes ------------------------------------------
 
-// `base`'s change by `dot`, closing the puts named: Dagda's own field, which the neutral codec does
-// not know of, so whatever carries it below is Dagda.
+// `base`'s change by `dot`, closing the puts named, whose authors its clock has: beside the record and not in it, so the
+// neutral codec does not know of them and whatever carries them below is Dagda.
 Record closing_on(ClusterNode& node, const Record& base, const heads::Dot& dot, const std::string& key, const heads::HeadClock& closed_puts) {
   auto nodes = heads::ControlTreeNodeStore::for_commit(node.control(), node.store());
-  auto record = neutral_branch(base, *decoded(base), dot, {{key, make_group(dot.sequence)}}, {}, nodes).record;
-  record.closed_puts = closed_puts;
-  record.hash = heads::record_hash(record.generation, record.previous, record.payload, record.closed_puts);
+  auto head = *decoded(base);
+  for (const auto& [author, _] : closed_puts) head.clock.try_emplace(author, 1);
+  const auto record = neutral_branch(base, head, dot, {{key, make_group(dot.sequence)}}, {}, nodes).record;
+  replica_on(node).await_closed(record.hash, closed_puts);
   stand(node, record);
   return record;
 }
 
-uint64_t closed_of(const Record& record, const NodeId& author) {
-  const auto found = record.closed_puts.find(author);
-  return found == record.closed_puts.end() ? 0 : found->second;
+// The greatest number of `author`'s known closed beside the head `node` stands on; 0 where none is.
+uint64_t closed_of(ClusterNode& node, const NodeId& author) {
+  const auto closed = replica_on(node).closed_facts(replica_on(node).committed().hash).value_or(heads::HeadClock{});
+  const auto found = closed.find(author);
+  return found == closed.end() ? 0 : found->second;
 }
 
 // The collection rule, stage 2, point 2: a holder releases a put's claim by what a head says is
@@ -729,8 +732,8 @@ TEST(HeadsReconcile, ACommitCarriesTheClosedPutsOfItsParent) {
   write_key(node, "after");
   const auto after = replica_on(node).committed();
   ASSERT_EQ(after.previous, parent.hash);
-  EXPECT_EQ(closed_of(after, first), 7u);
-  EXPECT_EQ(closed_of(after, second), 3u);
+  EXPECT_EQ(closed_of(node, first), 7u);
+  EXPECT_EQ(closed_of(node, second), 3u);
   EXPECT_TRUE(holds(node, "after"));
 }
 
@@ -762,8 +765,7 @@ TEST(HeadsReconcile, APolicyCommitCarriesTheClosedPutsOfItsParent) {
   const auto changed = replica_on(node).materialized(after.previous);
   ASSERT_TRUE(changed);
   ASSERT_EQ(changed->record.previous, parent.hash);
-  EXPECT_EQ(closed_of(changed->record, author), 7u);
-  EXPECT_EQ(closed_of(after, author), 7u);
+  EXPECT_EQ(closed_of(node, author), 7u);
 }
 
 // Each side knows of puts the other does not; what either saw closed is closed.
@@ -784,11 +786,10 @@ TEST(HeadsReconcile, AMergeTakesTheGreaterClosedPutsOfEachAuthor) {
   EXPECT_TRUE(holds(node, "left"));
   EXPECT_TRUE(holds(node, "right"));
   ASSERT_EQ(replica_on(node).accepted_heads().size(), 1u);
-  const auto merged = replica_on(node).committed();
-  EXPECT_EQ(closed_of(merged, both), 9u);
-  EXPECT_EQ(closed_of(merged, other), 6u);
-  EXPECT_EQ(closed_of(merged, left_only), 4u);
-  EXPECT_EQ(closed_of(merged, right_only), 1u);
+  EXPECT_EQ(closed_of(node, both), 9u);
+  EXPECT_EQ(closed_of(node, other), 6u);
+  EXPECT_EQ(closed_of(node, left_only), 4u);
+  EXPECT_EQ(closed_of(node, right_only), 1u);
 }
 
 // The holder that releases is another node than the one that wrote: the first commit reaches it with
@@ -808,7 +809,7 @@ TEST(HeadsReconcile, APeerHasTheClosedPutsOfTheCommitsItIsSent) {
     ASSERT_TRUE(writes(a, key));
     const auto head = replica_on(a).committed();
     ASSERT_TRUE(wait_until([&] { return replica_on(b).committed().hash == head.hash; })) << key;
-    EXPECT_EQ(closed_of(replica_on(b).committed(), author), 7u) << key;
+    EXPECT_TRUE(wait_until([&] { return closed_of(b, author) == 7u; })) << key << " " << closed_of(b, author);
     EXPECT_TRUE(holds(b, key));
   }
   EXPECT_TRUE(holds(b, "closing"));

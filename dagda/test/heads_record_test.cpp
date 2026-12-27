@@ -223,130 +223,61 @@ TEST(HeadsRecord, AClockPastTheOriginBoundIsRefusedWriting) {
   }
 }
 
-HeadClock closed_by(uint32_t authors) {
-  HeadClock closed;
-  for (uint32_t i = 0; i < authors; ++i) {
-    std::array<uint8_t, 16> bytes{};
-    for (int shift = 24, at = 0; shift >= 0; shift -= 8, ++at) bytes[static_cast<size_t>(at)] = static_cast<uint8_t>(i >> shift);
-    closed.emplace(NodeId{bytes}, 1);
-  }
-  return closed;
-}
-
-// The collection rule, stage 2: the hash binds what a record closes, and a record that closes
-// nothing keeps the hash it had before there was anything to close.
-TEST(HeadsRecord, TheHashBindsTheClosedPuts) {
+// A state this build wrote is opened by the releases before it, so a record is what they write and read: what a
+// commit closes is not in it, and nothing may follow it.
+TEST(HeadsRecord, TheHashIsTheReleasedOne) {
   const Hash256 previous{{7}};
   const auto payload = pattern(100);
-  const HeadClock closed{{test::author(1), 3}, {test::author(2), 5}};
-
   Writer canonical;
   canonical.u64(9);
   canonical.fixed(previous.bytes);
   canonical.bytes(payload);
-  EXPECT_EQ(record_hash(9, previous, payload, {}), dannan::identity::sha256(canonical.data()));
-  encode_clock(canonical, closed);
-  EXPECT_EQ(record_hash(9, previous, payload, closed), dannan::identity::sha256(canonical.data()));
+  EXPECT_EQ(record_hash(9, previous, payload), dannan::identity::sha256(canonical.data()));
 
-  auto record = test::record_closing(9, previous, test::head_with({"a"}), closed);
+  auto record = make_record(9, previous, neutral_payload(test::head_with({"a"})));
   EXPECT_TRUE(valid_record(record));
-  record.closed_puts[test::author(1)] = 4;
+  record.payload.back() ^= 1;
   EXPECT_FALSE(valid_record(record));
-  record.closed_puts.clear();
-  EXPECT_FALSE(valid_record(record));
-  EXPECT_THROW((void)record_hash(9, previous, payload, closed_by(65537)), std::runtime_error);
 }
 
-TEST(HeadsRecord, ARecordKeepsItsClosedPuts) {
-  const HeadClock closed{{test::author(1), 3}, {test::author(2), 5}};
-  const auto record = test::record_closing(9, Hash256{{7}}, test::head_with({"a"}), closed);
-  const auto back = decode_record(encode_record(record));
-  EXPECT_EQ(back.closed_puts, closed);
+TEST(HeadsRecord, ARecordIsWrittenAsTheReleasesWriteIt) {
+  const auto record = make_record(9, Hash256{{7}}, neutral_payload(test::head_with({"a"})));
+  const auto bytes = encode_record(record);
+  EXPECT_EQ(bytes.size(), 8U + 32U + 32U + 4U + record.payload.size());
+  const auto back = decode_record(bytes);
   EXPECT_EQ(back.hash, record.hash);
   EXPECT_EQ(back.payload, record.payload);
 
-  // One that closes nothing is written as it always was; a section with nothing in it is no other way to say so.
-  const auto plain = make_record(9, Hash256{{7}}, neutral_payload(test::head_with({"a"})));
-  auto bytes = encode_record(plain);
-  EXPECT_EQ(bytes.size(), 8U + 32U + 32U + 4U + plain.payload.size());
-  bytes.insert(bytes.end(), 4, 0);
-  EXPECT_THROW((void)decode_record(bytes), DecodeError);
-
-  auto never = record;
-  never.closed_puts[test::author(3)] = 0;
-  EXPECT_THROW((void)encode_record(never), std::runtime_error);
-}
-
-TEST(HeadsRecord, AHistoryEntryKeepsItsClosedPuts) {
-  HistoryEntry whole;
-  whole.generation = 9;
-  whole.previous = Hash256{{7}};
-  whole.hash = Hash256{{8}};
-  whole.previous_known = true;
-  whole.body = HistoryEntry::Body::full;
-  whole.payload = {1, 2, 3};
-  const auto plain = encode_history_entry(whole);
-  whole.closed_puts = {{test::author(1), 3}, {test::author(2), 5}};
-  EXPECT_EQ(decode_history_entry(encode_history_entry(whole)), whole);
-
-  // Beside a delta an author at 0 is one the parent had and this record has not. A whole entry has no parent to say it of.
-  auto delta = whole;
-  delta.body = HistoryEntry::Body::delta;
-  delta.closed_puts = {{test::author(1), 4}, {test::author(2), 0}};
-  const auto encoded = encode_history_entry(delta);
-  EXPECT_EQ(decode_history_entry(encoded), delta);
-  auto wrong = delta;
-  wrong.body = HistoryEntry::Body::full;
-  EXPECT_THROW((void)encode_history_entry(wrong), std::runtime_error);
-  auto forged = encoded;
-  forged[0] = static_cast<uint8_t>(HistoryEntry::Body::full);
-  EXPECT_THROW((void)decode_history_entry(forged), DecodeError);
-
-  auto empty_section = plain;
+  auto empty_section = bytes;
   empty_section.insert(empty_section.end(), 4, 0);
-  EXPECT_THROW((void)decode_history_entry(empty_section), DecodeError);
-  whole.closed_puts = closed_by(65537);
-  EXPECT_THROW((void)encode_history_entry(whole), std::runtime_error);
+  EXPECT_THROW((void)decode_record(empty_section), DecodeError);
+  Writer clock;
+  encode_clock(clock, {{test::author(1), 3}});
+  auto section = bytes;
+  section.insert(section.end(), clock.data().begin(), clock.data().end());
+  EXPECT_THROW((void)decode_record(section), DecodeError);
 }
 
-// R17: an author every member has merged past is dropped. A delta says so with a nought, and nothing else may.
-TEST(HeadsRecord, AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse) {
-  const auto gone = test::author(2);
-  const HeadClock dropped{{gone, 0}};
-  EXPECT_EQ(closed_puts_change({{gone, 5}}, {}), dropped);
-  EXPECT_TRUE(closed_puts_after({{gone, 5}}, dropped).empty());
-
-  HistoryEntry entry;
-  entry.generation = 9;
-  entry.previous = Hash256{{7}};
-  entry.hash = Hash256{{8}};
-  entry.previous_known = true;
-  entry.body = HistoryEntry::Body::delta;
-  entry.payload = {1, 2, 3};
-  entry.closed_puts = dropped;
-  const auto encoded = encode_history_entry(entry);
-  EXPECT_EQ(decode_history_entry(encoded).closed_puts, dropped);
-
-  entry.body = HistoryEntry::Body::full;
-  EXPECT_THROW((void)encode_history_entry(entry), std::runtime_error);
-  auto forged = encoded;
-  forged[0] = static_cast<uint8_t>(HistoryEntry::Body::full);
-  EXPECT_THROW((void)decode_history_entry(forged), DecodeError);
-  auto record = make_record(9, Hash256{{7}}, neutral_payload(test::head_with({"a"})));
-  record.closed_puts = dropped;
-  EXPECT_THROW((void)encode_record(record), std::runtime_error);
-}
-
-TEST(HeadsRecord, TheChangeInTheClosedPutsMakesOneIntoTheOther) {
-  const auto a = test::author(1);
-  const auto b = test::author(2);
-  const auto c = test::author(3);
-  const HeadClock before{{a, 3}, {b, 5}};
-  const HeadClock now{{a, 4}, {c, 1}};
-  EXPECT_EQ(closed_puts_change(before, now), (HeadClock{{a, 4}, {b, 0}, {c, 1}}));
-  EXPECT_EQ(closed_puts_after(before, closed_puts_change(before, now)), now);
-  EXPECT_TRUE(closed_puts_change(now, now).empty());
-  EXPECT_EQ(closed_puts_after({}, closed_puts_change({}, now)), now);
+TEST(HeadsRecord, AHistoryEntryIsWrittenAsTheReleasesWriteIt) {
+  Writer clock;
+  encode_clock(clock, {{test::author(1), 3}});
+  for (const auto body : {HistoryEntry::Body::full, HistoryEntry::Body::delta}) {
+    HistoryEntry entry;
+    entry.generation = 9;
+    entry.previous = Hash256{{7}};
+    entry.hash = Hash256{{8}};
+    entry.previous_known = true;
+    entry.body = body;
+    entry.payload = {1, 2, 3};
+    const auto bytes = encode_history_entry(entry);
+    EXPECT_EQ(decode_history_entry(bytes), entry);
+    auto empty_section = bytes;
+    empty_section.insert(empty_section.end(), 4, 0);
+    EXPECT_THROW((void)decode_history_entry(empty_section), DecodeError);
+    auto section = bytes;
+    section.insert(section.end(), clock.data().begin(), clock.data().end());
+    EXPECT_THROW((void)decode_history_entry(section), DecodeError);
+  }
 }
 
 // H5's certificate codec, as Macha's decode refuses it.
