@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 19:35Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 19:39Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
 never GitHub; apart from them the two are equal, the forge's `github-pull/1` and `/2` having been deleted on the maintainer's word (16:57Z). Ordinary pushes go to both, never forced. Kept on the old history on purpose:
@@ -15,7 +15,7 @@ build hosts deleted; GitHub's own two merged pull request refs, which only GitHu
 
 **Stage 1 (renewals): its named cases pass** (`COMPLETED.md`), reported to the coordinator. It counts as green only once the 46 fixture cases and the restamp case have run (`runput.sh`'s suites; the coordinator). One condition to hold to: a renewed loose object's time has no barrier of its own, so **stage 1 never reaches a live node without stage 2's put claim**.
 
-**In hand: stage 2 on feature/space-references** (pushed, tip `772f2f98`). Done: the ledger's named claims and their migration (`COMPLETED.md`). Written and not yet green: everything in the table, run one after the other
+**In hand: stage 2 on feature/space-references** (pushed, tip `ec4bc854`). Done: the ledger's named claims and their migration (`COMPLETED.md`). Written and not yet green: everything in the table, run one after the other
 on build-host-4 in `/root/dagda-stage1` (one tree, two cores), scripts and trees there. `runtip.sh` runs now: it builds the whole branch once, to show every compile fault before the rest; its mends go into the shipped trees too.
 
 | Script | What it proves | Expected exit file |
@@ -25,10 +25,10 @@ on build-host-4 in `/root/dagda-stage1` (one tree, two cores), scripts and trees
 | `runsync.sh` | a put's claim is durable before its ticket is; the mended moved checkpoint (`9f9aec09`) | `sync.exit`: redsync 1 (8 of 10); greensync 0; suite 0 |
 | `runprobe.sh` | a barrier's probe makes the claim again | `probe.exit`: redprobe 1 (4 of 4); greenprobe 0; suite 0 |
 | `runowed.sh` | what is owed under a claim is paid under it, and plainly once its number is closed (`655e6d90`, `6bfd0323` red; `63a93135`, `07d4f767` code) | `owed.exit`: redowed 1 (9 of 10); looseowed 1; greenowed 0 (10); suite 0 |
-| `runheld.sh` (to be written; trees `1955f3f8` and `772f2f98`) | what is put under a writer's hold is claimed for it everywhere it is counted | `held.exit`: redheld 1 (7 of 7 of `NodeHeldPuts` without the threads case); redthreads 1 (`SeveralThreadsAddToOneHold` alone: a race, it may crash); greenheld 0 (8, and `ContextAfterStop.*`); suite 0 |
+| `runheld.sh` (trees `1955f3f8` and `772f2f98`) | what is put under a writer's hold is claimed for it everywhere it is counted | `held.exit`: redheld 1 (7 of 7 of `NodeHeldPuts` without the threads case); redthreads 1 (`SeveralThreadsAddToOneHold` alone: a race, it may crash); greenheld 0 (8, and `ContextAfterStop.*`); suite 0 |
 
 `redput` has run: 13 of 13 failed, as designed. `fuzz/store_fuzz.cpp` still needs a compile. No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are `990be292`, `989c6b5e`, `4ed8423d` and in every shipped tree. The shadowed `ids` in `distributed_store.cpp` is mended in `1955f3f8`; a copied loop variable in `heads_caught_up_test.cpp` (line 1039) still warns.
-**Next, in order:** (1) the run script for the hold's forms (written, `772f2f98`); (2) the holder's question; (3) layout v20; the objects guide for puts under a hold, docs and changelog for the probe, owed copies and the claims' sync; then stage 3, the rule. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
+**Next, in order:** (1) the holder's question: designed ("The holder's question" in the collection-rule file), nothing written; (2) layout v20; docs and changelog for the probe, owed copies and the claims' sync; then stage 3, the rule. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
 
 **The class placement run has ended** (counts in `COMPLETED.md`); three of its 1043 suite cases failed. `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is a known red. Two are to be looked at:
 `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s; an object dropped stays on `a`; likely the same fault, not shown) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has

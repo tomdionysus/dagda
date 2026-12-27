@@ -450,6 +450,19 @@ a replica whose barrier is still to be asked for is not refused by a closed numb
 - Tests, red first: a write under a hold stands claimed on every holder counted, this node included; two puts of one hold have one number, two holds have two; a CONTROL put and its offer likewise; the commit given the hold closes the number and the holders release; a hold dropped with no commit
   releases too; no number, no bytes anywhere; a form without a hold claims nothing, as today; after stop each form answers by name.
 
+**The holder's question (designed 19:39Z, from reading; nothing written; the next slice of stage 2).** What it gives is one space's `SpaceMark::closed_puts`, as this holder may use it.
+- **No new message.** `authors_reply` grows: beside each of the answering node's own authors its closed number (0 for none closed, `PutNumbers::every` for one left), and after them the node's usable heads as identities. The closed numbers are read first and the heads after, in the
+  handler, so a number closed by a commit is never told without a head that has the commit. No mixed cluster, so no old form is read.
+- **An answer counts only when every head in it is known here**, usable or in the history. Until then the holder keeps the claims and asks again: the head that names the object may be the one it lacks.
+- **Over several usable heads the greatest number counts, not the least.** The commit that closed a number is that head or an ancestor of it, and what any usable head names is live, so one head that covers the number is enough. (For commits' claims a space with several heads abstains, as now.)
+- **When it asks:** only while this node holds a put's claim for the space that no usable head's `closed_puts` covers. The trigger is the claims held here, not the head's clock: an author that put and never committed is in no clock. The answers are kept in memory, by author, and asked for again after a restart.
+- The author's own node uses its `PutNumbers` directly: it asks nobody for its own.
+- An author no answer owns stays for stage 3's "an author that never returns".
+- **The two release cases split.** The walk that releases comes with the rule (above, "the release walk over the named claims"), so this slice proves the mark: after the commit given the hold, and after a hold dropped with no commit, the holder's mark covers the number, and `release_named` with it ends the claim. That the collector does it unasked is a case of
+  the rule, D2 and D3 beside it.
+- Tests, red first: the answer's numbers are never ahead of its heads (a commit forced between the two reads); an answer with a head not known here changes nothing, and counts once that head arrives; a hold dropped with no commit is covered by the answer alone; an open number never is; an author left answers every number closed; nothing is
+  asked while the heads cover every claim held here; one of two heads that covers a number is enough, and the object the other names stays live; the wire form round trips and refuses a cut or trailing one.
+
 **To settle with step 6:** a holder that still has claims of an author R17 dropped: no entry must not read as "never closed" for ever.
 Its red test is named now, by the coordinator's order: `LedgerPutClaims.ADroppedAuthorsPutClaimsStillGo`.
 
