@@ -1546,7 +1546,7 @@ std::shared_ptr<const Materialization> Replica::materialized_locked(const Hash25
       next.previous = child.previous;
       next.hash = child.hash;
       next.payload = encode_after_counted(child.payload, working_state);
-      next.closed_puts = closed_puts_after(std::move(working_record.closed_puts), child.closed_puts);
+      next.closed_puts = heads::closed_puts_after(std::move(working_record.closed_puts), child.closed_puts);
       if (!valid_record_counted(next) || _codec->head_fields(working_state).merge_parents != child.merge_parents) return {};
       working_record = std::move(next);
     }
@@ -1877,7 +1877,7 @@ bool Replica::import_history(const HistoryEntry& input) {
     } else {
       state = apply_delta(parent->state, entry.payload);
       record.payload = encode_after_counted(entry.payload, state);
-      record.closed_puts = closed_puts_after(parent->record.closed_puts, entry.closed_puts);
+      record.closed_puts = heads::closed_puts_after(parent->record.closed_puts, entry.closed_puts);
     }
     if (!valid_record_counted(record) || _codec->head_fields(state).merge_parents != entry.merge_parents) return false;
     candidate = make_materialization(std::move(record), std::move(state));
@@ -1966,7 +1966,7 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
       value.previous = entry.previous;
       value.hash = entry.hash;
       value.payload = encode_after_counted(entry.payload, state);
-      value.closed_puts = closed_puts_after(parent->record.closed_puts, entry.closed_puts);
+      value.closed_puts = heads::closed_puts_after(parent->record.closed_puts, entry.closed_puts);
       reconstructed = make_materialization(std::move(value), std::move(state));
     }
   } catch (const MaintenanceStopping&) {
@@ -2337,7 +2337,7 @@ std::shared_ptr<const Materialization> Replica::materialized(const Hash256& hash
       record.previous = child.previous;
       record.hash = child.hash;
       record.payload = encode_after_counted(child.payload, working_state);
-      record.closed_puts = closed_puts_after(std::move(working_record.closed_puts), child.closed_puts);
+      record.closed_puts = heads::closed_puts_after(std::move(working_record.closed_puts), child.closed_puts);
       if (!valid_record_counted(record) || _codec->head_fields(working_state).merge_parents != child.merge_parents) return {};
       working_record = std::move(record);
     }
