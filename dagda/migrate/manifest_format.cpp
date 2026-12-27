@@ -378,4 +378,33 @@ Header verify_manifest(const std::filesystem::path& path) {
   throw ManifestDamaged("manifest " + path.string() + " ends with no trailer: it is truncated");
 }
 
+SectionStream::SectionStream(const std::filesystem::path& path) : _reader(path) {
+  const auto first = _reader.next();
+  if (!first || first->type != RecordType::header) throw ManifestDamaged("manifest " + path.string() + " has no header");
+  _header = first->header;
+  advance();
+}
+
+void SectionStream::next_item() {
+  const auto record = _reader.next();
+  if (!record) throw ManifestDamaged("manifest " + _reader.path().string() + " ends inside a section");
+  if (record->type == RecordType::item) {
+    _item = *record;
+    return;
+  }
+  if (record->type != RecordType::end) throw ManifestDamaged("manifest " + _reader.path().string() + " has a section with no end");
+  _item.reset();
+}
+
+void SectionStream::advance() {
+  _item.reset();
+  _begin.reset();
+  const auto record = _reader.next();
+  if (!record) throw ManifestDamaged("manifest " + _reader.path().string() + " ends with no trailer: it is truncated");
+  if (record->type == RecordType::trailer) return;
+  if (record->type != RecordType::begin) throw ManifestDamaged("manifest " + _reader.path().string() + " has an item outside a section");
+  _begin = record->begin;
+  next_item();
+}
+
 }  // namespace dagda::migrate::manifest_format

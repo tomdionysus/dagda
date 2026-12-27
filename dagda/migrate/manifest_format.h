@@ -213,6 +213,30 @@ class DAGDA_EXPORT ManifestReader {
   bool _ended = false;
 };
 
+// Reads a manifest's sections, one begin to its end at a time. Throws ManifestDamaged as the reader
+// does, and for a section or an item where none may be.
+class DAGDA_EXPORT SectionStream {
+ public:
+  explicit SectionStream(const std::filesystem::path& path);
+  const Header& header() const noexcept { return _header; }
+  // Whether it stands in a section; false past the last, once the trailer has been read.
+  bool in_section() const noexcept { return _begin.has_value(); }
+  const Begin& begin() const { return *_begin; }
+  // The current item; nothing at the section's end.
+  const Record* item() const noexcept { return _item ? &*_item : nullptr; }
+  void next_item();
+  // From a section's end alone.
+  void next_section() { advance(); }
+
+ private:
+  void advance();
+
+  ManifestReader _reader;
+  Header _header;
+  std::optional<Begin> _begin;
+  std::optional<Record> _item;
+};
+
 // Reads the whole manifest; throws ManifestDamaged unless it is whole and its
 // orders and counts hold. Returns its header.
 DAGDA_EXPORT Header verify_manifest(const std::filesystem::path& path);

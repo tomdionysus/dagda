@@ -21,6 +21,7 @@ namespace dagda::migrate {
 namespace {
 
 using namespace manifest_format;
+using Stream = SectionStream;
 using dannan::encoding::hex;
 
 // Hex of an id or other binary key; a text key as it is.
@@ -152,51 +153,6 @@ std::string frame_text(const Bytes& value) {
     return "undecodable (" + std::to_string(value.size()) + " bytes)";
   }
 }
-
-// Reads a manifest's sections, one begin to its end at a time.
-class Stream {
- public:
-  explicit Stream(const std::filesystem::path& path) : _reader(path) {
-    const auto first = _reader.next();
-    if (!first || first->type != RecordType::header) throw ManifestDamaged("manifest " + path.string() + " has no header");
-    _header = first->header;
-    advance();
-  }
-
-  const Header& header() const noexcept { return _header; }
-  bool in_section() const noexcept { return _begin.has_value(); }
-  const Begin& begin() const { return *_begin; }
-  // The current item; nothing at the section's end.
-  const Record* item() const noexcept { return _item ? &*_item : nullptr; }
-  void next_item() {
-    const auto record = _reader.next();
-    if (!record) throw ManifestDamaged("manifest " + _reader.path().string() + " ends inside a section");
-    if (record->type == RecordType::item) {
-      _item = *record;
-      return;
-    }
-    if (record->type != RecordType::end) throw ManifestDamaged("manifest " + _reader.path().string() + " has a section with no end");
-    _item.reset();
-  }
-  void next_section() { advance(); }
-
- private:
-  void advance() {
-    _item.reset();
-    _begin.reset();
-    const auto record = _reader.next();
-    if (!record) throw ManifestDamaged("manifest " + _reader.path().string() + " ends with no trailer: it is truncated");
-    if (record->type == RecordType::trailer) return;
-    if (record->type != RecordType::begin) throw ManifestDamaged("manifest " + _reader.path().string() + " has an item outside a section");
-    _begin = record->begin;
-    next_item();
-  }
-
-  ManifestReader _reader;
-  Header _header;
-  std::optional<Begin> _begin;
-  std::optional<Record> _item;
-};
 
 class Comparison {
  public:
