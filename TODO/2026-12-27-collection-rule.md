@@ -393,14 +393,14 @@ claim that names its space is a record of its own, one for each (object, space, 
   end; past it the answer is busy, never a success), or the unlink could take the new bytes after the put was answered. This node's own copy takes the same path as a peer's: one function, two callers.
 - **Refused by number.** `retain_named` answers the ids whose number was already released: the holder stores nothing and refuses by name (`put_closed`), and the evidence shows it as refused. The writer's half (leave the
   author, put again) is the hold's.
-- **Deferred puts.** The claim is appended unsynced, and the pool syncs the claims before it makes any DATA generation durable (a function handed to it by the composition root). So a covered ticket means bytes and claim both,
-  for the barrier and for `durability_covered` alike, at one state-device sync a flush and not one an extent. A sync in the barrier's handler alone would not do: another caller's flush can cover the generation first.
+- **Deferred puts.** The claim is appended unsynced, and the barrier's two callers (the holder's handler, and the writer for its own copy) call `sync_claims()` before they wait for the bytes: one state-device sync a barrier and not one an extent. Another caller's flush can cover the bytes first, so the "covered" hint in a
+  put's reply is given under a claim only when no claim is unsynced; without the hint the writer sends its barrier. (Changed 27 December from a sync inside the pool's flush: the reasons are in the plan's Decisions.)
 - **A claims sync that fails** drops the unsynced frames from the log while the tries in memory still hold them, and a claim already held is not written again. So the store then owes a checkpoint: until one is saved, the
-  sync throws and no generation is covered.
+  sync throws and that barrier is refused by name. No DATA disk goes offline for it.
 - **After a holder's restart** the bytes can be on disk and the claim not. The barrier's probe therefore carries the claim, and an object counts as present only once the claim is made again, durably, under the guard.
 - **Tests, red first:** the trailer's round trip in every combination and its refusals; the overhead bound holds with the longest of everything; a put's claim stands on every holder counted as evidence, this node's own included;
-  a put under a closed number is refused by name and stores nothing; a put meeting a delete in progress keeps its bytes, and past its end is busy; a deferred put's claim is durable once its ticket is covered by another's
-  flush; a failed claims sync covers nothing until a checkpoint is saved; a barrier's probe after a restart makes the claim again, or does not count the object; a put with no hold writes no claim.
+  a put under a closed number is refused by name and stores nothing; a put meeting a delete in progress keeps its bytes, and past its end is busy; a deferred put's claim is durable once its barrier answered, for a loose
+  object already here and durable too; no covered hint while a claim is unsynced; a failed claims sync fails the barrier by name until a checkpoint is saved, and takes no DATA disk offline; the same for frames another call's failed append dropped; a barrier's probe after a restart makes the claim again, or does not count the object; a put with no hold writes no claim.
 
 **To settle with step 6:** a holder that still has claims of an author R17 dropped: no entry must not read as "never closed" for ever.
 Its red test is named now, by the coordinator's order: `LedgerPutClaims.ADroppedAuthorsPutClaimsStillGo`.
