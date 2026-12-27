@@ -226,6 +226,112 @@ TEST(HeadsReplica, CommitStoreAcceptanceAndHeadsRoundTrip) {
   EXPECT_EQ(rerooted->historical(reconciliation.hash)->payload, reconciliation.payload);
 }
 
+// Three commits for the collection rule's stage 2: one whole, one that closes a further put of the
+// first author, and one from which the second author, finished, is dropped.
+struct ClosingCommits {
+  explicit ClosingCommits(const Record& genesis)
+      : first_head(head_with({"one"}, {{author(1), 1}})),
+        second_head(head_with({"one", "two"}, {{author(1), 2}})),
+        third_head(head_with({"one", "two", "three"}, {{author(1), 3}})),
+        first(test::record_closing(genesis.generation + 1, genesis.hash, first_head, {{author(1), 3}, {author(2), 5}})),
+        second(test::record_closing(first.generation + 1, first.hash, second_head, {{author(1), 4}, {author(2), 5}})),
+        third(test::record_closing(second.generation + 1, second.hash, third_head, {{author(1), 4}})) {}
+
+  void commit_to(Replica& replica) const {
+    commit_record(replica, first);
+    commit_record(replica, second, delta_between(first_head, second_head));
+    commit_record(replica, third, delta_between(second_head, third_head));
+  }
+
+  NeutralHead first_head;
+  NeutralHead second_head;
+  NeutralHead third_head;
+  Record first;
+  Record second;
+  Record third;
+};
+
+// The owner's codec knows nothing of the closed puts, and every way a record is rebuilt gives them back.
+TEST(HeadsReplica, ARestartKeepsTheClosedPutsOfEveryRecord) {
+  ReplicaBed bed;
+  const ClosingCommits commits(bed.genesis());
+  {
+    auto replica = bed.open();
+    ASSERT_NO_FATAL_FAILURE(commits.commit_to(*replica));
+    EXPECT_EQ(replica->committed().closed_puts, commits.third.closed_puts);
+  }
+  auto replica = bed.open();
+  EXPECT_EQ(replica->committed().hash, commits.third.hash);
+  EXPECT_EQ(replica->committed().closed_puts, commits.third.closed_puts);
+  for (const auto* record : {&commits.first, &commits.second, &commits.third}) {
+    const auto back = replica->historical(record->hash);
+    ASSERT_TRUE(back.has_value()) << record->generation;
+    EXPECT_EQ(back->closed_puts, record->closed_puts) << record->generation;
+    const auto whole = replica->full_history_record(record->hash);
+    ASSERT_TRUE(whole.has_value()) << record->generation;
+    EXPECT_EQ(whole->closed_puts, record->closed_puts) << record->generation;
+  }
+}
+
+// A space with many writers does not write them all again with every commit.
+TEST(HeadsReplica, ADeltaEntryHoldsOnlyWhatItChangesOfTheClosedPuts) {
+  ReplicaBed bed;
+  const ClosingCommits commits(bed.genesis());
+  auto replica = bed.open();
+  ASSERT_NO_FATAL_FAILURE(commits.commit_to(*replica));
+  const auto first = replica->history_entry(commits.first.hash);
+  const auto second = replica->history_entry(commits.second.hash);
+  const auto third = replica->history_entry(commits.third.hash);
+  ASSERT_TRUE(first && second && third);
+  EXPECT_EQ(first->body, HistoryEntry::Body::full);
+  EXPECT_EQ(first->closed_puts, commits.first.closed_puts);
+  ASSERT_EQ(second->body, HistoryEntry::Body::delta);
+  EXPECT_EQ(second->closed_puts, (HeadClock{{author(1), 4}}));
+  ASSERT_EQ(third->body, HistoryEntry::Body::delta);
+  EXPECT_EQ(third->closed_puts, (HeadClock{{author(2), 0}}));
+}
+
+TEST(HeadsReplica, AnotherReplicaTakesTheClosedPutsAndRefusesThemAltered) {
+  ReplicaBed bed;
+  const ClosingCommits commits(bed.genesis());
+  auto from = bed.open("from");
+  ASSERT_NO_FATAL_FAILURE(commits.commit_to(*from));
+  auto to = bed.open("to");
+  for (const auto* record : {&commits.first, &commits.second, &commits.third}) {
+    const auto entry = from->history_entry(record->hash);
+    ASSERT_TRUE(entry.has_value());
+    auto altered = *entry;
+    altered.closed_puts[author(1)] = 99;
+    EXPECT_FALSE(to->import_history(altered)) << record->generation;
+    ASSERT_TRUE(to->import_history(*entry)) << record->generation;
+    const auto back = to->historical(record->hash);
+    ASSERT_TRUE(back.has_value()) << record->generation;
+    EXPECT_EQ(back->closed_puts, record->closed_puts) << record->generation;
+  }
+  auto anchor = from->full_history_record(commits.second.hash);
+  ASSERT_TRUE(anchor.has_value());
+  EXPECT_TRUE(to->reanchor_history(*anchor));
+  anchor->closed_puts[author(1)] = 99;
+  EXPECT_FALSE(to->reanchor_history(*anchor));
+}
+
+TEST(HeadsReplica, ACutHistoryKeepsTheClosedPutsOfItsRoot) {
+  ReplicaBed bed;
+  const ClosingCommits commits(bed.genesis());
+  {
+    auto replica = bed.open();
+    ASSERT_NO_FATAL_FAILURE(commits.commit_to(*replica));
+    ASSERT_TRUE(replica->compact_history_if_safe(1, 1));
+    const auto root = replica->history_entry(commits.third.hash);
+    ASSERT_TRUE(root.has_value());
+    EXPECT_EQ(root->body, HistoryEntry::Body::full);
+    EXPECT_EQ(root->closed_puts, commits.third.closed_puts);
+  }
+  auto replica = bed.open();
+  EXPECT_FALSE(replica->historical(commits.second.hash).has_value());
+  EXPECT_EQ(replica->committed().closed_puts, commits.third.closed_puts);
+}
+
 // test_accept_commit_refreshes_checkpoint_on_both_repair_and_ordinary_paths (SM:877).
 TEST(HeadsReplica, AcceptRefreshesTheCheckpointOnBothPaths) {
   ReplicaBed bed;

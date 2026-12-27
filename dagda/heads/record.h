@@ -131,7 +131,8 @@ struct DAGDA_EXPORT HistoryEntry {
   std::vector<Hash256> merge_parents;  ///< The parents beyond the primary, at most merge_parents_limit.
   Body body = Body::full;              ///< Whole or delta.
   Bytes payload;                       ///< The whole payload, or the delta.
-  HeadClock closed_puts;               ///< The record's; beside a delta, only the entries raised over the primary parent's.
+  /// The record's; beside a delta, closed_puts_change() from the primary parent's.
+  HeadClock closed_puts;
   /// Ordered field by field.
   auto operator<=>(const HistoryEntry&) const = default;
 };
@@ -163,6 +164,10 @@ DAGDA_EXPORT bool clock_covers(const HeadClock& clock, const Dot& dot);
 /// closed puts as encode_clock() writes them. Throws std::runtime_error for a
 /// payload past 2^32 - 1 bytes or more closed puts than a clock may hold.
 DAGDA_EXPORT Hash256 record_hash(uint64_t generation, const Hash256& previous, std::span<const uint8_t> payload, const HeadClock& closed_puts = {});
+/// What makes `before` into `now`: each entry that differs, and 0 for an author `now` has not.
+DAGDA_EXPORT HeadClock closed_puts_change(const HeadClock& before, const HeadClock& now);
+/// `before` with a closed_puts_change() made to it.
+DAGDA_EXPORT HeadClock closed_puts_after(HeadClock before, const HeadClock& change);
 /// Whether the record's hash holds over its fields.
 DAGDA_EXPORT bool valid_record(const Record& record);
 /// generation 1, no parent: what a space begins at, given the owner's constant.

@@ -51,6 +51,10 @@ Hash256 record_hash(uint64_t generation, const Hash256& previous, std::span<cons
   return hash.finish();
 }
 
+HeadClock closed_puts_change(const HeadClock& /*before*/, const HeadClock& /*now*/) { return {}; }
+
+HeadClock closed_puts_after(HeadClock before, const HeadClock& /*change*/) { return before; }
+
 bool valid_record(const Record& record) { return record.generation != 0 && record_hash(record.generation, record.previous, record.payload) == record.hash; }
 
 Record genesis_record(std::span<const uint8_t> payload) {
