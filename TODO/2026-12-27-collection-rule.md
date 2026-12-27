@@ -72,7 +72,7 @@ provider. The collector gives that host the id, the stamp and the token, and doe
 be written into `collect_garbage`'s contract, and a host that erases by key alone is told. Until then the late-write race is the host's.
 
 **An absent member.** The grace way asks no member, so an absence does not stop it. The sooner way waits for as long as one member neither answers nor
-is retired. Nothing today names that member. Wanted: a figure giving the space, the member, since when, and the bytes waiting. 
+is retired. Nothing today names that member. Wanted: a figure giving the space, the member, since when, and the bytes waiting.
 
 **A claim nobody can end (read 2026-12-27).** All of the above frees only what has no claim. A claim is released by a clock, and an author not proven to be a
 space's own, one listed by a space elsewhere, and every node id get clock zero. So on a node that releases by its own spaces, a claim under such an author is
