@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -209,6 +210,96 @@ TEST(StoreClassPlacement, APullKnowsTheClassBeforeItMovesBytes) {
   // Only the node that lacks them runs its passes, so whatever moves, it pulled.
   ASSERT_TRUE(converge({&other}, {id, after}, [&] { return other.data().has(after); }));
   EXPECT_FALSE(other.data().has(id));
+}
+
+TEST(StoreClassPlacement, WithNoClassDeclaredACopyOfUnrecordedClassStillLeavesWhenItIsSurplus) {
+  Cluster cluster;
+  std::vector<ClusterNode*> nodes;
+  for (const auto* name : {"a", "b"}) nodes.push_back(&cluster.add(name, classed(1, {})));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  std::optional<ObjectId> id;
+  for (uint8_t salt = 0; !id; ++salt) {
+    ASSERT_LT(salt, 200);
+    const auto bytes = pattern(4096, salt);
+    if (nodes[0]->store().should_own(object_id(bytes))) continue;
+    id = object_id(bytes);
+    ASSERT_TRUE(nodes[0]->data().put(*id, bytes));
+  }
+  EXPECT_TRUE(converge(nodes, {*id}, [&] { return holders(nodes, *id) == std::set<std::string>{"b"}; }));
+}
+
+TEST(StoreClassPlacement, TheSurveyCountsAnObjectShortByItsOwnClass) {
+  Cluster cluster;
+  std::vector<ClusterNode*> nodes;
+  const std::vector<PlacedClass> classes{{.name = "once", .copies = 1, .capability = {}}, {.name = "wide", .copies = 3, .capability = {}}};
+  for (const auto* name : {"a", "b", "c"}) nodes.push_back(&cluster.add(name, classed(2, classes)));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  // One copy of the first is all it is due; two of the second, enough by the default, leave it short.
+  const auto single = pattern(4096, 11);
+  const auto broad = pattern(4096, 12);
+  ASSERT_TRUE(nodes[0]->data().put(object_id(single), single, ledger::PutClasses::written("once")));
+  for (size_t i = 0; i < 2; ++i) ASSERT_TRUE(nodes[i]->data().put(object_id(broad), broad, ledger::PutClasses::written("wide")));
+  std::vector<ObjectId> ids{object_id(single), object_id(broad)};
+  std::sort(ids.begin(), ids.end());
+  test::TestProvider provider;
+  provider.answer.data = ids;
+  provider.answer.complete = true;
+  // One node that holds both, and one that holds neither and knows their classes from the holders alone.
+  for (auto* node : {nodes[0], nodes[2]}) {
+    node->publish_inventory(provider);
+    ASSERT_TRUE(wait_until(
+        [&] {
+          (void)node->availability().refresh();
+          const auto snapshot = node->availability().snapshot();
+          return snapshot && snapshot->survey.peers_asked == 2 && snapshot->survey.peers_failed == 0;
+        },
+        30s));
+    const auto counted = node->availability().snapshot()->copies;
+    EXPECT_EQ(counted.objects, 2u) << node->name();
+    EXPECT_EQ(counted.below, 1u) << node->name();
+    EXPECT_EQ(counted.last_copy, 0u) << node->name();
+  }
+}
+
+TEST(StoreClassPlacement, TheCopyCountIsByTheClassAndSaysWhenItIsNotKnown) {
+  Cluster cluster;
+  std::vector<ClusterNode*> nodes;
+  for (const auto* name : {"a", "b", "c"}) nodes.push_back(&cluster.add(name, classed(3, {{.name = "once", .copies = 1, .capability = {}}})));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto bytes = pattern(4096, 13);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(nodes[0]->data().put(id, bytes, ledger::PutClasses::written("once")));
+  const auto held = nodes[0]->store().copies(id, 10s);
+  EXPECT_TRUE(held.classes_known);
+  EXPECT_EQ(held.wanted, 1u);
+  EXPECT_EQ(held.held, 1u);
+  const auto elsewhere = nodes[1]->store().copies(id, 10s);
+  EXPECT_FALSE(elsewhere.classes_known);
+  EXPECT_EQ(elsewhere.held, 1u);
+}
+
+TEST(StoreClassPlacement, CapacityIsThatOfTheClassAnUnclassedWriteIsOf) {
+  // The same nodes twice: three copies of everything, and one of what is written with no class.
+  const auto total = [](std::vector<PlacedClass> classes, std::string stored_kind) {
+    Cluster cluster;
+    std::vector<ClusterNode*> nodes;
+    for (const auto* name : {"a", "b", "c"}) {
+      auto options = classed(3, classes);
+      options.store.stored_kind_class = stored_kind;
+      nodes.push_back(&cluster.add(name, options));
+    }
+    cluster.start_all();
+    EXPECT_TRUE(cluster.converged());
+    uint64_t out = 0;
+    EXPECT_TRUE(wait_until([&] { return (out = nodes[0]->store().logical_capacity().total) > 0; }, 30s));
+    return out;
+  };
+  const auto thrice = total({}, {});
+  const auto once = total({{.name = "bulk", .copies = 1, .capability = {}}}, "bulk");
+  EXPECT_EQ(once, 3 * thrice);
 }
 
 }  // namespace
