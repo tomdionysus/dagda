@@ -120,10 +120,18 @@ const Registration ids(
         (void)message::decode_ids(data, message::max_valid_batch);
       } catch (const DecodeError&) {
       }
+      try {
+        (void)message::decode_control_question(data);
+      } catch (const DecodeError&) {
+      }
     },
     [] {
       const std::vector<store::ObjectId> sought{sample_id(1), sample_id(2), sample_id(3)};
-      return std::vector<Bytes>{message::encode_ids(sought)};
+      contract::PutClaim claim;
+      claim.space.bytes.fill(1);
+      claim.author.bytes.fill(2);
+      claim.number = 3;
+      return std::vector<Bytes>{message::encode_ids(sought), message::encode_control_question(sought, claim)};
     });
 
 const Registration presence(

@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 
 #include "dagda/contract/claim_store.h"
 #include "dagda/export.h"
@@ -25,12 +26,17 @@ enum class PutClaimed : uint8_t {
   deleting,  ///< A delete had the object until the end: try again later.
 };
 
-/// Claims `id` for the put that is about to store it, on this holder: before the bytes, so that no
-/// delete passes its check between the two. The object need not be here yet, and a claim whose bytes
-/// then fail to land does no harm; it goes when its number is closed. Waits for a delete that has the
+/// Claims every one of `ids` for the put that is about to store them, on this holder: before the bytes, so that no
+/// delete passes its check between the two. An object need not be here yet, and a claim whose bytes
+/// then fail to land does no harm; it goes when its number is closed. Short of `stands`, some of the
+/// ids may have been claimed, which does no harm either. Waits for a delete that has the
 /// object marked, at most until `end`, then on the claims' journal; the object's claim guard is let go
 /// before it returns, so it is never held across the DATA device. A holder's one way to claim for a
 /// put, its own copy's and a peer's. Thread-safe.
+DAGDA_EXPORT PutClaimed claim_put(ClaimLocks& locks, contract::ClaimStore& claims, contract::RetentionClass object_class, std::span<const ObjectId> ids,
+                                  const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end)
+    DANNAN_EXCLUDES(dannan::contract::no_io);
+/// The same for one object.
 DAGDA_EXPORT PutClaimed claim_put(ClaimLocks& locks, contract::ClaimStore& claims, contract::RetentionClass object_class, const ObjectId& id,
                                   const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end)
     DANNAN_EXCLUDES(dannan::contract::no_io);

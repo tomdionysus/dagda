@@ -4331,16 +4331,23 @@ void DistributedStore::offer_control(std::vector<ObjectId> ids, std::chrono::mil
   if (!queued) boost::asio::post(executor, [shared]() mutable { (*shared)(ControlOffer{}); });
 }
 
-ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input, std::chrono::milliseconds deadline, const std::optional<contract::PutClaim>&) {
+ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input, std::chrono::milliseconds deadline,
+                                             const std::optional<contract::PutClaim>& claim) {
   auto ids = input;
   std::sort(ids.begin(), ids.end());
   ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
   ControlOffer out;
-  // What this node does not hold is not offered.
-  if (std::any_of(ids.begin(), ids.end(), [&](const ObjectId& id) { return !_control.has(id); })) return out;
   // Every call is placed within what is left of the caller's deadline (Ilmarinen's finding,
   // 2026-12-14: asked in turn, a one-way cut held the caller both call bounds per peer).
   const auto ends = _time.now() + deadline;
+  // Claimed here first, then looked for: a copy a delete took before the claim is not held here.
+  if (claim && !ids.empty()) {
+    const auto claimed = claim_put(_data.claim_locks(), _claims, contract::RetentionClass::control, ids, *claim, _time, ends);
+    out.put_closed = claimed == PutClaimed::closed;
+    if (claimed != PutClaimed::stands) return out;
+  }
+  // What this node does not hold is not offered.
+  if (std::any_of(ids.begin(), ids.end(), [&](const ObjectId& id) { return !_control.has(id); })) return out;
   const std::function<std::chrono::milliseconds()> remaining = [&] {
     return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(ends - _time.now()));
   };
@@ -4374,8 +4381,8 @@ ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input,
       for (size_t p = 0; p < peers.size(); ++p)
         for (size_t offset = 0; offset < ids.size(); offset += probe_batch) {
           const auto end = std::min(ids.size(), offset + probe_batch);
-          requests.push_back(
-              {peers[p], message::have_control_objects, message::encode_ids(std::span<const ObjectId>(ids.data() + offset, end - offset)), FrameType::control});
+          requests.push_back({peers[p], message::have_control_objects,
+                              message::encode_control_question(std::span<const ObjectId>(ids.data() + offset, end - offset), claim), FrameType::control});
           asked.emplace_back(p, offset);
         }
       const auto outcomes =
@@ -4391,11 +4398,21 @@ ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input,
           for (size_t k = 0; k < size; ++k)
             if (!held[k]) missing[p].push_back(ids[offset + k]);
         } catch (const std::exception& error) {
-          _logger.debug("CONTROL presence probe peer=" + peers[p].host + " error=" + error.what() + "; sending the whole graph");
+          _logger.debug("CONTROL presence probe peer=" + peers[p].host + " error=" + error.what() +
+                        (claim ? "; not claimed, so not sent" : "; sending the whole graph"));
           probed[p] = false;
+          if (const auto refusal = outcomes[i].reply ? dannan::net::refusal_of(*outcomes[i].reply) : std::nullopt;
+              claim && refusal && refusal->code == "put_closed")
+            out.put_closed = true;
         }
       }
       for (size_t p = 0; p < peers.size(); ++p) {
+        // Bytes sent to a peer that did not say it claimed them would stand there unclaimed.
+        if (!probed[p] && claim) {
+          missing[p].clear();
+          failed[p] = true;
+          continue;
+        }
         if (!probed[p]) missing[p] = ids;
         if (missing[p].size() != ids.size())
           _logger.debug("CONTROL graph peer=" + peers[p].host + " referenced=" + std::to_string(ids.size()) + " missing=" + std::to_string(missing[p].size()));

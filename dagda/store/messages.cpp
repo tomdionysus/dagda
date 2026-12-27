@@ -230,9 +230,29 @@ void put_length(Bytes& out, uint64_t size) {
 
 }  // namespace
 
-Bytes encode_control_question(std::span<const ObjectId> ids, const std::optional<contract::PutClaim>&) { return encode_ids(ids); }
+Bytes encode_control_question(std::span<const ObjectId> ids, const std::optional<contract::PutClaim>& claim) {
+  auto out = encode_ids(ids);
+  if (!claim) return out;
+  Writer tail;
+  encode_claim(tail, *claim);
+  out.insert(out.end(), tail.data().begin(), tail.data().end());
+  return out;
+}
 
-ControlQuestion decode_control_question(std::span<const uint8_t> payload) { return {decode_ids(payload), std::nullopt}; }
+ControlQuestion decode_control_question(std::span<const uint8_t> payload) {
+  const auto listed = 4 + static_cast<size_t>(Reader(payload).u32()) * 32;
+  ControlQuestion out;
+  if (payload.size() <= listed) {
+    out.ids = decode_ids(payload);
+    return out;
+  }
+  out.ids = decode_ids(payload.first(listed));
+  Reader reader(payload.subspan(listed));
+  if (reader.u8() != claim_mark) throw DecodeError("a question's ids are followed by something other than a put's claim");
+  out.claim = decode_claim(reader);
+  reader.finish();
+  return out;
+}
 
 std::span<uint8_t> object_room(Bytes& payload, const ObjectId& id, uint64_t size) {
   payload.clear();

@@ -222,14 +222,31 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
       return reply(message::bool_reply, message::encode_bool(_data.valid(id)));
     }
     if (type == message::have_objects || type == message::have_control_objects) {
-      const auto ids = message::decode_ids(request.payload);
+      const auto question = type == message::have_control_objects ? message::decode_control_question(request.payload)
+                                                                  : message::ControlQuestion{message::decode_ids(request.payload)};
+      const auto& ids = question.ids;
       std::vector<bool> present;
       present.reserve(ids.size());
       if (type == message::have_control_objects) {
         // The CONTROL counterpart answers from the control store and never
         // touches DATA (law 1).
+        if (question.claim)
+          if (auto refused = scope_refusal(peer, std::nullopt)) return std::move(*refused);
         const auto slot = admit_control();
         if (!slot) return busy();
+        // Asked for a put: every id is claimed for it, held or not, and then no delete can begin on one, so
+        // the answer holds. The slot is held, so a delete under way is not waited for.
+        if (question.claim) {
+          const auto& source = _context.time().source();
+          switch (claim_put(_data.claim_locks(), _claims, contract::RetentionClass::control, ids, *question.claim, source, source.now())) {
+            case PutClaimed::stands:
+              break;
+            case PutClaimed::closed:
+              return Handled::failed(409, "put_closed", "the put's number is closed here");
+            case PutClaimed::deleting:
+              return Handled::failed(503, "storage_busy", "a delete has one of the objects");
+          }
+        }
         for (const auto& id : ids) present.push_back(_control.has(id));
         return reply(message::have_control_objects_reply, message::encode_presence(present));
       }
