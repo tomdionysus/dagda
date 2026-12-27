@@ -77,7 +77,9 @@ build node C, to start when `run45b.exit` is there (red 3 of 3, then green with 
 headers: `control` last in `TreeReferences` and `TreeRecordShape`, `TreeNodeChild::named`, the census counting both. A codec whose two
 answers differ on CONTROL is refused by `Tree::encode_record`, naming the key; a difference in DATA is not, as hosts may have one.
 Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
-**NEXT local work: test 12 and the sweep ruling, red first, on feature/space-references. The red tests are committed (`9bdf17d1f`, not compiled or run); the code is next.** What the code does today (that branch's lines):
+**NEXT local work: test 12 and the sweep ruling, red first, on feature/space-references. The two-list rule is written: red `9bdf17d1f`, code `130444f82`, neither compiled nor run. Its run is
+`run7h.sh` on build node C (after `run7g`; its trees are there: red7h, broken7ha to c, green7h), expected 13 of 13 red; broken-a 4, broken-b 3, broken-c 2 failed; green and its suites pass but for the lone-genesis case.
+Test 12 is next.** What the code does today (that branch's lines):
 - `Node::maintenance_loop` (`node.cpp:1725`): after a pass `next_gc` is `interval` on if it has not settled, else `gc_interval` (5 min). "Settled" (`gc_pass_locked`,
   `:1199`) looks at the DATA sweep alone, so CONTROL work left over waits the whole rest (case a). Only a rebuilt inventory pulls `next_gc` in (`:1773`); a hold dropped, a window
   that has run, a member's answer or a claim released do not. A sweep that put something off is run again every interval until its grace has run (case e: it polls).
@@ -85,6 +87,9 @@ Collection in bounded pieces, continuously, is a property of step 7 with its own
   only when the walk ends in a call that also removed something (`:424`), one pack for that round. A walk that breaks on a newer generation has already moved its cursor past the object.
 - `UnreferencedSince` keeps when each object was first seen, on disk, so it can say the earliest due time; both sweeps' cursors are in memory only (case f: a restart walks from the beginning).
 - `MaintenanceGates` holds a sweep back for a quiet window after any event or generation move, ten windows at most.
+Read for test 12 (2026-12-27): `Node::maintenance_loop` also calls `inventory_step` on every repair turn (`node.cpp:1765`), so a rebuild there leaves GC an inventory already built; its comment "Never swept in the
+pass that built it" (`:1771`) is to be reworded with test 12. `UnreferencedSince::matured` is the only way in: it needs a call for the earliest sighting to mature. A sighting an unfinished walk has not renewed is
+dropped by `pass_complete`, so a place kept over a restart must keep the renewed marks with it (`renewed` is true on load today, which only keeps one for longer).
 Shape: each sweep's step reports `more` (its walk or its compaction has work now) and `due_at` (the earliest sighting to mature); the loop runs the next piece at once while there is `more`
 (giving way between pieces, by the turns and the share it has), at `due_at` otherwise, and not at all with neither, until an event. The compaction is a piece of its own, one pack a piece.
 The walks' places are kept beside the sightings. The ruling goes into the same step: the pass that built an inventory may remove what the one before it also lacked.
