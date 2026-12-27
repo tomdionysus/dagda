@@ -84,6 +84,10 @@ Stop the node and copy its whole state directory, then upgrade it. The copy is t
 - **A store a later Dagda kept slot floors in does not open here.** Dagda on Dannan 0.16.0 keeps each slot's
   stamp floor and forget floor; this version would drop them, and a lost floor is lost state, so it refuses
   such a file, naming it and the floor, and changes nothing. Go back only from the copy.
+- **`dagda-migrate --reverse` does not take every state back to layout v18.** It refuses, by name and before its first
+  write, a state that holds a claim naming its space, the time an object was put again, or put numbers: this node's, or
+  those a head says are closed. Layout v18 has no place for them. Such a state goes back only as the copy made before it
+  moved forward.
 
 A node put back from its copy has forgotten what it did since: follow @ref restore "Restoring a node from a backup"
 before it starts.
