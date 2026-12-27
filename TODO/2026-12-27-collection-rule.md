@@ -487,7 +487,7 @@ Its red test is named now, by the coordinator's order: `LedgerPutClaims.ADropped
 space leaves another's claim; a dropped hold's claim goes with no later commit; a shared hold stays open past its first commit; the author's answer is never ahead of its head; a number is
 not given twice after a restart or a restored store; a commit and a merge carry every author's closed puts though the owner's codec knows nothing of them; a record without the field keeps its hash; a clock at its bound still takes a commit of a writer that puts; a deferred put's claim survives a crash after the barrier; an older ledger is read as zero space, and a v20 one is refused by the older reader.
 
-## The state's marker (layout v20), found and decided 2026-12-27, about 20:05Z (nothing written)
+## The state's marker (layout v20), found and decided 2026-12-27, about 20:05Z (written, `94a921e4` red, `30a00a01`; not yet compiled)
 
 **The fault it closes, by reading.** A released Dagda looks only whether `retention/ledger` exists and never reads what it says (base `ledger/retention.cpp`, its open; ours since `2`). While a named claim's frame is in the
 journal it refuses the unknown operation; after a checkpoint the claims are in the named tries alone, which it does not know, so it opens the state, reads those objects as claimed by nothing, and can free live ones. The marker "2"
@@ -510,5 +510,6 @@ therefore protects nothing from an older build. `<state>/storage-layout` does: e
 2. a v19 state of the domain opens and is v20 after; of another domain it is refused and left as it was;
 3. a marker that cannot be written leaves v19 and opens nothing;
 4. the text a released Dagda expects is not what a state holds once a named claim is in it: a node opened over a v19 state, one claim, a checkpoint;
-5. a stop between the marker and the ledger opens again whole (`ledger` tests);
+5. a stop between the marker and the ledger opens again whole (the ledger's own cases for "1", which reads no state marker);
+   The node case stands without a checkpoint: the marker moves at the open, before any claim can be made.
 6. a move from v18 ends at v20; `--reverse` from v20 without named claims reaches v18; with one it is refused as now.

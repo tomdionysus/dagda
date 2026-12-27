@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 20:05Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 20:14Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
 never GitHub; apart from them the two are equal, the forge's `github-pull/1` and `/2` having been deleted on the maintainer's word (16:57Z). Ordinary pushes go to both, never forced. Kept on the old history on purpose:
@@ -15,8 +15,8 @@ build hosts deleted; GitHub's own two merged pull request refs, which only GitHu
 
 **Stage 1 (renewals): its named cases pass** (`COMPLETED.md`), reported to the coordinator. It counts as green only once the 46 fixture cases and the restamp case have run (`runput.sh`'s suites; the coordinator). One condition to hold to: a renewed loose object's time has no barrier of its own, so **stage 1 never reaches a live node without stage 2's put claim**.
 
-**In hand: stage 2 on feature/space-references** (pushed, tip `b8c8fe0c`). Done: the ledger's named claims and their migration (`COMPLETED.md`). Written and not yet green: everything in the table, run one after the other
-on build-host-4 in `/root/dagda-stage1` (one tree, two cores), scripts and trees there. `runtip.sh` ended at 19:54Z: the whole branch at `4ed8423d` builds, 191 of 191, no error (warnings to mend, one small commit: a shadowed `ids` in `store/distributed_store.cpp:1147`, the loop copy in `heads_caught_up_test.cpp:1039`, a missing initialiser in `store_repair_test.cpp:4720`, `WorkContext` from braces three times in `node_declared_spaces_test.cpp`). `runput2.sh` runs since 19:55Z. The table's other scripts follow it, in order.
+**In hand: stage 2 on feature/space-references** (pushed, tip `445882b4`). Done: the ledger's named claims and their migration (`COMPLETED.md`). Written and not yet green: everything in the table, run one after the other
+on build-host-4 in `/root/dagda-stage1` (one tree, two cores), scripts and trees there. `runtip.sh` ended at 19:54Z: the whole branch at `4ed8423d` builds, 191 of 191, no error; its warnings are mended (`1955f3f8`, `445882b4`), and the fuzz targets compiled in it. `runput2.sh` runs since 19:55Z. The table's other scripts follow it, in order.
 
 The holder's question is written (red `338491d4`, `b1d2ea12`; code `b8c8fe0c`), never compiled: `Exchange::closed_puts` and `Exchange::authors_answer`, `NodeClosedPuts` 9 cases, all of which fail on the red tree.
 
@@ -29,9 +29,10 @@ The holder's question is written (red `338491d4`, `b1d2ea12`; code `b8c8fe0c`), 
 | `runowed.sh` | what is owed under a claim is paid under it, and plainly once its number is closed (`655e6d90`, `6bfd0323` red; `63a93135`, `07d4f767` code) | `owed.exit`: redowed 1 (9 of 10); looseowed 1; greenowed 0 (10); suite 0 |
 | `runheld.sh` (trees `1955f3f8` and `772f2f98`) | what is put under a writer's hold is claimed for it everywhere it is counted | `held.exit`: redheld 1 (7 of 7 of `NodeHeldPuts` without the threads case); redthreads 1 (`SeveralThreadsAddToOneHold` alone: a race, it may crash); greenheld 0 (8, and `ContextAfterStop.*`); suite 0 |
 | `runclosed.sh` (trees `b1d2ea12` and `b8c8fe0c`) | which puts a holder may take as closed | `closedq.exit`: redclosedq 1 (9 of 9 of `NodeClosedPuts`); greenclosedq 0 (9, and the messages' cases); suite 0 |
+| `runmark.sh` (trees `94a921e4` and `445882b4`) | the state's marker: v20 before a claim names its space | `mark.exit`: redmark 1 (8 of 8); greenmark 0; suite 0 |
 
-`redput` has run: 13 of 13 failed, as designed. `fuzz/store_fuzz.cpp` still needs a compile. No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are `990be292`, `989c6b5e`, `4ed8423d` and in every shipped tree. The shadowed `ids` in `distributed_store.cpp` is mended in `1955f3f8`; a copied loop variable in `heads_caught_up_test.cpp` (line 1039) still warns.
-**Next, in order:** (1) the state's v20 marker: decided, six red tests listed ("The state's marker" in the collection-rule file), nothing written; an older Dagda would otherwise read named claims as none; (2) stage 3, the rule. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
+`redput` has run: 13 of 13 failed, as designed. redcommit, redhold and loose have ended 1 as designed; their counts are not read yet. No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are `990be292`, `989c6b5e`, `4ed8423d` and in every shipped tree.
+**Next, in order:** (1) stage 3, the rule: its tests first; the state's v20 marker is written (red `94a921e4`, code `30a00a01`), never compiled, its run last in the table; (2) the runs' counts to `COMPLETED.md` and the coordinator. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
 
 **The class placement run has ended** (counts in `COMPLETED.md`); three of its 1043 suite cases failed. `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is a known red. Two are to be looked at:
 `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s; an object dropped stays on `a`; likely the same fault, not shown) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
