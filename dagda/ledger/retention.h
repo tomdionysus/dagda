@@ -146,10 +146,14 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   /// already held, or already released, is not written. Throws std::invalid_argument for a dot with no
   /// origin or sequence, and what the log throws; then none of them was made.
   void retain_dots(RetentionClass, const std::map<RetentionDot, std::vector<ObjectId>>& by_dot) override;
+  /// Claims each claim's objects for its space, all under one sync; the objects refused.
+  std::vector<ObjectId> retain_named(RetentionClass, const std::map<contract::NamedClaim, std::vector<ObjectId>>&) override;
   /// Whether any claim on the object stands.
   bool retained(RetentionClass, const ObjectId&) const override;
   /// The object's adds and removes, each origin with its sequence; empty without a record.
   Claims claims(RetentionClass, const ObjectId&) const override;
+  /// Everything kept of the claims that name a space on one object, by space, kind and author.
+  std::vector<contract::NamedClaimState> named_claims(RetentionClass, const ObjectId&) const override;
   /// Records when this node's host put a known object again; one synced log frame, and none when
   /// nothing changes. Throws std::invalid_argument for a time of zero, and what the log throws.
   bool put_again(RetentionClass, const ObjectId&, uint64_t unix_ms) override;
@@ -164,6 +168,8 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   size_t release_unreferenced(RetentionClass, const contract::IdLookup& live, const RetentionClock& observed, size_t operation_budget) override;
   /// Releases the claims `observed` has seen on the objects named; how many changed.
   size_t release_observed(RetentionClass, const std::vector<ObjectId>& ids, const RetentionClock& observed) override;
+  /// Releases one space's claims the mark has seen on the objects named; how many objects changed.
+  size_t release_named(RetentionClass, const std::vector<ObjectId>& ids, const contract::SpaceMark&) override;
   /// How many objects hold a claim: walks the whole class.
   size_t claim_objects(RetentionClass) const override;
   /// Checkpoints once the log holds `record_threshold` frames or 64 MiB.

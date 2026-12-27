@@ -558,6 +558,12 @@ size_t RetentionStore::release_observed(RetentionClass type, const std::vector<O
   return released;
 }
 
+std::vector<ObjectId> RetentionStore::retain_named(RetentionClass, const std::map<contract::NamedClaim, std::vector<ObjectId>>&) { return {}; }
+
+std::vector<contract::NamedClaimState> RetentionStore::named_claims(RetentionClass, const ObjectId&) const { return {}; }
+
+size_t RetentionStore::release_named(RetentionClass, const std::vector<ObjectId>&, const contract::SpaceMark&) { return 0; }
+
 size_t RetentionStore::claim_objects(RetentionClass type) const { return retained_ids(type).size(); }
 
 bool RetentionStore::compact_if_needed(size_t record_threshold) {

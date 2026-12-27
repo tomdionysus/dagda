@@ -70,6 +70,7 @@ add_executable(dagda_tests
   ledger_held_ledger_test.cpp
   ledger_holds_test.cpp
   ledger_horizon_builder_test.cpp
+  ledger_named_claims_test.cpp
   ledger_object_trie_test.cpp
   ledger_claim_debts_test.cpp
   ledger_owed_copies_test.cpp
