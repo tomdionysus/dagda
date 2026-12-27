@@ -422,3 +422,6 @@ heads_fuzz.cpp 234-300; fixtures/heads.h `record_closing`. The model for the fil
 - **`closed_puts_after`** sends only authors in the head's clock, so a dropped author does not spread back.
 - **`Exchange::closed_puts`** trims first, then reads the own numbers and the facts, both before `every_head_usable()`. With
   nothing wanted, or while recovery is required, it still says nothing.
+- **The numbers travel with the acceptance, not with `put_commit`** (Dagda, 22:55Z; still "a commit's own message", as agreed).
+  Every path that gives a peer a head ends in `accept_commit`; most never send `put_commit`. The receiver learns them
+  beside that head once it has accepted it, so nothing waits on the receiver's side.
