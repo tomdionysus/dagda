@@ -27,6 +27,12 @@ Changed:
   nodes cannot be renewed is not taken. The new time of a packed object is on the disk before the
   answer; that of an object in a file of its own may be lost with the power. Nothing changes on the wire.
   `docs/guide/objects.md`.
+- **The claims ledger keeps claims that name their space** (`contract::ClaimStore::retain_named`, `release_named`,
+  `named_claims`). Each is one author's, for one space, a commit's or a put's; a release for one space ends that space's
+  claims alone, and nothing bounds how many spaces or authors claim one object. They are two more tries beside the
+  ledger's own (`retention/ledger-data-named`, `retention/ledger-control-named`) and two more journal operations. The
+  marker `retention/ledger` now says "2": an older ledger is brought up at its first open, its claims read as claims with
+  no space, and an older Dagda does not read the result. A ledger with a trie missing is refused, never read as empty.
 - **The count of disks online is the count now.** A disk that failed stayed in `StoragePool::online_backends()` until the
   pool's next look at its disks, so the readiness report and what a node tells its peers of its store said it was still
   there. The count now moves with the disk.

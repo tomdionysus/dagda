@@ -54,6 +54,10 @@ inline constexpr uint8_t op_release = 2;
 inline constexpr uint8_t op_prune = 3;
 /// The operation byte of a put again frame.
 inline constexpr uint8_t op_put_again = 4;
+/// The operation byte of a frame of claims that name their space.
+inline constexpr uint8_t op_claim_named = 5;
+/// The operation byte of a frame that releases one space's claims.
+inline constexpr uint8_t op_release_named = 6;
 
 /// One object's observed-remove state: per origin, the highest undominated
 /// add, and the highest remove context seen of an origin whose add a release
@@ -63,8 +67,8 @@ struct DAGDA_EXPORT ObjectState {
   std::map<NodeId, uint64_t> adds;
   /// Per origin, the highest sequence a release that took one of its adds had seen.
   std::map<NodeId, uint64_t> removed;
-  /// When this node's host last put the object again, Unix ms; zero for never. Kept beside a claim or
-  /// a release, never alone.
+  /// When this node's host last put the object again, Unix ms; zero for never. Alone in a record only
+  /// where every claim on the object names its space, which is kept apart.
   uint64_t put_again_ms = 0;
   /// Nothing kept: the object needs no record.
   bool empty() const noexcept { return adds.empty() && removed.empty(); }
@@ -93,6 +97,34 @@ DAGDA_EXPORT Bytes encode_prune(RetentionClass, std::span<const ObjectId>);
 /// put again: u64 Unix ms | u32 n | id x n.
 DAGDA_EXPORT Bytes encode_put_again(RetentionClass, uint64_t unix_ms, std::span<const ObjectId>);
 
+/// What one object keeps of one author's claims of one kind for one space.
+struct DAGDA_EXPORT NamedEntry {
+  /// The object.
+  ObjectId id{};
+  /// The space, the kind, the author and how far each side has come.
+  contract::NamedClaimState claim;
+  /// Equal when both parts are.
+  bool operator==(const NamedEntry&) const = default;
+};
+/// How many of an object's first bytes begin the key of each of its named claims.
+inline constexpr uint8_t named_object_bytes = 16;
+/// How many bytes of a key say which object and which space: a release reads no other space's.
+inline constexpr uint8_t named_space_bytes = 24;
+/// Where a named claim's record is kept: the object's first 16 bytes, 8 of the space's hash, 8 of the
+/// kind's and author's. Claims whose keys are the same share a record, which names each in full.
+DAGDA_EXPORT ObjectId named_key(const ObjectId&, const contract::SpaceId&, contract::ClaimKind, const NodeId&);
+/// A named claims record: (the object's last 16 bytes | space 32 | u8 kind | author 16 | u64 claimed |
+/// u64 released) x n, in the order of the object, space, kind and author. Throws std::runtime_error for
+/// a record past ObjectTrie::value_max: 202 claims whose keys are all the same.
+DAGDA_EXPORT Bytes encode_named(std::span<const NamedEntry>);
+/// The entries of the record under `key`. Throws dannan::net::DecodeError for none, for a zero space or
+/// author, an unknown kind, an entry with neither side, entries out of order or repeated, or truncated bytes.
+DAGDA_EXPORT std::vector<NamedEntry> decode_named(const ObjectId& key, std::span<const uint8_t>);
+/// claim: space 32 | u8 kind | author 16 | u64 sequence | u32 n | id x n.
+DAGDA_EXPORT Bytes encode_claim_named(RetentionClass, const contract::NamedClaim&, std::span<const ObjectId>);
+/// release: space 32 | commits | closed puts | u32 m | id x m, each clock u32 n | (author 16, u64 sequence) x n.
+DAGDA_EXPORT Bytes encode_release_named(RetentionClass, const contract::SpaceMark&, std::span<const ObjectId>);
+
 }  // namespace retention_format
 
 /// Whether `root` (<state>/retention) holds a checkpoint from before the claims
@@ -107,16 +139,22 @@ DAGDA_EXPORT bool retention_holds_unmoved_checkpoint(const std::filesystem::path
 /// concurrent branch's claim survives it. A record names only origins that
 /// claimed its object, never the rest of the clock that released it.
 ///
-/// Each class's claims live in an object trie (`retention/ledger-data` and
-/// `retention/ledger-control` under the state directory), one record an
-/// object, so memory is the tries' caches whatever the number of claims.
+/// Each class's claims with no space live in an object trie
+/// (`retention/ledger-data` and `retention/ledger-control` under the state
+/// directory), one record an object. Its claims that name their space live in
+/// another (`retention/ledger-data-named` and `retention/ledger-control-named`),
+/// a record for each object, space, kind and author, so nothing bounds how many
+/// spaces or authors claim one object. Memory is the tries' caches whatever the
+/// number of claims.
 /// `retention/claims.log` is the write-ahead log: every add, release and
 /// prune is worked out, journaled and fsynced, then applied to the trie in
 /// memory, so a change the trie would refuse is never in the log; a
-/// checkpoint saves both tries and empties the log, at 8,192 changed objects
+/// checkpoint saves the tries and empties the log, at 8,192 changed objects
 /// or a 4 MiB log. Replaying the log over a checkpoint is idempotent. The
-/// file `retention/ledger` ("1\n") says the tries are the claims; tries that
-/// hold claims under no such file are refused, never rebuilt empty.
+/// file `retention/ledger` ("2\n") says the tries are the claims; tries that
+/// hold claims under no such file, and such a file with a trie missing, are
+/// refused, never read as empty. "1\n" is a ledger from before claims named a
+/// space: its claims are claims with none, and the file is brought up to "2\n".
 ///
 /// Macha read two older checkpoint forms once, to move them into the tries
 /// (`claims.meta`, MRTS0001; `claims.current` naming `checkpoints/gen-*`,
@@ -128,9 +166,9 @@ DAGDA_EXPORT bool retention_holds_unmoved_checkpoint(const std::filesystem::path
 class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
  public:
   /// Opens or creates the claims under `state`/retention, replaying the log.
-  /// `cache_bytes` is shared by the two tries, three quarters to the DATA one.
-  /// Throws std::runtime_error for a state with an unmoved older checkpoint,
-  /// or if the tries cannot be opened; SealedJournal::Refused, changing
+  /// `cache_bytes` is shared by the four tries, three quarters to DATA's two.
+  /// Throws std::runtime_error for a state with an unmoved older checkpoint, a
+  /// trie missing or a marker unknown, or if the tries cannot be opened; SealedJournal::Refused, changing
   /// nothing, for a log frame that opens but this version cannot read (a newer
   /// writer's operation or bound). Waits on the state device. `files` makes its
   /// journals and markers durable; its owner keeps it alive.
@@ -175,15 +213,25 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   /// Checkpoints once the log holds `record_threshold` frames or 64 MiB.
   bool compact_if_needed(size_t record_threshold = 4096) override;
   /// Forgets the records of objects that hold no claim and that `exists` denies, looking at
-  /// `operation_budget` records; how many it forgot. `exists` is called without the lock. The walk
+  /// `operation_budget` records of each kind; how many objects it forgot. `exists` is called without the lock. The walk
   /// keeps its place, so a small budget cannot starve later records.
   size_t prune_unclaimed(RetentionClass, const std::function<bool(const ObjectId&)>& exists, size_t operation_budget) override;
 
  private:
   struct ClassLedger {
+    // The claims with no space, and when the object was put again.
     std::unique_ptr<ObjectTrie> trie;
+    // The claims that name their space, by named_key.
+    std::unique_ptr<ObjectTrie> named;
     std::optional<ObjectId> release_after;
     std::optional<ObjectId> prune_after;
+    std::optional<ObjectId> named_prune_after;
+  };
+  struct NamedRelease {
+    std::vector<ObjectTrie::Change> changes;
+    // The objects changed, and the part of the mark that changed them.
+    size_t objects = 0;
+    contract::SpaceMark used;
   };
 
   ClassLedger& class_for(RetentionClass) DANNAN_REQUIRES(_mutex);
@@ -194,13 +242,19 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   std::vector<ObjectTrie::Change> release_changes_locked(RetentionClass, const RetentionClock&, std::vector<ObjectId>) const DANNAN_REQUIRES(_mutex);
   std::vector<ObjectTrie::Change> prune_changes_locked(RetentionClass, std::vector<ObjectId>) const DANNAN_REQUIRES(_mutex);
   std::vector<ObjectTrie::Change> put_again_changes_locked(RetentionClass, uint64_t unix_ms, std::vector<ObjectId>) const DANNAN_REQUIRES(_mutex);
+  // For the named claims; the ids are sorted and unique.
+  NamedRelease release_named_changes_locked(RetentionClass, const contract::SpaceMark&, std::span<const ObjectId>) const DANNAN_REQUIRES(_mutex);
+  // Drops each named object's entries that hold no claim; an entry that holds one stays.
+  std::vector<ObjectTrie::Change> prune_named_changes_locked(RetentionClass, std::span<const ObjectId>) const DANNAN_REQUIRES(_mutex);
+  bool retained_locked(RetentionClass, const ObjectId&) const DANNAN_REQUIRES(_mutex);
+  void install_named_locked(RetentionClass, const std::vector<ObjectTrie::Change>&) DANNAN_REQUIRES(_mutex);
   // Applies them to the trie in memory; how many there were.
   size_t install_locked(RetentionClass, const std::vector<ObjectTrie::Change>&) DANNAN_REQUIRES(_mutex);
   void checkpoint_locked() DANNAN_REQUIRES(_mutex);
   void checkpoint_if_due_locked() DANNAN_REQUIRES(_mutex);
   // Visits records from after `cursor`, wrapping to the first once, until
   // `visit` returns false, `limit` are visited or it is back where it began.
-  void scan_locked(const ClassLedger&, std::optional<ObjectId>& cursor, size_t limit,
+  void scan_locked(const ObjectTrie&, std::optional<ObjectId>& cursor, size_t limit,
                    const std::function<bool(const ObjectId&, std::span<const uint8_t>)>& visit) const DANNAN_REQUIRES(_mutex);
   void create_locked() DANNAN_REQUIRES(_mutex);
   void load_journal_locked() DANNAN_REQUIRES(_mutex);

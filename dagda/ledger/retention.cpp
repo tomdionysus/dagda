@@ -8,8 +8,12 @@
 #include "dagda/ledger/retention.h"
 
 #include <algorithm>
+#include <fstream>
+#include <iterator>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "dannan/identity/durable_file.h"
@@ -28,17 +32,27 @@ using dannan::contract::Lock;
 using dannan::net::DecodeError;
 using dannan::net::Reader;
 using dannan::net::Writer;
+using retention_format::NamedEntry;
 using retention_format::ObjectState;
 
 constexpr uint64_t journal_compact_bytes = 64ULL * 1024ULL * 1024ULL;
 constexpr size_t retain_ids_per_frame = 65536;
+constexpr size_t mark_entries_per_frame = 32768;
 // A checkpoint is due once the tries hold this many changed objects unsaved,
 // or the journal this many bytes: what a start replays stays small.
 constexpr uint64_t checkpoint_changed = 8192;
 constexpr uint64_t checkpoint_journal_bytes = 4ULL * 1024 * 1024;
 constexpr size_t scan_page = 256;
+// What `retention/ledger` holds, and held before claims named a space.
+constexpr const char* ledger_marker = "2\n";
+constexpr const char* ledger_marker_no_spaces = "1\n";
 
 bool valid_class(uint8_t value) { return value == static_cast<uint8_t>(RetentionClass::data) || value == static_cast<uint8_t>(RetentionClass::control); }
+
+bool valid_kind(uint8_t value) { return value == static_cast<uint8_t>(contract::ClaimKind::commit) || value == static_cast<uint8_t>(contract::ClaimKind::put); }
+
+// How the entries of a named claims record are ordered.
+auto order_of(const NamedEntry& entry) { return std::tie(entry.id, entry.claim.space, entry.claim.kind, entry.claim.author); }
 
 void remove_reserved_checkpoint_files(const std::filesystem::path& root, const dannan::status::ScopedLogger& logger) {
   std::error_code error;
@@ -148,7 +162,246 @@ Bytes encode_put_again(RetentionClass type, uint64_t unix_ms, std::span<const Ob
   return writer.take();
 }
 
+ObjectId named_key(const ObjectId& id, const contract::SpaceId& space, contract::ClaimKind kind, const NodeId& author) {
+  Writer who;
+  who.u8(static_cast<uint8_t>(kind));
+  who.fixed(author.bytes);
+  const auto by_space = dannan::identity::sha256(space.bytes);
+  const auto by_author = dannan::identity::sha256(who.data());
+  ObjectId key{};
+  std::copy_n(id.bytes.begin(), named_object_bytes, key.bytes.begin());
+  std::copy_n(by_space.bytes.begin(), 8, key.bytes.begin() + named_object_bytes);
+  std::copy_n(by_author.bytes.begin(), 8, key.bytes.begin() + named_space_bytes);
+  return key;
+}
+
+Bytes encode_named(std::span<const NamedEntry> entries) {
+  Writer writer;
+  for (const auto& [id, claim] : entries) {
+    std::array<uint8_t, 16> rest{};
+    std::copy_n(id.bytes.begin() + named_object_bytes, rest.size(), rest.begin());
+    writer.fixed(rest);
+    writer.fixed(claim.space.bytes);
+    writer.u8(static_cast<uint8_t>(claim.kind));
+    writer.fixed(claim.author.bytes);
+    writer.u64(claim.claimed);
+    writer.u64(claim.released);
+  }
+  auto record = writer.take();
+  if (record.size() > ObjectTrie::value_max) throw std::runtime_error("too many claims under one key");
+  return record;
+}
+
+std::vector<NamedEntry> decode_named(const ObjectId& key, std::span<const uint8_t> bytes) {
+  std::vector<NamedEntry> entries;
+  Reader reader(bytes);
+  do {
+    NamedEntry entry;
+    entry.id = key;
+    const auto rest = reader.fixed<16>();
+    std::copy(rest.begin(), rest.end(), entry.id.bytes.begin() + named_object_bytes);
+    entry.claim.space.bytes = reader.fixed<32>();
+    const auto kind = reader.u8();
+    if (!valid_kind(kind)) throw DecodeError("bad kind of retention claim");
+    entry.claim.kind = static_cast<contract::ClaimKind>(kind);
+    entry.claim.author.bytes = reader.fixed<16>();
+    entry.claim.claimed = reader.u64();
+    entry.claim.released = reader.u64();
+    if (entry.claim.space == contract::SpaceId{} || entry.claim.author == NodeId{} || (!entry.claim.claimed && !entry.claim.released))
+      throw DecodeError("bad named retention claim");
+    if (!entries.empty() && !(order_of(entries.back()) < order_of(entry))) throw DecodeError("named retention claims out of order");
+    entries.push_back(entry);
+  } while (reader.remaining());
+  reader.finish();
+  return entries;
+}
+
+Bytes encode_claim_named(RetentionClass type, const contract::NamedClaim& claim, std::span<const ObjectId> ids) {
+  Writer writer;
+  writer.u8(op_claim_named);
+  writer.u8(static_cast<uint8_t>(type));
+  writer.fixed(claim.space.bytes);
+  writer.u8(static_cast<uint8_t>(claim.kind));
+  writer.fixed(claim.author.bytes);
+  writer.u64(claim.sequence);
+  writer.u32(static_cast<uint32_t>(ids.size()));
+  for (const auto& id : ids) writer.fixed(id.bytes);
+  return writer.take();
+}
+
+Bytes encode_release_named(RetentionClass type, const contract::SpaceMark& mark, std::span<const ObjectId> ids) {
+  Writer writer;
+  writer.u8(op_release_named);
+  writer.u8(static_cast<uint8_t>(type));
+  writer.fixed(mark.space.bytes);
+  for (const auto* clock : {&mark.commits, &mark.closed_puts}) {
+    writer.u32(static_cast<uint32_t>(clock->size()));
+    for (const auto& [author, sequence] : *clock) {
+      writer.fixed(author.bytes);
+      writer.u64(sequence);
+    }
+  }
+  writer.u32(static_cast<uint32_t>(ids.size()));
+  for (const auto& id : ids) writer.fixed(id.bytes);
+  return writer.take();
+}
+
 }  // namespace retention_format
+
+namespace {
+
+// The records of a trie in key order from after a key, a page at a time: small first, for a caller
+// that wants only a few.
+class Pages {
+ public:
+  Pages(const ObjectTrie& trie, std::optional<ObjectId> after) : _trie(trie), _after(std::move(after)) {}
+  // The record it stands at; none at the end. Stays until take().
+  const ObjectTrie::Record* peek() {
+    if (_at == _page.size()) {
+      if (_done) return nullptr;
+      _page = _trie.next(_after, _size);
+      _done = _page.size() < _size;
+      _size = std::min(_size * 2, scan_page);
+      _at = 0;
+      if (_page.empty()) return nullptr;
+      _after = _page.back().first;
+    }
+    return &_page[_at];
+  }
+  void take() { ++_at; }
+
+ private:
+  const ObjectTrie& _trie;
+  std::optional<ObjectId> _after;
+  std::vector<ObjectTrie::Record> _page;
+  size_t _at = 0;
+  size_t _size = 16;
+  bool _done = false;
+};
+
+ObjectTrie::Prefix prefix_of(const ObjectId& id, uint8_t length) {
+  ObjectTrie::Prefix prefix;
+  std::copy_n(id.bytes.begin(), length, prefix.bytes.begin());
+  prefix.length = length;
+  return prefix;
+}
+
+// The greatest key before every key the prefix covers; none when it covers the first.
+std::optional<ObjectId> before(const ObjectTrie::Prefix& prefix) {
+  ObjectId key{};
+  key.bytes = prefix.bytes;
+  for (size_t at = key.bytes.size(); at-- > 0;)
+    if (key.bytes[at]-- != 0) return key;
+  return {};
+}
+
+// Each record the prefix covers, in key order, until `visit` returns false.
+void visit_named(const ObjectTrie& named, const ObjectTrie::Prefix& prefix, const std::function<bool(const ObjectId& key, std::vector<NamedEntry>)>& visit) {
+  Pages pages(named, before(prefix));
+  for (const auto* record = pages.peek(); record && prefix.covers(record->first); pages.take(), record = pages.peek())
+    if (!visit(record->first, retention_format::decode_named(record->first, record->second))) return;
+}
+
+// Runs of ids whose first bytes, and so whose records, are the same. The ids are sorted.
+void for_each_run(std::span<const ObjectId> ids, const std::function<void(std::span<const ObjectId>)>& visit) {
+  for (size_t begin = 0; begin < ids.size();) {
+    const auto prefix = prefix_of(ids[begin], retention_format::named_object_bytes);
+    auto end = begin + 1;
+    while (end < ids.size() && prefix.covers(ids[end])) ++end;
+    visit(ids.subspan(begin, end - begin));
+    begin = end;
+  }
+}
+
+bool holds(std::span<const ObjectId> sorted, const ObjectId& id) { return std::binary_search(sorted.begin(), sorted.end(), id); }
+
+ObjectTrie::Change change_to(const ObjectId& key, const std::vector<NamedEntry>& entries) {
+  if (entries.empty()) return {key, std::nullopt};
+  return {key, retention_format::encode_named(entries)};
+}
+
+enum class Claiming { made, held, refused };
+
+// A claim at or below what a release has seen is a late one, and is refused.
+Claiming add_named(std::vector<NamedEntry>& entries, const ObjectId& id, const contract::NamedClaim& claim) {
+  NamedEntry wanted{id, {claim.space, claim.kind, claim.author, 0, 0}};
+  auto at = std::lower_bound(entries.begin(), entries.end(), wanted, [](const auto& a, const auto& b) { return order_of(a) < order_of(b); });
+  if (at == entries.end() || order_of(*at) != order_of(wanted)) at = entries.insert(at, wanted);
+  if (at->claim.released >= claim.sequence) return Claiming::refused;
+  if (at->claim.claimed >= claim.sequence) return Claiming::held;
+  at->claim.claimed = claim.sequence;
+  return Claiming::made;
+}
+
+// Every object with a record of either kind, once, in id order.
+class ClaimWalk {
+ public:
+  struct Step {
+    ObjectId id;
+    bool claimed = false;
+  };
+  ClaimWalk(const ObjectTrie& plain, const ObjectTrie& named, const std::optional<ObjectId>& after)
+      : _plain(plain, after), _named(named, after ? before(prefix_of(*after, retention_format::named_object_bytes)) : std::nullopt), _after(after) {}
+  std::optional<Step> next() {
+    fill();
+    const auto* plain = _plain.peek();
+    const bool named = _at < _run.size();
+    if (!plain && !named) return {};
+    Step step;
+    step.id = !plain ? _run[_at].id : !named ? plain->first : std::min(plain->first, _run[_at].id);
+    if (named && _run[_at].id == step.id) step.claimed = _run[_at++].claimed;
+    if (plain && plain->first == step.id) {
+      step.claimed = step.claimed || retention_format::claimed(plain->second);
+      _plain.take();
+    }
+    return step;
+  }
+
+ private:
+  // The next ids whose first bytes are the same: their records come in the order of their spaces, not of the ids.
+  void fill() {
+    while (_at == _run.size()) {
+      _run.clear();
+      _at = 0;
+      const auto* record = _named.peek();
+      if (!record) return;
+      const auto prefix = prefix_of(record->first, retention_format::named_object_bytes);
+      std::map<ObjectId, bool> found;
+      for (; record && prefix.covers(record->first); _named.take(), record = _named.peek())
+        for (const auto& entry : retention_format::decode_named(record->first, record->second)) {
+          auto& claimed = found[entry.id];
+          claimed = claimed || entry.claim.claimed != 0;
+        }
+      for (const auto& [id, claimed] : found)
+        if (!_after || *_after < id) _run.push_back({id, claimed});
+    }
+  }
+
+  Pages _plain;
+  Pages _named;
+  const std::optional<ObjectId> _after;
+  std::vector<Step> _run;
+  size_t _at = 0;
+};
+
+// A mark in parts whose frames each fit beside their ids.
+std::vector<contract::SpaceMark> mark_parts(const contract::SpaceMark& mark) {
+  std::vector<contract::SpaceMark> parts;
+  size_t held = 0;
+  const auto part = [&]() -> contract::SpaceMark& {
+    if (parts.empty() || held == mark_entries_per_frame) {
+      parts.push_back({mark.space, {}, {}});
+      held = 0;
+    }
+    ++held;
+    return parts.back();
+  };
+  for (const auto& [author, sequence] : mark.commits) part().commits.emplace(author, sequence);
+  for (const auto& [author, sequence] : mark.closed_puts) part().closed_puts.emplace(author, sequence);
+  return parts;
+}
+
+}  // namespace
 
 RetentionStore::RetentionStore(const std::filesystem::path& state, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger,
                                dannan::storage::FileSystem& files, size_t cache_bytes, JournalRead read)
@@ -247,8 +500,7 @@ std::vector<ObjectTrie::Change> RetentionStore::put_again_changes_locked(Retenti
   std::vector<ObjectTrie::Change> changes;
   for (const auto& id : sorted_unique(std::move(ids))) {
     const auto record = trie.get(id);
-    if (!record) continue;
-    auto object = retention_format::decode_state(*record);
+    auto object = record ? retention_format::decode_state(*record) : ObjectState{};
     if (object.put_again_ms >= unix_ms) continue;
     object.put_again_ms = unix_ms;
     changes.push_back({id, retention_format::encode_state(object)});
@@ -256,9 +508,75 @@ std::vector<ObjectTrie::Change> RetentionStore::put_again_changes_locked(Retenti
   return changes;
 }
 
+RetentionStore::NamedRelease RetentionStore::release_named_changes_locked(RetentionClass type, const contract::SpaceMark& mark,
+                                                                          std::span<const ObjectId> ids) const {
+  NamedRelease out;
+  out.used.space = mark.space;
+  const auto& named = *class_for(type).named;
+  for_each_run(ids, [&](std::span<const ObjectId> run) {
+    std::set<ObjectId> changed;
+    // Every kind and author gives the same first bytes, which are all the walk goes by.
+    const auto key = retention_format::named_key(run.front(), mark.space, contract::ClaimKind::commit, NodeId{});
+    visit_named(named, prefix_of(key, retention_format::named_space_bytes), [&](const ObjectId& at, std::vector<NamedEntry> entries) {
+      bool any = false;
+      for (auto& [id, claim] : entries) {
+        if (claim.space != mark.space || !holds(run, id)) continue;
+        const bool commit = claim.kind == contract::ClaimKind::commit;
+        const auto& clock = commit ? mark.commits : mark.closed_puts;
+        const auto seen = clock.find(claim.author);
+        if (seen == clock.end()) continue;
+        const bool takes = claim.claimed && claim.claimed <= seen->second;
+        // Remembered only of an author whose claim a release took: the mark names every author of the space.
+        if (!takes && (!claim.released || claim.released >= seen->second)) continue;
+        if (takes) claim.claimed = 0;
+        claim.released = std::max(claim.released, seen->second);
+        (commit ? out.used.commits : out.used.closed_puts)[claim.author] = seen->second;
+        changed.insert(id);
+        any = true;
+      }
+      if (any) out.changes.push_back(change_to(at, entries));
+      return true;
+    });
+    out.objects += changed.size();
+  });
+  return out;
+}
+
+std::vector<ObjectTrie::Change> RetentionStore::prune_named_changes_locked(RetentionClass type, std::span<const ObjectId> ids) const {
+  std::vector<ObjectTrie::Change> changes;
+  const auto& named = *class_for(type).named;
+  for_each_run(ids, [&](std::span<const ObjectId> run) {
+    visit_named(named, prefix_of(run.front(), retention_format::named_object_bytes), [&](const ObjectId& at, std::vector<NamedEntry> entries) {
+      if (std::erase_if(entries, [&](const NamedEntry& entry) { return !entry.claim.claimed && holds(run, entry.id); }))
+        changes.push_back(change_to(at, entries));
+      return true;
+    });
+  });
+  return changes;
+}
+
+bool RetentionStore::retained_locked(RetentionClass type, const ObjectId& id) const {
+  const auto& ledger = class_for(type);
+  const auto record = ledger.trie->get(id);
+  if (record && retention_format::claimed(*record)) return true;
+  bool found = false;
+  visit_named(*ledger.named, prefix_of(id, retention_format::named_object_bytes), [&](const ObjectId&, const std::vector<NamedEntry>& entries) {
+    found = std::any_of(entries.begin(), entries.end(), [&](const NamedEntry& entry) { return entry.id == id && entry.claim.claimed; });
+    return !found;
+  });
+  return found;
+}
+
+void RetentionStore::install_named_locked(RetentionClass type, const std::vector<ObjectTrie::Change>& changes) {
+  _changed += changes.size();
+  class_for(type).named->install(changes);
+}
+
 void RetentionStore::checkpoint_locked() {
   _data.trie->checkpoint();
   _control.trie->checkpoint();
+  _data.named->checkpoint();
+  _control.named->checkpoint();
   // The tries are durable; replaying the old journal over them would be
   // idempotent had this not happened.
   _journal.reset();
@@ -270,14 +588,14 @@ void RetentionStore::checkpoint_if_due_locked() {
   if (_changed >= checkpoint_changed || _journal.bytes() >= checkpoint_journal_bytes) checkpoint_locked();
 }
 
-void RetentionStore::scan_locked(const ClassLedger& ledger, std::optional<ObjectId>& cursor, size_t limit,
+void RetentionStore::scan_locked(const ObjectTrie& trie, std::optional<ObjectId>& cursor, size_t limit,
                                  const std::function<bool(const ObjectId&, std::span<const uint8_t>)>& visit) const {
   std::optional<ObjectId> start;
   std::optional<ObjectId> after = cursor;
   bool wrapped = false;
   size_t visited = 0;
   while (visited < limit) {
-    const auto page = ledger.trie->next(after, std::min(scan_page, limit - visited));
+    const auto page = trie.next(after, std::min(scan_page, limit - visited));
     if (page.empty()) {
       if (wrapped || !after) return;
       wrapped = true;
@@ -300,7 +618,9 @@ void RetentionStore::create_locked() {
   // tries begin empty and the journal written since is replayed over them.
   _data.trie->replace_all({});
   _control.trie->replace_all({});
-  dannan::identity::durable_replace_file(_root / "ledger", "1\n", _files);
+  _data.named->replace_all({});
+  _control.named->replace_all({});
+  dannan::identity::durable_replace_file(_root / "ledger", ledger_marker, _files);
   // Macha's line (retention.cpp:398 at 98b816d), whose checkpoint here is always empty.
   _logger.info("retention claims moved into the ledger data=0 control=0");
 }
@@ -324,27 +644,63 @@ void RetentionStore::load_journal_locked() {
       reader.finish();
       return ids;
     };
+    const auto read_clock = [&] {
+      const auto count = reader.u32();
+      if (count > 1'000'000) throw DecodeError("too many retention release clocks");
+      RetentionClock clock;
+      for (uint32_t i = 0; i < count; ++i) {
+        NodeId node{reader.fixed<16>()};
+        const auto sequence = reader.u64();
+        if (node == NodeId{} || !sequence || !clock.emplace(node, sequence).second) throw DecodeError("bad retention release clock");
+      }
+      return clock;
+    };
     if (op == retention_format::op_add) {
       RetentionDot dot;
       dot.origin.bytes = reader.fixed<16>();
       dot.sequence = reader.u64();
       (void)install_locked(type, add_changes_locked(type, dot, read_ids("add")));
     } else if (op == retention_format::op_release) {
-      const auto clocks = reader.u32();
-      if (clocks > 1'000'000) throw DecodeError("too many retention release clocks");
-      RetentionClock observed;
-      for (uint32_t i = 0; i < clocks; ++i) {
-        NodeId node{reader.fixed<16>()};
-        const auto sequence = reader.u64();
-        if (node == NodeId{} || !sequence || !observed.emplace(node, sequence).second) throw DecodeError("bad retention release clock");
-      }
+      const auto observed = read_clock();
       (void)install_locked(type, release_changes_locked(type, observed, read_ids("release")));
     } else if (op == retention_format::op_prune) {
-      (void)install_locked(type, prune_changes_locked(type, read_ids("prune")));
+      const auto ids = sorted_unique(read_ids("prune"));
+      (void)install_locked(type, prune_changes_locked(type, ids));
+      install_named_locked(type, prune_named_changes_locked(type, ids));
     } else if (op == retention_format::op_put_again) {
       const auto unix_ms = reader.u64();
       if (!unix_ms) throw DecodeError("bad retention put again time");
       (void)install_locked(type, put_again_changes_locked(type, unix_ms, read_ids("put again")));
+    } else if (op == retention_format::op_claim_named) {
+      contract::NamedClaim claim;
+      claim.space.bytes = reader.fixed<32>();
+      const auto kind = reader.u8();
+      claim.kind = static_cast<contract::ClaimKind>(kind);
+      claim.author.bytes = reader.fixed<16>();
+      claim.sequence = reader.u64();
+      if (claim.space == contract::SpaceId{} || !valid_kind(kind) || claim.author == NodeId{} || !claim.sequence)
+        throw DecodeError("bad named retention claim");
+      std::map<ObjectId, std::vector<NamedEntry>> touched;
+      for (const auto& id : sorted_unique(read_ids("claim"))) {
+        const auto key = retention_format::named_key(id, claim.space, claim.kind, claim.author);
+        auto found = touched.find(key);
+        if (found == touched.end()) {
+          const auto record = class_for(type).named->get(key);
+          found = touched.emplace(key, record ? retention_format::decode_named(key, *record) : std::vector<NamedEntry>{}).first;
+        }
+        (void)add_named(found->second, id, claim);
+      }
+      std::vector<ObjectTrie::Change> changes;
+      for (const auto& [key, entries] : touched) changes.push_back(change_to(key, entries));
+      install_named_locked(type, changes);
+    } else if (op == retention_format::op_release_named) {
+      contract::SpaceMark mark;
+      mark.space.bytes = reader.fixed<32>();
+      if (mark.space == contract::SpaceId{}) throw DecodeError("bad named retention release");
+      mark.commits = read_clock();
+      mark.closed_puts = read_clock();
+      const auto ids = sorted_unique(read_ids("release"));
+      install_named_locked(type, release_named_changes_locked(type, mark, ids).changes);
     } else {
       throw DecodeError("unknown retention journal operation " + std::to_string(op));
     }
@@ -366,21 +722,44 @@ void RetentionStore::load(size_t cache_bytes, const JournalRead& read) {
   if (!marked && retention_holds_unmoved_checkpoint(_root))
     throw std::runtime_error("retention claims at " + _root.string() +
                              " are in a checkpoint from before the claims ledger (claims.meta or claims.current), which Dagda does not read");
+  std::string marker;
+  if (marked) {
+    std::ifstream in(_root / "ledger", std::ios::binary);
+    marker.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    if (marker != ledger_marker && marker != ledger_marker_no_spaces)
+      throw std::runtime_error("the ledger marker at " + _root.string() + " is of no version Dagda knows");
+    // An open makes a trie that is missing, and claims read as none would let a sweep take what they keep.
+    std::vector<const char*> tries{"ledger-data", "ledger-control"};
+    if (marker == ledger_marker) tries.insert(tries.end(), {"ledger-data-named", "ledger-control-named"});
+    for (const auto* name : tries)
+      if (!std::filesystem::is_directory(_root / name))
+        throw std::runtime_error("retention claims at " + _root.string() + " have no " + name + "; Dagda will not read them as none");
+  }
+  // Three quarters to DATA's two, each class's shared evenly.
   ObjectTrie::Options data_options;
-  data_options.cache_bytes = cache_bytes - cache_bytes / 4;
+  data_options.cache_bytes = (cache_bytes - cache_bytes / 4) / 2;
   ObjectTrie::Options control_options;
-  control_options.cache_bytes = cache_bytes / 4;
+  control_options.cache_bytes = cache_bytes / 8;
   _data.trie = std::make_unique<ObjectTrie>(_root / "ledger-data", _key, data_options, _logger, _files, read);
   _control.trie = std::make_unique<ObjectTrie>(_root / "ledger-control", _key, control_options, _logger, _files, read);
+  _data.named = std::make_unique<ObjectTrie>(_root / "ledger-data-named", _key, data_options, _logger, _files, read);
+  _control.named = std::make_unique<ObjectTrie>(_root / "ledger-control-named", _key, control_options, _logger, _files, read);
+  const bool named_empty = _data.named->next(std::nullopt, 1).empty() && _control.named->next(std::nullopt, 1).empty();
   if (!marked) {
     // Tries holding claims under no marker: Macha rebuilt both empty and
     // replayed the journal, losing every checkpointed claim
     // (retention.cpp:383-400 at develop), and GC could then remove what
     // someone still needs. Refused instead (the maintainer, 2026-11-04; discipline 3):
     // the operator restores the marker or says the claims may go.
-    if (!_data.trie->next(std::nullopt, 1).empty() || !_control.trie->next(std::nullopt, 1).empty())
+    if (!named_empty || !_data.trie->next(std::nullopt, 1).empty() || !_control.trie->next(std::nullopt, 1).empty())
       throw std::runtime_error("retention claims at " + _root.string() + " hold claims but no ledger marker; Dagda will not rebuild them empty");
     create_locked();
+  } else if (marker == ledger_marker_no_spaces) {
+    // The marker last: until then the open is made again from the start.
+    if (!named_empty) throw std::runtime_error("retention claims at " + _root.string() + " name spaces under a marker from before they did");
+    _data.named->replace_all({});
+    _control.named->replace_all({});
+    dannan::identity::durable_replace_file(_root / "ledger", ledger_marker, _files);
   }
   load_journal_locked();
   checkpoint_if_due_locked();
@@ -446,8 +825,7 @@ void RetentionStore::retain_dots(RetentionClass type, const std::map<RetentionDo
 
 bool RetentionStore::retained(RetentionClass type, const ObjectId& id) const {
   Lock lock(_mutex);
-  const auto record = class_for(type).trie->get(id);
-  return record && retention_format::claimed(*record);
+  return retained_locked(type, id);
 }
 
 RetentionStore::Claims RetentionStore::claims(RetentionClass type, const ObjectId& id) const {
@@ -461,6 +839,14 @@ RetentionStore::Claims RetentionStore::claims(RetentionClass type, const ObjectI
 bool RetentionStore::put_again(RetentionClass type, const ObjectId& id, uint64_t unix_ms) {
   if (!unix_ms) throw std::invalid_argument("a put again needs a time");
   Lock lock(_mutex);
+  const auto& ledger = class_for(type);
+  bool known = ledger.trie->get(id).has_value();
+  if (!known)
+    visit_named(*ledger.named, prefix_of(id, retention_format::named_object_bytes), [&](const ObjectId&, const std::vector<NamedEntry>& entries) {
+      known = std::any_of(entries.begin(), entries.end(), [&](const NamedEntry& entry) { return entry.id == id; });
+      return !known;
+    });
+  if (!known) return false;
   const auto changes = put_again_changes_locked(type, unix_ms, {id});
   if (changes.empty()) return false;
   _journal.append(retention_format::encode_put_again(type, unix_ms, std::span<const ObjectId>(&id, 1)));
@@ -472,33 +858,26 @@ bool RetentionStore::put_again(RetentionClass type, const ObjectId& id, uint64_t
 std::vector<ObjectId> RetentionStore::retained_ids(RetentionClass type) const {
   Lock lock(_mutex);
   std::vector<ObjectId> ids;
-  std::optional<ObjectId> after;
-  while (true) {
-    const auto page = class_for(type).trie->next(after, scan_page);
-    for (const auto& [id, record] : page)
-      if (retention_format::claimed(record)) ids.push_back(id);
-    if (page.size() < scan_page) return ids;
-    after = page.back().first;
-  }
+  const auto& ledger = class_for(type);
+  ClaimWalk walk(*ledger.trie, *ledger.named, std::nullopt);
+  while (const auto step = walk.next())
+    if (step->claimed) ids.push_back(step->id);
+  return ids;
 }
 
 std::optional<ObjectId> RetentionStore::next_retained(RetentionClass type, std::optional<ObjectId>& cursor, bool& complete) const {
   Lock lock(_mutex);
-  while (true) {
-    const auto page = class_for(type).trie->next(cursor, scan_page);
-    for (const auto& [id, record] : page) {
-      cursor = id;
-      if (retention_format::claimed(record)) {
-        complete = false;
-        return id;
-      }
-    }
-    if (page.size() < scan_page) {
-      complete = true;
-      cursor.reset();
-      return {};
-    }
+  const auto& ledger = class_for(type);
+  ClaimWalk walk(*ledger.trie, *ledger.named, cursor);
+  while (const auto step = walk.next()) {
+    if (!step->claimed) continue;
+    cursor = step->id;
+    complete = false;
+    return step->id;
   }
+  complete = true;
+  cursor.reset();
+  return {};
 }
 
 size_t RetentionStore::release_unreferenced(RetentionClass type, const contract::IdLookup& live, const RetentionClock& observed, size_t operation_budget) {
@@ -517,7 +896,7 @@ size_t RetentionStore::release_unreferenced(RetentionClass type, const contract:
   // a call that looked at them all would hold it for the whole store.
   std::vector<ObjectId> candidates;
   candidates.reserve(operation_budget);
-  scan_locked(ledger, ledger.release_after, std::max<size_t>(operation_budget * 128, 8192), [&](const ObjectId& id, std::span<const uint8_t> record) {
+  scan_locked(*ledger.trie, ledger.release_after, std::max<size_t>(operation_budget * 128, 8192), [&](const ObjectId& id, std::span<const uint8_t> record) {
     if (retention_format::claimed(record) && !live.contains(id)) candidates.push_back(id);
     return candidates.size() < operation_budget;
   });
@@ -558,11 +937,89 @@ size_t RetentionStore::release_observed(RetentionClass type, const std::vector<O
   return released;
 }
 
-std::vector<ObjectId> RetentionStore::retain_named(RetentionClass, const std::map<contract::NamedClaim, std::vector<ObjectId>>&) { return {}; }
+std::vector<ObjectId> RetentionStore::retain_named(RetentionClass type, const std::map<contract::NamedClaim, std::vector<ObjectId>>& by_claim) {
+  for (const auto& [claim, ids] : by_claim)
+    if (claim.space == contract::SpaceId{} || claim.author == NodeId{} || !claim.sequence || !valid_kind(static_cast<uint8_t>(claim.kind)))
+      throw std::invalid_argument("a claim that names its space needs a space, a kind, an author and a sequence");
+  struct Touched {
+    std::vector<NamedEntry> entries;
+    bool changed = false;
+  };
+  Lock lock(_mutex);
+  const auto& named = *class_for(type).named;
+  std::map<ObjectId, Touched> touched;
+  std::vector<Bytes> frames;
+  std::vector<ObjectId> refused;
+  for (const auto& [claim, claimed] : by_claim) {
+    std::vector<ObjectId> fresh;
+    for (const auto& id : sorted_unique(claimed)) {
+      const auto key = retention_format::named_key(id, claim.space, claim.kind, claim.author);
+      auto found = touched.find(key);
+      if (found == touched.end()) {
+        const auto record = named.get(key);
+        found = touched.emplace(key, Touched{record ? retention_format::decode_named(key, *record) : std::vector<NamedEntry>{}}).first;
+      }
+      switch (add_named(found->second.entries, id, claim)) {
+        case Claiming::refused:
+          refused.push_back(id);
+          break;
+        case Claiming::held:
+          break;
+        case Claiming::made:
+          found->second.changed = true;
+          fresh.push_back(id);
+          break;
+      }
+    }
+    for (size_t begin = 0; begin < fresh.size(); begin += retain_ids_per_frame) {
+      const auto count = std::min<size_t>(fresh.size() - begin, retain_ids_per_frame);
+      frames.push_back(retention_format::encode_claim_named(type, claim, std::span<const ObjectId>(fresh).subspan(begin, count)));
+    }
+  }
+  refused = sorted_unique(std::move(refused));
+  if (frames.empty()) return refused;
+  // Worked out before any is journalled, as retain_batch's are.
+  std::vector<ObjectTrie::Change> changes;
+  for (const auto& [key, record] : touched)
+    if (record.changed) changes.push_back(change_to(key, record.entries));
+  for (const auto& frame : frames) (void)_journal.append_unsynced(frame);
+  _journal.sync();
+  install_named_locked(type, changes);
+  checkpoint_if_due_locked();
+  return refused;
+}
 
-std::vector<contract::NamedClaimState> RetentionStore::named_claims(RetentionClass, const ObjectId&) const { return {}; }
+std::vector<contract::NamedClaimState> RetentionStore::named_claims(RetentionClass type, const ObjectId& id) const {
+  std::vector<contract::NamedClaimState> out;
+  Lock lock(_mutex);
+  visit_named(*class_for(type).named, prefix_of(id, retention_format::named_object_bytes), [&](const ObjectId&, const std::vector<NamedEntry>& entries) {
+    for (const auto& entry : entries)
+      if (entry.id == id) out.push_back(entry.claim);
+    return true;
+  });
+  std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return std::tie(a.space, a.kind, a.author) < std::tie(b.space, b.kind, b.author); });
+  return out;
+}
 
-size_t RetentionStore::release_named(RetentionClass, const std::vector<ObjectId>&, const contract::SpaceMark&) { return 0; }
+size_t RetentionStore::release_named(RetentionClass type, const std::vector<ObjectId>& input, const contract::SpaceMark& observed) {
+  if (observed.space == contract::SpaceId{}) throw std::invalid_argument("a release of a space's claims needs the space");
+  const contract::SpaceMark mark{observed.space, journalled_clock(observed.commits), journalled_clock(observed.closed_puts)};
+  const auto ids = sorted_unique(input);
+  Lock lock(_mutex);
+  size_t released = 0;
+  for (size_t begin = 0; begin < ids.size(); begin += retain_ids_per_frame) {
+    const auto part = std::span<const ObjectId>(ids).subspan(begin, std::min(ids.size() - begin, retain_ids_per_frame));
+    const auto release = release_named_changes_locked(type, mark, part);
+    if (release.changes.empty()) continue;
+    // Only what of the mark took or raised something: the whole of it names every author of the space.
+    for (const auto& used : mark_parts(release.used)) (void)_journal.append_unsynced(retention_format::encode_release_named(type, used, part));
+    _journal.sync();
+    install_named_locked(type, release.changes);
+    released += release.objects;
+    checkpoint_if_due_locked();
+  }
+  return released;
+}
 
 size_t RetentionStore::claim_objects(RetentionClass type) const { return retained_ids(type).size(); }
 
@@ -582,30 +1039,38 @@ size_t RetentionStore::prune_unclaimed(RetentionClass type, const std::function<
   {
     Lock lock(_mutex);
     auto& ledger = class_for(type);
-    if (ledger.trie->size() == 0) {
-      ledger.prune_after.reset();
-      return 0;
-    }
-    scan_locked(ledger, ledger.prune_after, operation_budget, [&](const ObjectId& id, std::span<const uint8_t> record) {
+    scan_locked(*ledger.trie, ledger.prune_after, operation_budget, [&](const ObjectId& id, std::span<const uint8_t> record) {
       if (!retention_format::claimed(record)) unclaimed.push_back(id);
       return true;
     });
+    scan_locked(*ledger.named, ledger.named_prune_after, operation_budget, [&](const ObjectId& key, std::span<const uint8_t> record) {
+      for (const auto& entry : retention_format::decode_named(key, record))
+        if (!entry.claim.claimed) unclaimed.push_back(entry.id);
+      return true;
+    });
+    // A record with no claim says nothing of the object's others.
+    unclaimed = sorted_unique(std::move(unclaimed));
+    std::erase_if(unclaimed, [&](const ObjectId& id) DANNAN_REQUIRES(_mutex) { return retained_locked(type, id); });
   }
 
   std::erase_if(unclaimed, [&](const ObjectId& id) { return exists(id); });
   if (unclaimed.empty()) return 0;
 
   Lock lock(_mutex);
+  std::erase_if(unclaimed, [&](const ObjectId& id) DANNAN_REQUIRES(_mutex) { return retained_locked(type, id); });
   size_t removed = 0;
   for (size_t begin = 0; begin < unclaimed.size(); begin += retain_ids_per_frame) {
     const auto end = std::min(unclaimed.size(), begin + retain_ids_per_frame);
-    std::vector<ObjectId> part(unclaimed.begin() + static_cast<std::ptrdiff_t>(begin), unclaimed.begin() + static_cast<std::ptrdiff_t>(end));
-    const auto changes = prune_changes_locked(type, part);
+    const std::vector<ObjectId> part(unclaimed.begin() + static_cast<std::ptrdiff_t>(begin), unclaimed.begin() + static_cast<std::ptrdiff_t>(end));
+    const auto plain = prune_changes_locked(type, part);
+    const auto named = prune_named_changes_locked(type, part);
+    if (plain.empty() && named.empty()) continue;
     _journal.append(retention_format::encode_prune(type, part));
-    removed += install_locked(type, changes);
+    (void)install_locked(type, plain);
+    install_named_locked(type, named);
+    removed += part.size();
     checkpoint_if_due_locked();
   }
-  if (class_for(type).trie->size() == 0) class_for(type).prune_after.reset();
   return removed;
 }
 

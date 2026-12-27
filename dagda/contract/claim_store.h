@@ -98,6 +98,7 @@ struct DAGDA_EXPORT NamedClaimState {
   bool operator==(const NamedClaimState&) const = default;
 };
 
+/// The claims a node holds: what it has durably promised to keep, whose claim each is, and what ended it.
 class DAGDA_EXPORT ClaimStore {
  public:
   virtual ~ClaimStore() = default;
