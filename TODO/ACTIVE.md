@@ -87,7 +87,7 @@ pass among them); (c) what changes from `130444f82`. Other work goes on: bounded
 Draft 1 of all three is `2026-12-27-collection-rule.md`, sent to LDC 2026-12-27; its review is awaited. It finds that `130444f82` still frees nothing when
 a head moves in every pass, and that an earlier list from before a founding or a roster change counts today.
 Sent after it, 2026-12-27: a claim whose author is not proven a space's own is never released by the collector (clock zero), so the P0 closes only with
-step 6's space in the claim beside this rule; and tombstones reach only a host with its own provider. LDC accepted draft 1's direction with seven points; **draft 2 (the changed parts, in the same note) answers them and waits on LDC**, then the maintainer. `runbound.sh` is running on build node C since 00:27Z.
+step 6's space in the claim beside this rule; and tombstones reach only a host with its own provider. LDC accepted draft 1's direction with seven points; **draft 2 (the changed parts, in the same note) answers them; LDC accepted it with conditions at about 00:33Z (Decisions), and it waits on the maintainer**. `runbound.sh` is running on build node C since 00:27Z.
 Meanwhile, in hand: 5 (e)'s store part (below, "Then (e) and (f)"); build node C's queue, `runbound.sh` first, the wait is running.
 **Held by that stop: test 12 and the sweep ruling, on feature/space-references. The two-list rule is written: red `9bdf17d1f`, code `130444f82`, neither compiled nor run. Its run is
 `run7h.sh` on build node C (after `run7g`; its trees are there: red7h, broken7ha to c, green7h), expected 13 of 13 red; broken-a 4, broken-b 3, broken-c 2 failed; green and its suites pass but for the lone-genesis case.
@@ -1827,6 +1827,11 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+- **The collection rule's draft 2 is accepted by the coordinator (2026-12-27, about 00:33Z); it waits on the maintainer, and no
+  code is written until they answer.** A put naming no space is refused, scratch bytes by the named field `grace_only`; a space founded
+  here does not hold the node (one founded over an existing store does, until its first complete list); the renewals' cost is
+  measured; every draft 1 test stays. The conditions in full: the end of `TODO/2026-12-27-collection-rule.md`.
 
 ### Device admission has one time over the credit and the slot, and it is required (Dagda, 2026-12-26)
 Contract 10's `Devices::admit_data` always takes a wait, fixed once at the call: the device slot gets what the credit left of it. `Objects::cache_local` takes a deadline.

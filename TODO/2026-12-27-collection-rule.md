@@ -211,3 +211,23 @@ A1 a commit reusing a CONTROL node renews it. A2 a member counted for a head has
 C1 to C5 the first five rows of C's table, forced between the mark and the removal. C6 a failed catch-up keeps the batch. D1 LDC's case: B cut off past the grace, A's disk gone, X still on B. D2 a later commit landing first does not release an open put.
 D3 a restarted writer's open puts close. D4 an author gone for ever: kept, shown, then freed once the rest have answered. E1 an unreadable space: older garbage goes, newer waits. E2 what S named after T stays. E3 a crash before T is written.
 E4 a returning node not yet arrived. F1 to F5 the table. G1 a late write inside the visit.
+
+# Draft 2 accepted by the coordinator, with conditions (2026-12-27, about 00:33Z)
+
+It goes to the maintainer in plain words. **No code until they answer.**
+
+1. A put that names no space is refused by name. A host that wants scratch bytes asks with a named field, `grace_only`,
+   and the evidence echoes it. Goes in the header's next revision and on the changed-calls list.
+   Reason: contract 10 breaks every host already, and a quiet promise of the grace alone is a data loss waiting for a
+   host that forgot a field.
+2. A space founded on this node does not hold the whole node: its T is the sweep number at its founding, since what it
+   names is put or renewed after that. Only a space joined from elsewhere, with no complete list here yet, waits.
+   Checked against A: it holds, with one exception. A space founded **over an existing store** (step 11) names objects
+   put before its founding, so it is treated as one joined from elsewhere until its first complete list here.
+   Tests, red first: a host opening a space for each repository does not stall collection; a space founded over an old
+   store keeps an old object it names, before its first complete list.
+3. A measured figure joins the gate, beside L5: a push of the forge's largest repository, the renewals' time and the
+   bytes written, for A3 and for the member that takes the head.
+4. Every draft 1 test (S1 to S10, L1 to L6) stays beside draft 2's, each red first. Any that a draft 2 test replaces is
+   named with its replacement; none is dropped silently.
+5. The landing order and one release are accepted; layout v20 is one way, as already chosen.
