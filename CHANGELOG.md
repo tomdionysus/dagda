@@ -27,6 +27,9 @@ Changed:
   nodes cannot be renewed is not taken. The new time of a packed object is on the disk before the
   answer; that of an object in a file of its own may be lost with the power. Nothing changes on the wire.
   `docs/guide/objects.md`.
+- **The count of disks online is the count now.** A disk that failed stayed in `StoragePool::online_backends()` until the
+  pool's next look at its disks, so the readiness report and what a node tells its peers of its store said it was still
+  there. The count now moves with the disk.
 - **A read at a head let go says so: "gone, read again".** `HeadLookup`, `HeadListing`, `HeadChanges`, `RegisterRead`,
   `RegisterList` and `RegisterChanges` have a `read_again`, set when the read could not finish because its head was
   replaced here and what it named may be collected. A host that reads at a named head takes the head as it is now and

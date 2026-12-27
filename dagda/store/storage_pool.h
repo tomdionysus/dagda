@@ -453,7 +453,8 @@ class DAGDA_EXPORT StoragePool final : public contract::ObjectStore {
   mutable std::atomic<uint64_t> _diag_get_max_ms{0};
   mutable std::atomic<int64_t> _diag_get_report_ns{0};
   mutable std::atomic<uint64_t> _full_list_scans{0};
-  std::atomic<size_t> _online_backends{0};
+  // Moves with each backend's `online`, under that backend's lock (Backend::set_online).
+  mutable std::atomic<size_t> _online_backends{0};
   // The last held union made, the hint for the next: held across the making,
   // so each is made from the one before.
   mutable dannan::contract::IoMutex _union_mutex;

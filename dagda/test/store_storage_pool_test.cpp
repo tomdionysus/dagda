@@ -198,21 +198,15 @@ TEST(StoreStoragePool, ARenewalGoesToTheNextBackendThatHoldsTheObject) {
   options.ledger_key = bed.node_local;
   const auto data = pattern(300 * 1024, 17);
   const auto id = object_id(data);
-  // The second copy is put there by hand, as a disk moved from another pool brings one.
-  const auto copy_between = [&] {
-    const auto first = test::object_path(bed.dir.path() / "disk-0", id);
-    const auto second = test::object_path(bed.dir.path() / "disk-1", id);
-    const auto& held = std::filesystem::exists(first) ? first : second;
-    const auto& lacking = std::filesystem::exists(first) ? second : first;
-    std::filesystem::create_directories(lacking.parent_path());
-    std::filesystem::copy_file(held, lacking);
-  };
   const auto node = NodeId::random();
-  {
-    StoragePool pool(bed.dir.path() / "state", node, NodeId::random(), options, bed.key, services);
+  // Put on each disk while it is the only one: a file copied there by hand is in no ledger, and so is
+  // not held.
+  for (const auto& backend : options.backends) {
+    auto alone = options;
+    alone.backends = {backend};
+    StoragePool pool(bed.dir.path() / "state", node, NodeId::random(), alone, bed.key, services);
     ASSERT_TRUE(pool.put(id, data));
   }
-  ASSERT_NO_FATAL_FAILURE(copy_between());
   StoragePool pool(bed.dir.path() / "state", node, NodeId::random(), options, bed.key, services);
   ASSERT_EQ(pool.online_backends(), 2u);
   bed.wall.advance(2h);

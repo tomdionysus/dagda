@@ -40,6 +40,7 @@
 #include "dagda/heads/exchange.h"
 #include "dagda/heads/messages.h"
 #include "dagda/heads/sealed_file.h"
+#include "dagda/store/control_store.h"
 #include "dagda/store/messages.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/crypto.h"
@@ -1220,7 +1221,7 @@ TEST(HeadsExchange, AHeadWhoseControlCannotBeMadeYoungIsNotTaken) {
   AuthorAlone nodes(&wall, &files);
   ASSERT_NO_FATAL_FAILURE(nodes.start());
   // Past the packing size, so its age is its file's time and a tree node's is not.
-  const auto control = test::pattern(300 * 1024, 33);
+  const auto control = test::pattern(store::ControlStoreOptions{}.pack_threshold + 1, 33);
   const auto id = store::object_id(control);
   for (auto* node : {&nodes.author(), &nodes.reader()}) ASSERT_TRUE(node->control().put(id, control));
   ASSERT_FALSE(nodes.reader().control().is_packed(id));

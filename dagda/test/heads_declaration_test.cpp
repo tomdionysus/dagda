@@ -21,6 +21,7 @@
 #include <utility>
 
 #include "dagda/heads/control_node_store.h"
+#include "dagda/heads/exchange.h"
 #include "dagda/heads/space.h"
 #include "dagda/node.h"
 #include "dagda/test/fixtures/cluster.h"
@@ -198,6 +199,12 @@ ClusterNodeOptions solo(SpaceSpec spec) {
   return out;
 }
 
+Exchange& exchange_on(ClusterNode& node) {
+  auto* found = node.dagda_node().spaces()->exchange(node.api().heads().id_of(space_name));
+  if (!found) throw std::runtime_error("not open");
+  return *found;
+}
+
 Space& space_on(ClusterNode& node) {
   auto* found = node.dagda_node().spaces()->find(node.api().heads().id_of(space_name));
   if (!found) throw std::runtime_error("not open");
@@ -244,7 +251,12 @@ TEST(HeadsDeclaration, AMergeKeepsWhatEitherSideDeclared) {
     ASSERT_TRUE(space.accept(Acceptance{branch.record.generation, branch.record.hash, 1, {node.id()}}));
     ASSERT_EQ(space.replica().accepted_heads().size(), 2U);
 
-    const auto why = refusal([&] { return space.converged(); });
+    // A read whose merge cannot be made serves this node's own head; the repair run says why.
+    EXPECT_EQ(refusal([&] { return space.converged(); }), "");
+    const auto why = refusal([&] {
+      exchange_on(node).repair_once();
+      return true;
+    });
     const auto heads = space.replica().accepted_heads();
     if (forget) {
       EXPECT_EQ(heads.size(), 2U) << "the merge that lost it was taken";

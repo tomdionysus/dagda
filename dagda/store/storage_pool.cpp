@@ -124,6 +124,16 @@ struct StoragePool::Backend {
   bool token_known DANNAN_GUARDED_BY(mutex) = false;
   bool online DANNAN_GUARDED_BY(mutex) = false;
   bool configured DANNAN_GUARDED_BY(mutex) = true;
+
+  // The one way `online` changes: the pool's count of those online moves with it.
+  void set_online(bool now, std::atomic<size_t>& count) DANNAN_REQUIRES(mutex) {
+    if (online == now) return;
+    online = now;
+    if (now)
+      count.fetch_add(1, std::memory_order_relaxed);
+    else
+      count.fetch_sub(1, std::memory_order_relaxed);
+  }
   uint64_t generation DANNAN_GUARDED_BY(mutex) = 1;
   uint64_t instance_id DANNAN_GUARDED_BY(mutex) = 0;
   std::shared_ptr<DurabilityDomain> durability_domain DANNAN_GUARDED_BY(mutex);
@@ -280,7 +290,7 @@ void StoragePool::deactivate(const std::shared_ptr<Backend>& backend, const std:
     path = backend->options.path;
     was_online = backend->online;
     log = backend->online || backend->last_error != reason;
-    backend->online = false;
+    backend->set_online(false, _online_backends);
     if (backend->store) backend->departed_removals += backend->store->held_removals() + 1;
     retired = std::move(backend->store);
     backend->durability_domain.reset();
@@ -459,7 +469,7 @@ bool StoragePool::activate(const std::shared_ptr<Backend>& backend) {
         backend->durability_domain = durability_domain;
         backend->instance_id = instance_id;
         backend->key_checked = checked;
-        backend->online = true;
+        backend->set_online(true, _online_backends);
         backend->last_error.clear();
         installed = true;
       }
@@ -512,7 +522,7 @@ void StoragePool::reconfigure(const std::vector<StorageBackendOptions>& backends
         backend.options.limit = options.limit;
         backend.options.reserve_free = options.reserve_free;
         ++backend.generation;
-        backend.online = false;
+        backend.set_online(false, _online_backends);
         if (backend.store) backend.departed_removals += backend.store->held_removals() + 1;
         retired.push_back(std::move(backend.store));
       }
@@ -521,7 +531,7 @@ void StoragePool::reconfigure(const std::vector<StorageBackendOptions>& backends
       Lock backend_lock(backend->mutex);
       if (!wanted.contains(backend->options.path.lexically_normal())) {
         backend->configured = false;
-        backend->online = false;
+        backend->set_online(false, _online_backends);
         ++backend->generation;
         if (backend->store) backend->departed_removals += backend->store->held_removals() + 1;
         retired.push_back(std::move(backend->store));
@@ -534,16 +544,14 @@ void StoragePool::reconfigure(const std::vector<StorageBackendOptions>& backends
 }
 
 void StoragePool::refresh() {
-  size_t online = 0;
   for (const auto& backend : snapshot()) {
     bool configured = false;
     {
       Lock lock(backend->mutex);
       configured = backend->configured;
     }
-    if (configured && activate(backend)) ++online;
+    if (configured) (void)activate(backend);
   }
-  _online_backends.store(online, std::memory_order_relaxed);
 }
 
 std::vector<std::shared_ptr<StoragePool::Backend>> StoragePool::ranked(const ObjectId& id) const {
