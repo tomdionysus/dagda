@@ -46,9 +46,9 @@ ObjectId object(uint8_t n) {
 
 SpaceId space(uint16_t n) {
   SpaceId out{};
-  out[0] = static_cast<uint8_t>(n >> 8);
-  out[1] = static_cast<uint8_t>(n & 0xff);
-  out[2] = 1;
+  out.bytes[0] = static_cast<uint8_t>(n >> 8);
+  out.bytes[1] = static_cast<uint8_t>(n & 0xff);
+  out.bytes[2] = 1;
   return out;
 }
 
@@ -285,6 +285,27 @@ TEST_F(LedgerNamedClaims, AnOlderLedgerIsReadAsClaimsWithNoSpace) {
   EXPECT_TRUE(store.named_claims(data, object(1)).empty());
   (void)store.retain_named(data, {{put(1, 1, 1), {object(2)}}});
   EXPECT_TRUE(store.retained(data, object(2)));
+}
+
+// A stop between the tries' save and the journal's end replays the whole journal over them.
+TEST_F(LedgerNamedClaims, ReplayOverASavedTrieLosesNoClaim) {
+  const auto journal = root() / "claims.log";
+  const auto kept = root() / "claims.kept";
+  {
+    auto store = open();
+    (void)store.retain_named(data, {{put(1, 1, 5), {object(1), object(2)}}});
+    (void)store.release_named(data, {object(1), object(2)}, {space(1), {}, {{author(1), 9}}});
+    EXPECT_EQ(store.prune_unclaimed(data, [](const ObjectId& id) { return id == object(2); }, 16), 1u);
+    // Taken because the release of 9 is forgotten with the object.
+    EXPECT_TRUE(store.retain_named(data, {{put(1, 1, 7), {object(1)}}, {commit(2, 1, 1), {object(2)}}}).empty());
+    std::filesystem::copy_file(journal, kept);
+    ASSERT_TRUE(store.compact_if_needed(1));
+  }
+  std::filesystem::copy_file(kept, journal, std::filesystem::copy_options::overwrite_existing);
+  auto store = open();
+  EXPECT_EQ(store.named_claims(data, object(1)), (std::vector<NamedClaimState>{{space(1), ClaimKind::put, author(1), 7, 0}}));
+  EXPECT_EQ(store.named_claims(data, object(2)),
+            (std::vector<NamedClaimState>{{space(1), ClaimKind::put, author(1), 0, 9}, {space(2), ClaimKind::commit, author(1), 1, 0}}));
 }
 
 }  // namespace

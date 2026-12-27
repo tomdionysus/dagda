@@ -850,7 +850,7 @@ TEST_F(LedgerRetention, ReplaysAClaimsLogMachaWroteAndCheckpointsMachasBytes) {
     check_known_claims(retention);
     ASSERT_TRUE(retention.compact_if_needed(1));
   }
-  EXPECT_EQ(read_file(root / "ledger"), (Bytes{'1', '\n'}));
+  EXPECT_EQ(read_file(root / "ledger"), (Bytes{'2', '\n'}));
   EXPECT_EQ(std::filesystem::file_size(root / "claims.log"), 0u);
   EXPECT_EQ(hex(read_file(root / "ledger-data" / "root")), known_data_root);
   EXPECT_EQ(hex(read_file(root / "ledger-control" / "root")), known_control_root);
