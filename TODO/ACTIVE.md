@@ -1861,6 +1861,13 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   here does not hold the node (one founded over an existing store does, until its first complete list); the renewals' cost is
   measured; every draft 1 test stays. The conditions in full: the end of `TODO/2026-12-27-collection-rule.md`.
 
+- **Pushed, 2026-12-27, about 02:26Z, by the maintainer's choice in this session ("Hold back the six"):** every branch and tag to git.tomcully.com; every one to GitHub, which is public,
+  except feature/register-gc, audit-bugs, caught-up, lease-release, no-advert-loop and no-polls, whose notes hold machine names or a private address. **Those six never go to GitHub as they are**, by a plain push or a wildcard.
+  Checked with ls-remote on both: all the same but local `develop`, which is only behind, and first-commit-bound, which went as `feature/first-commit-bound-local-20261226`.
+
+- **Slow peer answers get a counter a host can read (LDC, from Ilmarinen's limit warnings, 2026-12-27):** for each peer, with the bound passed; today they are only logged. It goes with the
+  collection rule's operator figures, after the rule itself, its test first.
+
 ### Device admission has one time over the credit and the slot, and it is required (Dagda, 2026-12-26)
 Contract 10's `Devices::admit_data` always takes a wait, fixed once at the call: the device slot gets what the credit left of it. `Objects::cache_local` takes a deadline.
 Why: "All calls are bounded as per the laws" (the maintainer), and a wait counted twice, or re-armed by any release, is no bound.
