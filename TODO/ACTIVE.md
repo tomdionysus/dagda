@@ -6,17 +6,17 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 02:30Z. Detail and rulings: "Decisions", and "Working notes" below.
-**Running on a build machine, one wake-up each:** `runbound.sh` (claim "main", until 03:25Z; no result read yet); `runf13.sh` (claim "founding13", until 04:02Z): Dannan `bd474f1c` and our
-`5b7d3de7d` in trees of their own, only the two agreement test files compiled, to `f13.exit`. It proves the lone-genesis case, which stays as written (no `alone` statement). If its healed half
-fails, Dannan takes the reason text at once. Then release that claim, delete the scratch tree, tell the maintainer, Dannan and LDC.
+State at 2026-12-27, 03:20Z. Detail and rulings: "Decisions", and "Working notes" below.
+**Running on build-host-3, one wake-up each:** `runbound.sh` (claim "main", until 04:41Z; no result read yet); `runrw.sh` (claim "rewritten", until 04:43Z): the rewritten tree's library and the two
+test files the rewrite changed, to `/root/dagda-rw/rw.exit`.
 **First: the history rewrite (the maintainer, 2026-12-27, asked directly in this session: "Yes, once it passes").** Machine names, addresses and home paths come out of every branch and tag.
 The order is the coordinator's `history-rewrite-order.txt` in its `build/`. A separate copy is rewritten (`build/scratch/scrub/`), scanned to zero, built and tested on a build host, and only then
 force-pushed, to GitHub alone, each ref leased against `build/scratch/github-before-20261227.txt` (176 branches, 25 tags). Nothing goes to the forge until the coordinator says so; the six held branches
 stay off GitHub; no remote ref is deleted. GitHub's 2 pull request refs cannot be rewritten: report them. The backup, verified: `~/devroot/history-backups/dagda-before-scrub-20261227.bundle`.
 **State:** the list (`build/scratch/scrub/list.txt`) is tried on `trial.git` there: 2817 of 3524 commits move, none dropped, every ref kept; tags 0.1.0 to 0.4.0 (12) are clean, 0.5.0 to 0.8.6 (13) move; outside the
 notes only one comment in each of `maintenance_steps_test.cpp` and `store_repair_test.cpp` changes. `cmp.py old new tags` prints that. `scan.git` is the same list's result run again with looser expressions (`loose.txt`):
-a commit it moves is a leftover. If none, `trial.git` is what is built, tested and pushed. Next: the map to the coordinator, the build on a build host, the push, then the checkouts.
+a commit it moves is a leftover, and it moved none (03:15Z): messages, contents and paths are clean. Next: the map to the coordinator, `feature/cluster-merges` built from the rewritten copy with the two
+changed test files on a build host, the push, then the checkouts. Commits made here since the copy was taken are rewritten with the same list before the push.
 Afterwards every checkout moves to the new history, the hashes quoted here change with it, and stage 1 goes on.
 
 **In hand: stage 1 of the collection rule, the renewals, on feature/space-references (B1, B2 and A1 are written: seam `1aacbefa4`, red tests `14f3d0650`, code `eb8f6f18d`; nothing compiled).** The code is read; the design, with its
@@ -26,10 +26,7 @@ places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-col
 Then one commit of red tests, then the code, then the script of stage 1's red and green runs.
 Nothing is compiled before runbound's result. LDC is told of B2 and of the loose renewal's durability with stage 1's report.
 **Then, in order:** runplace (class placement 5 (e), written, not compiled), run7a to run7g, run5cd. run7h is not run.
-**The push of 02:26Z is done** (Decisions). Commits of this branch since `83f922528` are local. Six branches never go to GitHub.
-**A lapse, found after that push:** plan files on the public remote name build machines and one live node (about 440 times, since at least 2026-12-02, in main too), and older history
-holds private addresses. The current text is scrubbed (`1360bdbf5`). With LDC for the maintainer: (a) push the scrubbed text and leave the history (recommended), or (b) rewrite the
-history, which needs a forced push. **No push until that is answered**; a push of this branch was also refused here by the permission check, and is not to be made another way.
+**The push of 02:26Z is done** (Decisions). Commits of this branch since `83f922528` are local, and go out on the rewritten history. Six branches never go to GitHub.
 Dannan's `no_space_named` is on its develop, `13fc7162`, last of cluster::Reason.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
@@ -48,7 +45,7 @@ The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 
 **The whole suite over the merged base: ended (`run45b.sh`, build-host-3): 1971 ran, 6 failed; the record is in `COMPLETED.md`.** The tree it ran on holds 5a and 5b but
 NOT 5c and (d), which feature/cluster-merges (`faed18cb9`) does: 29 files differ. So the class work of 5c and (d) has not been through the suite; `run5cd.sh` names its cases.
-Of the six: two stay red, `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...` (Dannan's mend is in its develop, `bd474f1c`; being run against it now) and
+Of the six: two stay red on this Dannan, `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...` (green against its `bd474f1c`, in COMPLETED.md) and
 `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` (E (i), now ruled "Two lists agree"; built with test 12, below). Four are mended on feature/cluster-merges, tip `5b7d3de7d` (local):
 the founding act (a fault of ours in the product, `67d6ff139`, red `179a8fa36`), the replaced disk's precondition (`cccc2572a`, LDC accepted), the starvation case's order
 (`179a8fa36`, `5b7d3de7d`), and `Node.OpensAndStops...`, whose list gains "stop space-founding" (`5cc88cade`, a changed expectation: the founding branch added the service, and it
@@ -87,9 +84,8 @@ the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts
   `Control::put` and `Tickets::wait`'s blocking form wait on no peer past the caller's time. `runbound.sh` now has the step `redadmit` (2 ran, 2 failed expected) before the green. Told to LDC.
 
 Owed there: the runs, which confirm the asynchronous write and read too.
-**Dannan's lone-genesis recovery is on its develop, `bd474f1c`** (its suite 3336 of 3336). To do: build against it once `runbound` has ended (never under a running build),
-and run `AgreeFounding.*:SpaceFounding.*:*DurableStore*`. `ALoneGenesisNodeThatLostItsDisk...` (test 13) should go green UNCHANGED: its node is cut off from two that hold every slot, so it must not
-be given `RecoverOptions{.alone = true}`, which would make it vote. The statement is for a node that really is a cluster of one: if one of our one-node fixtures recovers an empty store, it needs it there; the run will tell.
+**Dannan's lone-genesis recovery is on its develop, `bd474f1c`** (its suite 3336 of 3336). The founding tests pass against it, test 13 UNCHANGED (74 of 74, in COMPLETED.md).
+To do when the base moves to it: `SpaceFounding.*` and the other `*DurableStore*` suites. No node that others belong with may be given `RecoverOptions{.alone = true}`; a one-node fixture that recovers an empty store needs it.
 A host's operator sets `cluster.agree.recover_alone`: goes in our founding docs with the move. Still open at Dannan: a space first served after a restored node took its votes back does not recover first.
 `no_space_named` is accepted, its commit to come.
 **The header's fifth revision, written** (feature/cluster-contract `876644efc`, local; syntax check passes on build-host-3, warnings as errors): a put

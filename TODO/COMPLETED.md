@@ -4,6 +4,13 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## A lone genesis node that lost its disk, against Dannan's recovery (2026-12-27)
+
+Release build on build-host-3, `runf13.sh`: feature/cluster-merges at `5b7d3de7d` with Dannan `bd474f1c`, only `agree_founding_test.cpp` and `agree_durable_store_test.cpp` compiled.
+
+- 74 ran, 74 passed. `AgreeFounding.ALoneGenesisNodeThatLostItsDiskDoesNotVoteUntilItHasHeardFromTheOthers`, unchanged, is green: it was red before that recovery.
+- Not run against `bd474f1c`: every other suite, `SpaceFounding.*` among them.
+
 ## The founding act's mends, and the fourth header's syntax check (2026-12-26)
 
 Release build on build-host-3, `runfound.sh`, feature/cluster-merges at `5b7d3de7d`.
