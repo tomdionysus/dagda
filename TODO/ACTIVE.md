@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 22:00Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 22:05Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **In hand: the facts file's product code** (`facts.meta`; design and every place to change at the end of `TODO/2026-12-27-collection-rethink.md`), on `feature/space-references` (red tests at `0c280c5a`). Order: the record back to its released form; `Replica`'s statement; the space and the exchange; the restamp and the migration; the tests to restate, each named to the coordinator; test 21 tightened to the grace.
 **Red cases written, not yet compiled or run:** `StoreMemoryWait` (6), `StoreMendedCopy` (3), `NodeSpaceFacts` (4), `StoreRemove.TheClaimsThatNameTheirSpaceAreListedAsSuch` (1): `runredfour.sh` on build-host-4 after the shadow run, 14 ran and 14 failed expected.
@@ -20,7 +20,9 @@ State at 2026-12-27, 22:00Z. Dannan's ids here are those of its rewritten histor
 - Repair there takes no retained memory of ours, so a shortfall should heal, slowed by the DATA place a stuck read holds. A speculative reply is charged fragment by fragment and counts in the share until it is let go.
 - A foreground read refused memory ends as timed out with a deadline, and as "unavailable" with none or when the budget is stopping.
 - The kept logs of all four nodes report no DATA object unreadable or without a source, and no kernel read error. That is not a count of copies. One node's 775 failed control writes (26 December) came from the old 4 GiB control cap; another could not fetch 6 CONTROL objects on 6 and 10 December, unexplained.
-**Waiting on the coordinator:** whether copies are counted at the found-over, with every node stopped: `dagda-migrate --write-manifest` on each and a small tool, not written, that compares the manifests. **With the maintainer through it:** more memory or a smaller pool bound on the short node.
+**Copies are counted at the 0.9.0 move (the maintainer through LDC, 27 December, about 21:50Z), before anything changes:** every node stopped, `dagda-migrate --write-manifest` on each, and a compare tool of ours over the manifests, to be written test first and put in the upgrade steps. It covers CONTROL as well as DATA: six CONTROL ids one node could not fetch on 6 and 10 December are to be answered there (ids with Ilmarinen). To check first: whether the manifest lists every held id of both. **With the maintainer through LDC:** more memory or a smaller pool bound on the short node.
+**Is a CONTROL id held here?** 0.7.0 answers it already: `Context::control().has(id)`, this node only, no peer asked, nothing changed. `get(id)` checks the bytes too, and may record a loose file the ledger does not list. There is no operator route; a host shows it. So 0.9.0 needs no new call (told to LDC and Ilmarinen).
+**A second history rewrite is owed** (the maintainer through LDC, about 22:00Z: "Rewrite with the forge push"): a host name in pushed history is scrubbed in the one rewrite that goes with the forge's push after 0.1.3, to GitHub and the forge together, under the same order (bundle, mirror, scan to zero, tag map to LDC first). Nothing until LDC says that push is open, and a force push needs the maintainer's yes in this session.
 
 **Condition 3 is decided:** the head record stays in the released form; the new facts go in a file of the space's own, rebuilt by the new build itself when missing (note, tests 21 and 22). Its product code may start once those tests are written red. **How they are to be written is at the end of the note (the file `facts.meta`, the forced steps, the four record cases to restate); they are written, `0c280c5a`, not run: `runredfour.sh` replaces `runmemwait.sh` in the build-host-4 queue. The product code for the facts file is the work in hand: its design (one statement for the space, valid while every head it was learnt beside is known here; written at a pass and at a clean stop, never by a commit) and the places to change are the last section of the note; no product line is written yet.**
 **The record's limit, live:** the host has no reachability provider in 0.1.3, so it releases by no clock and the fault cannot happen there now; the size of the live heads' clocks is asked of Ilmarinen (note, condition 2, point 6).
@@ -66,7 +68,7 @@ No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are
 "space-founding" on one side only).
 
 **A finding of Tir ML's (0.8.5):** a node whose DATA folder has never existed starts, logs a warning, and refuses every durable put until the folder appears (13 hours there). The puts did fail with an error. A missing folder may be
-an unmounted disk, so the node must not make it. Open question, for LDC's next batch: should a node that has never had a disk at a configured path refuse to start, or run and show it to the operator? Recommendation: run, and show it as
+an unmounted disk, so the node must not make it. Open question, sent to LDC's batch (27 December): should a node that has never had a disk at a configured path refuse to start, or run and show it to the operator? Recommendation: run, and show it as
 an error with since-when, as for a disk that left.
 
 Both designs are at the end of `TODO/2026-12-27-collection-rule.md`: "Stage 1, as designed" and "Stage 2, as designed".
@@ -1908,6 +1910,12 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+### Copies are counted at the move, and the facts-file design stands (the maintainer and LDC, 2026-12-27, about 21:50Z)
+
+The count of copies happens at the 0.9.0 move, before anything changes (the maintainer): the logs show no loss, and are no
+count. LDC accepted the facts file's design, a peer's word on closed puts being taken only for a head already held; the 14
+red cases; and the peer-order check. Reason for the rule on a peer's word: outside the head's hash, nothing proves it.
 
 ### Draft 3 of the collection rule agreed in direction (the coordinator, 2026-12-27 evening)
 
