@@ -256,6 +256,18 @@ class ScriptedBarrier final : public ClaimBarrier {
     note({"control", ids, dot});
     return control_holds;
   }
+  // What is not held here is answered as absent; while `control_renews` is false no CONTROL object can be made young.
+  std::vector<ObjectId> renew_data_here(const std::vector<ObjectId>& ids) override { return renew("data", ids); }
+  std::vector<ObjectId> renew_control_here(const std::vector<ObjectId>& ids) override {
+    if (!control_renews) throw std::runtime_error("the object's time cannot be set");
+    return renew("control", ids);
+  }
+  bool control_renews = true;
+  // What was asked to be made young, in order, apart from the claims.
+  std::vector<std::pair<std::string, std::vector<ObjectId>>> renewed() {
+    std::lock_guard lock(_mutex);
+    return _renewed;
+  }
   // Every commit is owed, under a ticket of its own, unless the record is `full`.
   uint64_t owe_peers(const Dot& dot, const std::vector<ObjectId>& ids) override {
     note({"owe", ids, dot});
@@ -284,8 +296,18 @@ class ScriptedBarrier final : public ClaimBarrier {
     std::lock_guard lock(_mutex);
     _claims.push_back(std::move(claim));
   }
+  std::vector<ObjectId> renew(std::string kind, const std::vector<ObjectId>& ids) {
+    std::lock_guard lock(_mutex);
+    _renewed.emplace_back(std::move(kind), ids);
+    std::vector<ObjectId> absent;
+    for (const auto& id : ids)
+      if (!here.contains(id)) absent.push_back(id);
+    std::sort(absent.begin(), absent.end());
+    return absent;
+  }
   std::mutex _mutex;
   std::vector<Claim> _claims;
+  std::vector<std::pair<std::string, std::vector<ObjectId>>> _renewed;
   std::vector<uint64_t> _left;
   uint64_t _last_ticket = 0;
 };

@@ -442,6 +442,49 @@ TEST(HeadsCommit, ThePayloadComparisonStandsForAnOwnerWithNoClockInIt) {
   EXPECT_EQ(space->owed_commits(), 0U);
 }
 
+// A key written again with the same object renews it (invariant A), and an answer of `unchanged` is a yes
+// too: what the mutation names is made young before it, and nothing is claimed, for the head that stands
+// holds its claims. A CONTROL object that cannot be made young is no yes.
+TEST(HeadsCommit, AnUnchangedAnswerMakesYoungWhatItsMutationNames) {
+  class Again final : public Mutation {
+   public:
+    Again(const State& parent, Introduced names) : _state(parent), _names(std::move(names)) {}
+    void edit(const MutationContext&) override {}
+    void stamp(const MutationContext&) override {}
+    void advance_clock(const MutationContext&) override {}
+    void apply(const MutationContext&) override {}
+    State state() const override { return _state; }
+    Bytes delta() const override { return {}; }
+    Introduced introduced(const MutationContext&) const override { return _names; }
+
+   private:
+    State _state;
+    Introduced _names;
+  };
+  SpaceBed bed;
+  auto space = bed.open();
+  bed.found(*space);
+  const auto refs = make_item(7, 2).refs;
+  ASSERT_EQ(refs.size(), 2U);
+  Introduced names;
+  names.data = {refs[0].id};
+  names.control = {refs[1].id};
+  bed.barrier.here = {refs[0].id, refs[1].id};
+  const auto before = space->replica().committed();
+  const auto again = [&](const State& parent) { return std::make_unique<Again>(parent, names); };
+
+  EXPECT_EQ(space->mutate_delta(again).kind, CommitOutcome::Kind::unchanged);
+  auto renewed = bed.barrier.renewed();
+  std::sort(renewed.begin(), renewed.end());
+  using Asked = std::vector<std::pair<std::string, std::vector<ObjectId>>>;
+  EXPECT_EQ(renewed, (Asked{{"control", names.control}, {"data", names.data}}));
+  EXPECT_TRUE(bed.barrier.taken().empty()) << "an unchanged answer claimed something";
+
+  bed.barrier.control_renews = false;
+  EXPECT_THROW((void)space->mutate_delta(again), std::runtime_error);
+  EXPECT_EQ(space->replica().committed().hash, before.hash);
+}
+
 // H14: with several heads a mutation extends this node's own, and waits for no merge. R4:
 // on a tie the lower hash, where the preferred head takes the higher.
 TEST(HeadsCommit, AMutationExtendsItsOwnHeadAmongSeveral) {
