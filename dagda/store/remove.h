@@ -40,8 +40,9 @@ enum class RemoveState : uint8_t {
   removed = 0,
   /// It held no copy; the claims the clock dominates were released and none remains.
   absent = 1,
-  /// A claim the caller's clock does not dominate remains (RemovedObject::claims names each): the
-  /// copy stays until the collector releases it against the owner's head.
+  /// A claim the caller's clock does not dominate remains: the copy stays until the collector releases
+  /// it against the owner's head. RemovedObject::claims names each that names no space; with none
+  /// listed, a claim that names its space keeps the copy, which no caller's clock ends.
   kept_by_claim = 2,
   /// The inventory the node last published refers to it, is incomplete, or none has been published;
   /// or, with no owner registered and no register space open there, no claim ever named it there:
@@ -61,7 +62,7 @@ DAGDA_EXPORT const char* remove_state_name(RemoveState) noexcept;
 struct DAGDA_EXPORT RemovedObject {
   ObjectId id{};                                 ///< The object.
   RemoveState state = RemoveState::unreachable;  ///< What the node did with it.
-  std::vector<contract::RetentionDot> claims;    ///< For kept_by_claim: the claims that remain, by origin and sequence.
+  std::vector<contract::RetentionDot> claims;    ///< For kept_by_claim: the claims that remain and name no space, by origin and sequence.
 };
 
 /// One node's answer. For refused, `why` is the scope source's reason and `scope_generation` the
@@ -135,8 +136,9 @@ struct DAGDA_EXPORT RemoveReplica {
 /// What remove_here() waits on: the state device (the claims' journal) and the DATA device.
 inline constexpr dannan::sched::Waits remove_here_waits = dannan::sched::Waits::state_device | dannan::sched::Waits::data_device;
 /// The replica's half, after its scope check: under each object's claim guard
-/// (StoragePool::claim_locks), releases the DATA claims `observed` dominates, then removes the local
-/// copy of each object no claim remains on and a complete published inventory does not refer to;
+/// (StoragePool::claim_locks), releases the DATA claims `observed` dominates (never one that names its
+/// space: the clock names none), then removes the local
+/// copy of each object no claim of either kind remains on and a complete published inventory does not refer to;
 /// one entry per distinct id, in id order. An inventory `currency` says is behind the owner's state
 /// keeps every copy, asked once before deciding and again, with the deletions marked, before any
 /// goes; `why`, when given, says so. While it answers by_claims(), asked at the same two points, no

@@ -959,18 +959,16 @@ void Node::ensure_collector_locked() {
   // What was claimed here and is wholly released may go sooner, once no other member keeps it; what
   // no claim here ever named waits its grace.
   options.control_sooner = [mine = unkept_replica()](const store::ObjectId& id) {
-    const auto state = mine.claims.claims(contract::RetentionClass::control, id);
-    return !state.removed.empty() && state.adds.empty() && !store::put_again_within(state, mine.put_again_grace, static_cast<uint64_t>(mine.wall.unix_ms()));
+    return mine.claims.released(contract::RetentionClass::control, id) &&
+           !store::put_again_within(mine.claims.claims(contract::RetentionClass::control, id), mine.put_again_grace,
+                                    static_cast<uint64_t>(mine.wall.unix_ms()));
   };
   options.control_unkept = [survey = _unkept_survey.get()](const std::vector<store::ObjectId>& ids) { return survey->unkept(ids); };
   // With no owner, nothing says an object this node never claimed is not an owner's yet to
   // come: only what was claimed here and is now released goes.
   if (!_reachability->has_owner()) {
     const auto released_here = [this](contract::RetentionClass type) {
-      return [claims = _claims.get(), type](const store::ObjectId& id) {
-        const auto state = claims->claims(type, id);
-        return !state.removed.empty() && state.adds.empty();
-      };
+      return [claims = _claims.get(), type](const store::ObjectId& id) { return claims->released(type, id); };
     };
     options.data_sweepable = released_here(contract::RetentionClass::data);
     options.control_sweepable = released_here(contract::RetentionClass::control);

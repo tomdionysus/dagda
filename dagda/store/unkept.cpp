@@ -41,8 +41,9 @@ std::optional<std::vector<bool>> unkept_here(const UnkeptReplica& replica, std::
   std::vector<bool> out;
   out.reserve(ids.size());
   for (const auto& id : ids) {
-    const auto claims = replica.claims.claims(RetentionClass::control, id);
-    out.push_back(claims.adds.empty() && !put_again_within(claims, replica.put_again_grace, now) && !replica.held_here(id) &&
+    // The claims before the time it was put again: a put that claims it in between is seen by its time.
+    out.push_back(!replica.claims.retained(RetentionClass::control, id) &&
+                  !put_again_within(replica.claims.claims(RetentionClass::control, id), replica.put_again_grace, now) && !replica.held_here(id) &&
                   !inventory->referenced(RetentionClass::control, id));
   }
   // A commit that landed as this was judged may have named one and released its claim since: the

@@ -831,10 +831,15 @@ bool RetentionStore::retained(RetentionClass type, const ObjectId& id) const {
 
 bool RetentionStore::released(RetentionClass type, const ObjectId& id) const {
   Lock lock(_mutex);
-  const auto record = class_for(type).trie->get(id);
-  if (!record) return false;
-  const auto object = retention_format::decode_state(*record);
-  return object.adds.empty() && !object.removed.empty();
+  if (retained_locked(type, id)) return false;
+  const auto& ledger = class_for(type);
+  if (const auto record = ledger.trie->get(id); record && !retention_format::decode_state(*record).removed.empty()) return true;
+  bool released = false;
+  visit_named(*ledger.named, prefix_of(id, retention_format::named_object_bytes), [&](const ObjectId&, const std::vector<NamedEntry>& entries) {
+    released = std::any_of(entries.begin(), entries.end(), [&](const NamedEntry& entry) { return entry.id == id && entry.claim.released; });
+    return !released;
+  });
+  return released;
 }
 
 RetentionStore::Claims RetentionStore::claims(RetentionClass type, const ObjectId& id) const {

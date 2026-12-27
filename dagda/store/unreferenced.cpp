@@ -40,9 +40,7 @@ UnreferencedEvidence unreferenced_here(const RemoveReplica& replica, const Unref
   std::sort(retired.begin(), retired.end());
 
   const auto unclaimed = [&](const ObjectId& id) {
-    if (owned) return !replica.claims.retained(RetentionClass::data, id);
-    const auto claims = replica.claims.claims(RetentionClass::data, id);
-    return claims.adds.empty() && !claims.removed.empty();
+    return owned ? !replica.claims.retained(RetentionClass::data, id) : replica.claims.released(RetentionClass::data, id);
   };
   const auto age_of = [&](const ObjectId& id) -> std::optional<std::chrono::milliseconds> {
     const auto age = replica.data.untouched_for(id);
