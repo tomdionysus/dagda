@@ -843,6 +843,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// The classes this node's own copy is recorded under; unknown for an object not held here. Reads
   /// the ledger only where the domain declares classes, and then waits as StoragePool::classes does.
   ledger::HeldClasses classes_here(const ObjectId& id) const;
+  /// `said` joined with the classes this node's own copy is recorded under. Waits as classes_here().
+  ledger::HeldClasses classes_with(const ObjectId& id, const ledger::HeldClasses& said) const;
   /// Macha's statfs (FileSystem::logical_capacity, filesystem.cpp:2412 at f0597a4):
   /// over the active nodes that host extents, the water level at min(replication,
   /// nodes) replicas across failure domains (Dannan's placement::logical_capacity),

@@ -1005,6 +1005,12 @@ ledger::HeldClasses DistributedStore::classes_here(const ObjectId& id) const {
   return _data.classes(id).value_or(ledger::HeldClasses{.unknown = true});
 }
 
+ledger::HeldClasses DistributedStore::classes_with(const ObjectId& id, const ledger::HeldClasses& said) const {
+  if (_rule.plain()) return said;
+  const auto held = _data.classes(id);
+  return held ? ledger::HeldLedger::join(*held, said) : said;
+}
+
 std::vector<PlacedSet> DistributedStore::sets_of(const ObjectId& id, const ledger::HeldClasses& classes, const std::vector<NodeRecord>& candidates) const {
   // Told of no capability, a store takes no node to have one.
   return place_sets(id.bytes, _rule.of(classes), candidates, [this](const NodeRecord& node, const std::string& capability) {
@@ -1325,10 +1331,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
   if (message::says_classes(classes)) _wrote_classed.store(true, std::memory_order_relaxed);
 
   // An object held here may be of more classes than this write says, and is kept for each.
-  auto of = classes.classes;
-  if (!_rule.plain())
-    if (const auto held = _data.classes(id)) of = ledger::HeldLedger::join(*held, of);
-  auto placement = write_placement(id, of);
+  auto placement = write_placement(id, classes_with(id, classes.classes));
   const auto& set = placement.set;
   // Read again only by stands_in(), and only when there are sets.
   auto nodes = placement.sets.empty() ? std::move(placement.order) : placement.order;
@@ -1713,7 +1716,7 @@ WriteEvidence DistributedStore::write(const ObjectId& id, std::span<const uint8_
   auto record = new_ticket(id, Durability::ephemeral, options.deferred);
   {
     Lock lock(record->mutex);
-    for (const auto& member : replication_set(id)) {
+    for (const auto& member : replication_set(id, classes_with(id, ledger::PutClasses::written(options.object_class).classes))) {
       ReplicaRecord replica;
       replica.evidence.node = member.id;
       replica.evidence.in_set = true;
@@ -2453,8 +2456,27 @@ bool DistributedStore::settle_owed(const ObjectId& id) {
   for (const auto& node : _context.nodes().active()) present.insert(node.id);
   ObjectData data;
   bool looked = false;
-  const auto set = replication_set(id, known);
-  bool settled = all_heard || set.size() >= _options.replication;
+  // False when it is gone everywhere: deleted, nothing left to copy.
+  const auto look = [&] {
+    looked = true;
+    data = read_local(_data, _context.buffers(), id);
+    if (data) return true;
+    ReadOptions options;
+    options.frame = FrameType::speculative;
+    const auto found = read_impl(id, options);
+    data = found.object;
+    return found.answer != FetchAnswer::not_found;
+  };
+  auto classes = classes_here(id);
+  if (!_rule.plain() && !_data.has(id)) {
+    // Where it belongs is not known until a holder says its classes, with the bytes.
+    if (!look()) return all_heard;
+    if (!data) return false;
+    classes = classes_with(id, data->classes.classes);
+  }
+  const auto sets = sets_of(id, classes, hosting(known));
+  const auto set = owners_of(sets);
+  bool settled = all_heard || std::none_of(sets.begin(), sets.end(), [](const PlacedSet& placed) { return placed.order.size() < placed.copies; });
   for (const auto& member : set) {
     if (_stopping.load(std::memory_order_acquire)) return false;
     if (!present.contains(member.id) && member.id != _self) {
@@ -2468,18 +2490,7 @@ bool DistributedStore::settle_owed(const ObjectId& id) {
       continue;
     }
     if (*held) continue;
-    if (!looked) {
-      looked = true;
-      data = read_local(_data, _context.buffers(), id);
-      if (!data) {
-        ReadOptions options;
-        options.frame = FrameType::speculative;
-        const auto found = read_impl(id, options);
-        // Gone everywhere: deleted, nothing left to copy.
-        if (found.answer == FetchAnswer::not_found) return all_heard;
-        data = found.object;
-      }
-    }
+    if (!looked && !look()) return all_heard;
     if (!data) {
       settled = false;
       continue;
@@ -3253,9 +3264,9 @@ void DistributedStore::prompt_replication_loop(std::stop_token stop) {
     };
     try {
       if (!_data.has(*id)) continue;  // gone, or never local
-      const auto nodes = ranked(*id);
-      const size_t target = std::min(_options.replication, nodes.size());
-      if (target < 2) continue;
+      const auto placement = write_placement(*id, classes_here(*id));
+      const auto& nodes = placement.order;
+      if (placement.owners < 2) continue;
       const uint64_t room_needed = std::max<uint64_t>(_options.extent_size, 1);
       size_t holders = 1;  // the local copy
       bool skipped_full = false;
@@ -3444,7 +3455,9 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
   if (_options.read_trace) _options.read_trace("cache");
   if (cached) {
     if (interactive) _activity.note(options.frame, cached->size());
-    if (should_own(id)) enqueue_local_copy(id, *cached, {}, true, std::nullopt);
+    // The cache does not say an object's classes: where some are declared, whether it belongs here
+    // is repair's to find out from its holders.
+    if (_rule.plain() && should_own(id)) enqueue_local_copy(id, *cached, {}, true, std::nullopt);
     said("cache", cached->size(), true);
     right_size(*cache_memory, cached->capacity());
     return {buffer_of(std::move(*cached), std::move(*cache_memory)), ReadSource::cache, _self, FetchAnswer::ok};
@@ -3823,7 +3836,8 @@ void DistributedStore::finish_fetch(const std::shared_ptr<SharedFetch>& fetch, O
   }
   // The local copy is queued before any reader is told, so a reader that
   // then waits for the copies settled waits for this one too.
-  if (persist) enqueue_local_copy(fetch->id, result->bytes, result->classes, should_own(fetch->id), served_by);
+  if (persist)
+    enqueue_local_copy(fetch->id, result->bytes, result->classes, should_own(fetch->id, classes_with(fetch->id, result->classes.classes)), served_by);
   std::vector<FetchDone> told;
   std::vector<std::shared_ptr<dannan::net::CallHandle>> unneeded;
   {
@@ -4134,7 +4148,30 @@ DataClaim DistributedStore::retain_data(const std::vector<ObjectId>& input, cons
     return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(ends - _time.now()));
   };
   std::map<ObjectId, std::vector<NodeRecord>> candidates_by_object;
-  for (const auto& id : ids) candidates_by_object.emplace(id, ranked(id));
+  // How many claims each object is due, where that is not `floor`: at most the copies its classes keep.
+  std::map<ObjectId, size_t> due;
+  const auto sought = [&](const ObjectId& id) {
+    const auto found = due.find(id);
+    return found == due.end() ? floor : found->second;
+  };
+  const auto storing = _rule.plain() ? std::vector<NodeRecord>{} : hosting(_context.nodes().active());
+  // Any storing node may hold a copy, one its classes would not place there now included.
+  const auto may_hold = [&](std::vector<NodeRecord> order) {
+    std::set<NodeId> listed;
+    for (const auto& node : order) listed.insert(node.id);
+    for (const auto& node : storing)
+      if (!listed.contains(node.id)) order.push_back(node);
+    return order;
+  };
+  for (const auto& id : ids) {
+    if (_rule.plain()) {
+      candidates_by_object.emplace(id, ranked(id));
+      continue;
+    }
+    auto placement = write_placement(id, classes_here(id));
+    if (_data.has(id)) due[id] = std::clamp<size_t>(placement.owners, 1, floor);
+    candidates_by_object.emplace(id, may_hold(std::move(placement.order)));
+  }
   auto selected_by_object = select_present_batched(candidates_by_object, floor, bound);
   const auto scan_ms = since_ms();
 
@@ -4147,7 +4184,7 @@ DataClaim DistributedStore::retain_data(const std::vector<ObjectId>& input, cons
     const auto present = selected_by_object[id].size();
     if (!present)
       absent.insert(id);
-    else if (present < floor)
+    else if (present < sought(id))
       short_ids.push_back(id);
   }
   if (!short_ids.empty()) {
@@ -4165,8 +4202,14 @@ DataClaim DistributedStore::retain_data(const std::vector<ObjectId>& input, cons
       const auto& present = selected_by_object[id];
       size_t holders = present.size();
       bool placed = false;
-      for (const auto& candidate : candidates_by_object[id]) {
-        if (holders >= floor) break;
+      std::vector<NodeRecord> allowed;
+      if (!_rule.plain()) {
+        auto placement = write_placement(id, classes_with(id, data->classes.classes));
+        due[id] = std::clamp<size_t>(placement.owners, 1, floor);
+        allowed = std::move(placement.order);
+      }
+      for (const auto& candidate : _rule.plain() ? candidates_by_object[id] : allowed) {
+        if (holders >= sought(id)) break;
         if (std::any_of(present.begin(), present.end(), [&](const NodeRecord& held) { return held.id == candidate.id; })) continue;
         if (bound.silent.contains(candidate.id)) continue;
         const auto within = bound.remaining() / 2;
@@ -4177,7 +4220,7 @@ DataClaim DistributedStore::retain_data(const std::vector<ObjectId>& input, cons
         }
       }
       if (!placed) continue;
-      auto candidates = ranked(id);
+      auto candidates = _rule.plain() ? ranked(id) : may_hold(std::move(allowed));
       candidates_by_object[id] = candidates;
       rescan.emplace(id, std::move(candidates));
     }
@@ -4226,14 +4269,14 @@ DataClaim DistributedStore::retain_data(const std::vector<ObjectId>& input, cons
   size_t under_claimed = 0;
   for (const auto& id : ids) {
     auto& successful = claimed[id];
-    if (successful.size() >= floor) continue;
+    if (successful.size() >= sought(id)) continue;
     if (absent.contains(id)) {
       ++under_claimed;
       unheld.push_back(id);
       continue;
     }
     for (const auto& candidate : candidates_by_object[id]) {
-      if (successful.size() >= floor) break;
+      if (successful.size() >= sought(id)) break;
       if (successful.contains(candidate.id) || bound.silent.contains(candidate.id)) continue;
       const auto within = std::min(_options.control_call, bound.remaining() / 2);
       if (within.count() <= 0) break;
@@ -4245,7 +4288,7 @@ DataClaim DistributedStore::retain_data(const std::vector<ObjectId>& input, cons
       if (retain_on(candidate, contract::RetentionClass::data, {id}, dot, writer, nullptr, bound.remaining, &silent)) successful.insert(candidate.id);
       if (silent) bound.silent.insert(candidate.id);
     }
-    if (successful.size() < floor) ++under_claimed;
+    if (successful.size() < sought(id)) ++under_claimed;
     if (successful.empty()) unheld.push_back(id);
   }
   // Macha's figures for every barrier (ds:881-887 at f0597a4).
@@ -4696,6 +4739,11 @@ RemoveEvidence DistributedStore::remove(const std::vector<ObjectId>& input, cons
     for (const auto& id : ids) node.objects.push_back({id, state, {}});
   };
 
+  // Worked out first: this node's record of an object's classes goes with its copy.
+  std::map<ObjectId, std::vector<NodeRecord>> belongs;
+  if (!_rule.plain())
+    for (const auto& id : ids) belongs.emplace(id, replication_set(id));
+
   // This node first, checked as a peer checks: its scope, then its half.
   NodeRemoval local;
   local.node = _self;
@@ -4766,7 +4814,7 @@ RemoveEvidence DistributedStore::remove(const std::vector<ObjectId>& input, cons
   // known of its copy or its claims.
   std::map<NodeId, NodeRemoval> away;
   for (const auto& id : ids)
-    for (const auto& member : replication_set(id)) {
+    for (const auto& member : _rule.plain() ? replication_set(id) : belongs.at(id)) {
       if (member.id == _self || std::any_of(peers.begin(), peers.end(), [&](const NodeRecord& peer) { return peer.id == member.id; })) continue;
       auto& node = away[member.id];
       node.node = member.id;
