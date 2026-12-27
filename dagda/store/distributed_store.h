@@ -831,11 +831,18 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
 
   /// Placement.
   bool holds_extents() const;
-  /// Whether this node is among the object's replication set.
+  /// Whether this node is an owner of an object of `classes`: of any of its sets.
+  bool should_own(const ObjectId& id, const ledger::HeldClasses& classes) const;
+  /// The same by the classes recorded here (classes_here()).
   bool should_own(const ObjectId& id) const;
-  /// Active hosting nodes in placement order: the first `replication` the
-  /// owners, the rest fallbacks.
+  /// The active nodes that may hold a copy of an object of `classes`, each once: the owners of every
+  /// set, then the fallbacks.
+  std::vector<dannan::membership::NodeRecord> ranked(const ObjectId& id, const ledger::HeldClasses& classes) const;
+  /// The same by the classes recorded here (classes_here()).
   std::vector<dannan::membership::NodeRecord> ranked(const ObjectId& id) const;
+  /// The classes this node's own copy is recorded under; unknown for an object not held here. Reads
+  /// the ledger only where the domain declares classes, and then waits as StoragePool::classes does.
+  ledger::HeldClasses classes_here(const ObjectId& id) const;
   /// Macha's statfs (FileSystem::logical_capacity, filesystem.cpp:2412 at f0597a4):
   /// over the active nodes that host extents, the water level at min(replication,
   /// nodes) replicas across failure domains (Dannan's placement::logical_capacity),
@@ -853,12 +860,21 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// and ranked give them, with no node in one and missing from the other's roster.
   struct WritePlacement {
     std::vector<dannan::membership::NodeRecord> set;    ///< The replication set.
-    std::vector<dannan::membership::NodeRecord> order;  ///< The active hosting nodes, in placement order.
+    std::vector<dannan::membership::NodeRecord> order;  ///< The active nodes that may hold a copy, as ranked gives them.
+    size_t owners = 0;                                  ///< How many of `order`, its first, are owners.
+    bool set_short = false;                             ///< Too few nodes are known for the copies one of the sets wants.
+    /// The sets placed over the active nodes, when the object has more than one: a fallback stands in
+    /// only for a node of its own set.
+    std::vector<PlacedSet> sets;
+    /// Whether `other` may take the copy `node` did not: an owner may, and a node of one of its sets.
+    bool stands_in(const dannan::identity::NodeId& other, const dannan::identity::NodeId& node) const;
   };
-  /// The object's two placements, as above.
-  WritePlacement write_placement(const ObjectId& id) const;
-  /// The replication set over every hosting node known, dead ones included and retired ones
-  /// (Dannan's Nodes::retire) not.
+  /// The two placements of an object of `classes`, as above.
+  WritePlacement write_placement(const ObjectId& id, const ledger::HeldClasses& classes) const;
+  /// The owners of every set of an object of `classes`, over every hosting node known, dead ones
+  /// included and retired ones (Dannan's Nodes::retire) not.
+  std::vector<dannan::membership::NodeRecord> replication_set(const ObjectId& id, const ledger::HeldClasses& classes) const;
+  /// The same by the classes recorded here (classes_here()).
   std::vector<dannan::membership::NodeRecord> replication_set(const ObjectId& id) const;
   /// The copy count: every hosting node present asked at once whether it holds `id`, the whole
   /// wait bounded by `deadline`. Waits on the network and the data device.
@@ -1222,7 +1238,10 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   // Takes the retired out of `roster.all`, as cluster().
   void drop_retired(dannan::RosterSnapshot& roster) const;
   // replication_set() over `nodes`, one reading of cluster().
-  std::vector<dannan::membership::NodeRecord> replication_set(const ObjectId& id, const std::vector<dannan::membership::NodeRecord>& nodes) const;
+  std::vector<dannan::membership::NodeRecord> replication_set(const ObjectId& id, const ledger::HeldClasses& classes,
+                                                              const std::vector<dannan::membership::NodeRecord>& nodes) const;
+  // The sets of an object of `classes` over `candidates`, nodes that host extents.
+  std::vector<PlacedSet> sets_of(const ObjectId& id, const ledger::HeldClasses& classes, const std::vector<dannan::membership::NodeRecord>& candidates) const;
   // The agreed members that may belong in an object's set and are in none, by `known`, a reading of
   // cluster() made before this: those not in it, forgotten after Dannan's horizon away
   // (NodeConfig::forget_after), and those last heard of before their store had opened
@@ -1310,6 +1329,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   ledger::OwedCopies* const _owed;
   ledger::ClaimDebts* const _claim_debts;
   const DistributedStoreOptions _options;
+  const ClassRule _rule;
   const dannan::contract::TimeSource& _time;
   const dannan::identity::NodeId _self;
   const dannan::status::ScopedLogger _logger;

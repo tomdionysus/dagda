@@ -63,6 +63,8 @@ class DAGDA_EXPORT ClassRule {
   /// What an object of `classes` wants. Of two classes that need the same capability the greater
   /// count holds, and serves both.
   ObjectWants of(const ledger::HeldClasses& classes) const;
+  /// Whether every object is kept in the same copies whatever its classes: the domain declares none.
+  bool plain() const noexcept { return _classes.empty(); }
 
  private:
   const PlacedClass* find(const std::string& name) const;

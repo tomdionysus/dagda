@@ -898,6 +898,7 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
       _owed(stores.owed),
       _claim_debts(stores.claim_debts),
       _options(options),
+      _rule(_options.replication, _options.classes, _options.stored_kind_class),
       _time(context.time().source()),
       _self(context.identity().id()),
       _logger(context.logger("dagda.store")),
@@ -998,14 +999,63 @@ std::vector<NodeRecord> DistributedStore::cluster() const {
   return std::move(roster.all);
 }
 
-std::vector<NodeRecord> DistributedStore::ranked(const ObjectId& id) const {
+ledger::HeldClasses DistributedStore::classes_here(const ObjectId& id) const {
+  // With no class declared every object is kept alike, and none is looked up for its placement.
+  if (_rule.plain()) return {.unknown = true};
+  return _data.classes(id).value_or(ledger::HeldClasses{.unknown = true});
+}
+
+std::vector<PlacedSet> DistributedStore::sets_of(const ObjectId& id, const ledger::HeldClasses& classes, const std::vector<NodeRecord>& candidates) const {
+  // Told of no capability, a store takes no node to have one.
+  return place_sets(id.bytes, _rule.of(classes), candidates, [this](const NodeRecord& node, const std::string& capability) {
+    return _options.has_capability && _options.has_capability(node, capability);
+  });
+}
+
+namespace {
+
+// The owners of every set, then each set's fallbacks, each node once; `owners` is how many lead.
+// One set's order is moved out of it: a write copies no more records than it must.
+std::vector<NodeRecord> in_order(std::vector<PlacedSet>& sets, size_t& owners) {
+  if (sets.size() == 1) {
+    owners = std::min(sets.front().copies, sets.front().order.size());
+    return std::move(sets.front().order);
+  }
+  auto out = owners_of(sets);
+  owners = out.size();
+  std::set<NodeId> taken;
+  for (const auto& node : out) taken.insert(node.id);
+  for (const auto& set : sets)
+    for (const auto& node : set.order)
+      if (taken.insert(node.id).second) out.push_back(node);
+  return out;
+}
+
+}  // namespace
+
+std::vector<NodeRecord> DistributedStore::ranked(const ObjectId& id) const { return ranked(id, classes_here(id)); }
+
+std::vector<NodeRecord> DistributedStore::ranked(const ObjectId& id, const ledger::HeldClasses& classes) const {
   // The one choke point for DATA placement: owners, fallbacks, claims and
   // prompt replication all use it, so only nodes that host extents are ever
   // candidates. Every node gossips the same adverts, so all compute the same.
-  return _context.nodes().placement(id.bytes, _options.replication, data_scheme(), extents_advert);
+  if (_rule.plain()) return _context.nodes().placement(id.bytes, _options.replication, data_scheme(), extents_advert);
+  size_t owners = 0;
+  auto sets = sets_of(id, classes, hosting(_context.nodes().active()));
+  return in_order(sets, owners);
 }
 
-DistributedStore::WritePlacement DistributedStore::write_placement(const ObjectId& id) const {
+bool DistributedStore::WritePlacement::stands_in(const NodeId& other, const NodeId& node) const {
+  if (sets.empty()) return true;
+  for (size_t i = 0; i < owners; ++i)
+    if (order[i].id == other) return true;
+  const auto in = [](const PlacedSet& set, const NodeId& wanted) {
+    return std::any_of(set.order.begin(), set.order.end(), [&](const NodeRecord& known) { return known.id == wanted; });
+  };
+  return std::any_of(sets.begin(), sets.end(), [&](const PlacedSet& set) { return in(set, other) && in(set, node); });
+}
+
+DistributedStore::WritePlacement DistributedStore::write_placement(const ObjectId& id, const ledger::HeldClasses& classes) const {
   // One snapshot, narrowed in place: a write ranked twice from two roster reads
   // copied every record four times over (the side-by-side harness, 2026-11-15).
   auto roster = _context.nodes().snapshot();
@@ -1014,18 +1064,23 @@ DistributedStore::WritePlacement DistributedStore::write_placement(const ObjectI
   std::erase_if(roster.all, not_hosting);
   std::erase_if(roster.active, not_hosting);
   WritePlacement out;
-  out.order = dannan::placement::by_capacity(id.bytes, roster.active, _options.replication, data_scheme());
+  auto placed = sets_of(id, classes, roster.active);
+  const auto wants_more = [](const PlacedSet& set) { return set.order.size() < set.copies; };
+  out.set_short = std::any_of(placed.begin(), placed.end(), wants_more);
+  out.order = in_order(placed, out.owners);
   // Every node live, as nearly always: the same candidates rank the same, so the set
   // is the order's head and the write ranks once.
   const bool all_live = roster.all.size() == roster.active.size() && std::all_of(roster.active.begin(), roster.active.end(), [&](const NodeRecord& live) {
                           return std::any_of(roster.all.begin(), roster.all.end(), [&](const NodeRecord& node) { return node.id == live.id; });
                         });
   if (all_live) {
-    out.set.assign(out.order.begin(), out.order.begin() + static_cast<std::ptrdiff_t>(std::min(out.order.size(), _options.replication)));
-    return out;
+    out.set.assign(out.order.begin(), out.order.begin() + static_cast<std::ptrdiff_t>(out.owners));
+  } else {
+    const auto known = sets_of(id, classes, roster.all);
+    out.set = owners_of(known);
+    out.set_short = std::any_of(known.begin(), known.end(), wants_more);
   }
-  out.set = dannan::placement::by_capacity(id.bytes, roster.all, _options.replication, data_scheme());
-  if (out.set.size() > _options.replication) out.set.resize(_options.replication);
+  if (placed.size() > 1) out.sets = std::move(placed);
   return out;
 }
 
@@ -1057,17 +1112,20 @@ DistributedStore::LogicalCapacity DistributedStore::logical_capacity() const {
   return {total, std::min(used, total)};
 }
 
-std::vector<NodeRecord> DistributedStore::replication_set(const ObjectId& id) const { return replication_set(id, cluster()); }
+std::vector<NodeRecord> DistributedStore::replication_set(const ObjectId& id) const { return replication_set(id, classes_here(id)); }
 
-std::vector<NodeRecord> DistributedStore::replication_set(const ObjectId& id, const std::vector<NodeRecord>& nodes) const {
-  auto set = dannan::placement::by_capacity(id.bytes, hosting(nodes), _options.replication, data_scheme());
-  if (set.size() > _options.replication) set.resize(_options.replication);
-  return set;
+std::vector<NodeRecord> DistributedStore::replication_set(const ObjectId& id, const ledger::HeldClasses& classes) const {
+  return replication_set(id, classes, cluster());
 }
 
-bool DistributedStore::should_own(const ObjectId& id) const {
-  auto owners = ranked(id);
-  if (owners.size() > _options.replication) owners.resize(_options.replication);
+std::vector<NodeRecord> DistributedStore::replication_set(const ObjectId& id, const ledger::HeldClasses& classes, const std::vector<NodeRecord>& nodes) const {
+  return owners_of(sets_of(id, classes, hosting(nodes)));
+}
+
+bool DistributedStore::should_own(const ObjectId& id) const { return should_own(id, classes_here(id)); }
+
+bool DistributedStore::should_own(const ObjectId& id, const ledger::HeldClasses& classes) const {
+  const auto owners = owners_of(sets_of(id, classes, hosting(_context.nodes().active())));
   return std::any_of(owners.begin(), owners.end(), [&](const NodeRecord& node) { return node.id == _self; });
 }
 
@@ -1266,9 +1324,14 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
   const auto classes = ledger::PutClasses::written(options.object_class);
   if (message::says_classes(classes)) _wrote_classed.store(true, std::memory_order_relaxed);
 
-  auto placement = write_placement(id);
-  const auto set = std::move(placement.set);
-  auto nodes = std::move(placement.order);
+  // An object held here may be of more classes than this write says, and is kept for each.
+  auto of = classes.classes;
+  if (!_rule.plain())
+    if (const auto held = _data.classes(id)) of = ledger::HeldLedger::join(*held, of);
+  auto placement = write_placement(id, of);
+  const auto& set = placement.set;
+  // Read again only by stands_in(), and only when there are sets.
+  auto nodes = placement.sets.empty() ? std::move(placement.order) : placement.order;
   // The local store is the first replica tried, then placement order, so an
   // offsite writer's first copy and its readers do not depend on the WAN.
   if (const auto self = std::find_if(nodes.begin(), nodes.end(), [&](const NodeRecord& node) { return node.id == _self; });
@@ -1307,7 +1370,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
     if (!nodes.empty()) floor = level == Durability::persisted ? 1 : options.spread > 0 ? std::min(options.spread, kept) : kept / 2 + 1;
     initial = std::min(floor, order.size());
   }
-  const size_t target = std::min(_options.replication, nodes.size());
+  const size_t target = placement.owners;
 
   auto run = std::make_shared<WriteRun>();
   run->deferred = deferred;
@@ -1317,8 +1380,10 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
   // only copy is this node's never copies its bytes into a message.
   std::optional<Bytes> payload;
   const auto type = deferred ? message::put_object_deferred : message::put_object;
-  size_t next_fallback = initial;
-  size_t replacement_needed = 0;
+  // Those not tried yet, in order, and the nodes whose copy another is to take.
+  std::vector<const NodeRecord*> standing_by;
+  for (size_t i = initial; i < order.size(); ++i) standing_by.push_back(&order[i]);
+  std::vector<NodeId> to_replace;
   // A member of the set that ended holding no copy, refusal aside: the object owes it one.
   bool owes = false;
 
@@ -1419,6 +1484,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
       size_t unfinished = 0;
       size_t stalled = 0;
       size_t waited_unfinished = 0;
+      std::vector<NodeId> still_out;
       size_t waited_ok = 0;
       size_t done = 0;
       bool moving = false;
@@ -1434,11 +1500,12 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
             if (member_waited) ++waited_ok;
           } else if (!call.counted) {
             call.counted = true;
-            if (!call.spilled) ++replacement_needed;
+            if (!call.spilled) to_replace.push_back(call.node.id);
           }
           continue;
         }
         ++unfinished;
+        still_out.push_back(call.node.id);
         if (member_waited) ++waited_unfinished;
         // A durable write waits on a live member; the others spill past a peer
         // stalled beyond write_stall.
@@ -1450,7 +1517,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
           } else if (idle >= _options.write_stall) {
             call.spilled = true;
             call.counted = true;
-            ++replacement_needed;
+            to_replace.push_back(call.node.id);
             _logger.debug("object write stalled; spilling id=" + to_string(id) + " peer=" + dannan::identity::to_string(call.node.id).substr(0, 12) +
                           " no_progress_ms=" + std::to_string(idle.count()));
           } else {
@@ -1482,16 +1549,28 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
         break;
       }
       if (own_deadline && now >= deadline) break;
-      if (replacement_needed && next_fallback < order.size()) {
-        --replacement_needed;
-        const auto node = order[next_fallback++];
+      const NodeRecord* instead = nullptr;
+      while (!instead && !to_replace.empty() && !standing_by.empty()) {
+        // One nobody can stand in for is left to repair.
+        const auto missed = to_replace.front();
+        to_replace.erase(to_replace.begin());
+        const auto next = std::find_if(standing_by.begin(), standing_by.end(), [&](const NodeRecord* node) { return placement.stands_in(node->id, missed); });
+        if (next == standing_by.end()) continue;
+        instead = *next;
+        standing_by.erase(next);
+      }
+      if (instead) {
         lock.unlock();
-        launch(node);
+        launch(*instead);
         lock.lock();
         window_started = _time.now();
         continue;
       }
-      const size_t untried = order.size() - next_fallback;
+      // Those a call still out may yet call on.
+      const auto untried = static_cast<size_t>(std::count_if(standing_by.begin(), standing_by.end(), [&](const NodeRecord* node) {
+        return placement.sets.empty() ||
+               std::any_of(still_out.begin(), still_out.end(), [&](const NodeId& waited_for) { return placement.stands_in(node->id, waited_for); });
+      }));
       if (level == Durability::durable) {
         // Every member has answered; what refused has spilled to whoever
         // would stand in.
@@ -1589,7 +1668,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
   // pays it as the members come back (owed_loop).
   // A set short of the copies kept, while a member is forgotten or still opening its store, may be
   // short for want of it.
-  if (!owes && success > 0 && set.size() < _options.replication) owes = !unheard_members(cluster()).empty();
+  if (!owes && success > 0 && placement.set_short) owes = !unheard_members(cluster()).empty();
   if (owes && success > 0) note_owed(id);
   // Macha's slow-write line (distributed_store.cpp:279-289 at 98b816d): a write of
   // half a second or more says where its time went.
