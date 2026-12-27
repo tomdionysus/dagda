@@ -119,6 +119,8 @@ add_executable(dagda_tests
   bench_heads_test.cpp
   store_local_store_test.cpp
   store_placement_vectors_test.cpp
+  store_memory_wait_test.cpp
+  store_mended_copy_test.cpp
   store_messages_test.cpp
   store_object_id_test.cpp
   store_persistent_cache_test.cpp

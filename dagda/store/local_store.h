@@ -174,6 +174,8 @@ struct DAGDA_EXPORT LocalStoreDiagnostics {
   uint64_t own_syncs = 0;
   /// Objects sealed for a put: none for a put refused for room.
   uint64_t seals = 0;
+  /// Local copies that failed their check and were replaced by a put or a fetch.
+  uint64_t bad_copies_replaced = 0;
 };
 
 /// Objects in one directory tree on one device (requirements S1 to S9, S16 to

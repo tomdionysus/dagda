@@ -258,8 +258,15 @@ enum class FetchAnswer : uint8_t { ok, not_found, try_later };
 enum class ReadSource : uint8_t { none, local, cache, remote };
 /// How a read ended (read requirement 2): served; not_found, as FetchAnswer's; or,
 /// bringing nothing, cancelled by the caller, past the caller's deadline, or
-/// unavailable (nothing that answered could settle it now, or the store is stopping).
-enum class ReadEnd : uint8_t { served, not_found, cancelled, timed_out, unavailable };
+/// unavailable (nothing that answered could settle it now, or the store is stopping), or
+/// no_memory (its class of the node's memory can never hold an extent: asking again is no use).
+enum class ReadEnd : uint8_t { served, not_found, cancelled, timed_out, unavailable, no_memory };
+
+/// Reads the node's retained memory ended, since start.
+struct DAGDA_EXPORT ReadMemoryDiagnostics {
+  uint64_t never_fits = 0;  ///< Reads refused because their class can never hold an extent.
+  uint64_t timed_out = 0;   ///< Reads whose deadline passed while they waited for memory.
+};
 
 /// How a read is made: its class, deadline, stripe and cancellation.
 struct DAGDA_EXPORT ReadOptions {
@@ -951,6 +958,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// since the last step as a step would, starting nothing. For an owner's orderly stop
   /// and for tests. Single owner, as repair_step.
   RepairResult repair_drain(std::chrono::milliseconds deadline);
+  /// Reads the node's retained memory ended, since start.
+  ReadMemoryDiagnostics read_memory_diagnostics() const { return {}; }
   /// Repair's progress and silent failures since start.
   RepairDiagnostics repair_diagnostics() const;
   /// What this node's repair is about to receive: the server answers a peer's
