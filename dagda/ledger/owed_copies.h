@@ -152,7 +152,7 @@ class DAGDA_EXPORT OwedCopies {
 
  private:
   using ControlKey = std::tuple<store::ObjectId, ControlDebt::Kind, contract::RetentionDot, std::optional<contract::PutClaim>>;
-  static ControlKey key_of(const ControlDebt& debt) { return {debt.id, debt.kind, debt.dot, std::nullopt}; }
+  static ControlKey key_of(const ControlDebt& debt) { return {debt.id, debt.kind, debt.dot, debt.put}; }
 
   void append(std::span<const uint8_t> frame) DANNAN_REQUIRES(_mutex);
   void add(const DataDebt& debt) DANNAN_REQUIRES(_mutex);

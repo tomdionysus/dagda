@@ -266,7 +266,7 @@ bool OwedCopies::holds(const DataDebt& debt) const {
 
 bool OwedCopies::owe(const store::ObjectId& id, const std::optional<contract::PutClaim>& claim) {
   if (claim && !whole(*claim)) throw std::invalid_argument("a claimed debt names its space, author and number");
-  const DataDebt debt{id, std::nullopt};
+  const DataDebt debt{id, claim};
   Lock lock(_mutex);
   if (holds(debt)) return false;
   append(data_frame(true, debt));
