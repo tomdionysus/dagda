@@ -1326,6 +1326,46 @@ TEST(NodeClosedPuts, AnAnswersNumbersAreNeverAheadOfItsHeads) {
   a.stop();
 }
 
+// A node that knows it lost its heads: its author's file still says the number is closed, and the commit that named
+// what was put is not among its heads. Until it has recovered it says nothing is closed, to a peer or to itself.
+TEST(NodeClosedPuts, ANodeThatLostItsHeadsSaysNothingIsClosed) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  const auto file = heads::space_directory(a.state(), space) / "heads.meta";
+  a.stop();
+  ASSERT_TRUE(std::filesystem::exists(file));
+  dannan::test::TempDir saved;
+  std::filesystem::copy_file(file, saved.path() / "heads.meta");
+
+  a.start();
+  ASSERT_EQ(open_space(a), space);
+  auto hold = hold_on(a, space);
+  ASSERT_TRUE(hold);
+  const auto claim = hold->claim();
+  ASSERT_TRUE(commit_under(a, space, "k", {}, std::move(hold)));
+  a.stop();
+  std::filesystem::copy_file(saved.path() / "heads.meta", file, std::filesystem::copy_options::overwrite_existing);
+
+  // Opened and not read: a whole read would recover it.
+  a.start();
+  auto spec = test::founded_spec(space_name);
+  spec.values_say_references = true;
+  const auto opened = a.api().heads().open(std::move(spec), call_deadline);
+  ASSERT_TRUE(opened.opened) << opened.why;
+  auto& replica = a.dagda_node().spaces()->find(space)->replica();
+  const auto own = replica.own_closed_puts();
+  ASSERT_TRUE(own.contains(claim.author) && own.at(claim.author) >= claim.number) << "its file says nothing, so nothing is tested";
+  auto* exchange = a.dagda_node().spaces()->exchange(space);
+  const auto answer = exchange->authors_answer();
+  const auto closed = exchange->closed_puts({{claim.author, claim.number}}, dannan::sched::FrameType::speculative);
+  ASSERT_TRUE(replica.recovery_required()) << "recovered already, so nothing is tested";
+  EXPECT_TRUE(answer.closed_puts.empty());
+  EXPECT_TRUE(closed.empty());
+  a.stop();
+}
+
 // A value names no writer, so a peer's author is proven by that peer's own answer: what the peer
 // replaced goes here too, and what it still names stays.
 TEST(NodeDeclaredSpaces, WhatAPeerReplacedGoesHereToo) {
