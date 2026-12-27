@@ -18,6 +18,13 @@ Changed:
   since the build. A tombstone goes in such a pass only if both inventories hold the same one past its grace, or both
   call it stale. An object either inventory names is kept and its grace starts again. A host's own pass over
   `ledger::Collector`'s steps gets this through `InventoryStep::previous`.
+- **NOTICE: a yes means the object was made young.** Putting bytes a node already held, using again a tree node a commit
+  finds in the store, and claiming an object said yes on finding it there, however old it was, so the collector could
+  take it before the head that names it stood. Each now renews the object's time, durably, before it answers: a put, a
+  sealed copy put again, a claim here or on a member, and a member that takes a head renews all that the head's changed
+  keys hold of what it has. A key written again with the same object renews it too. What cannot be renewed is a failed
+  put, or is answered as not held; a disk that refuses goes offline as for a failed write, and a head whose own tree
+  nodes cannot be renewed is not taken. Nothing changes on the wire. `docs/guide/objects.md`.
 - **A read at a head let go says so: "gone, read again".** `HeadLookup`, `HeadListing`, `HeadChanges`, `RegisterRead`,
   `RegisterList` and `RegisterChanges` have a `read_again`, set when the read could not finish because its head was
   replaced here and what it named may be collected. A host that reads at a named head takes the head as it is now and
