@@ -84,6 +84,8 @@ Owed to LDC, as text: (a) answers to its five points and to its proposal that a 
 the race it closes; which are per object, per space, node-wide; what a write protects; what is asked again at the removal; a restart, a
 founding again, a roster change; one set of guards with continuous collection; forced tests for safety and for liveness, a head moving during every
 pass among them); (c) what changes from `130444f82`. Other work goes on: bounded calls, the header, build node C's runs up to `run7g.sh`.
+Draft 1 of all three is `2026-12-27-collection-rule.md`, sent to LDC 2026-12-27; its review is awaited. It finds that `130444f82` still frees nothing when
+a head moves in every pass, and that an earlier list from before a founding or a roster change counts today.
 **Held by that stop: test 12 and the sweep ruling, on feature/space-references. The two-list rule is written: red `9bdf17d1f`, code `130444f82`, neither compiled nor run. Its run is
 `run7h.sh` on build node C (after `run7g`; its trees are there: red7h, broken7ha to c, green7h), expected 13 of 13 red; broken-a 4, broken-b 3, broken-c 2 failed; green and its suites pass but for the lone-genesis case.
 Test 12 waits for the design.** What the code does today (that branch's lines):
