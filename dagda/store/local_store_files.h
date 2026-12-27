@@ -46,6 +46,8 @@ class DAGDA_EXPORT LocalStoreFiles {
   virtual void append(const std::filesystem::path&, std::span<const uint8_t> head, std::span<const uint8_t> body) DANNAN_EXCLUDES(dannan::contract::no_io) = 0;
   // Cuts the file to `size`; false if it cannot.
   virtual bool truncate(const std::filesystem::path&, uint64_t size) DANNAN_EXCLUDES(dannan::contract::no_io) = 0;
+  // Sets the file's modification time, an object's age; false if it cannot.
+  virtual bool set_time(const std::filesystem::path&, std::filesystem::file_time_type) DANNAN_EXCLUDES(dannan::contract::no_io) = 0;
   // The regular files in `dir` with their sizes. Throws if it cannot list or
   // size them.
   virtual std::vector<std::pair<std::filesystem::path, uint64_t>> list(const std::filesystem::path& dir) DANNAN_EXCLUDES(dannan::contract::no_io) = 0;
@@ -60,6 +62,7 @@ class DAGDA_EXPORT PosixLocalStoreFiles final : public LocalStoreFiles {
   bool read_at_into(const std::filesystem::path&, uint64_t offset, std::span<uint8_t> into) override DANNAN_EXCLUDES(dannan::contract::no_io);
   void append(const std::filesystem::path&, std::span<const uint8_t> head, std::span<const uint8_t> body) override DANNAN_EXCLUDES(dannan::contract::no_io);
   bool truncate(const std::filesystem::path&, uint64_t size) override DANNAN_EXCLUDES(dannan::contract::no_io);
+  bool set_time(const std::filesystem::path&, std::filesystem::file_time_type) override DANNAN_EXCLUDES(dannan::contract::no_io);
   std::vector<std::pair<std::filesystem::path, uint64_t>> list(const std::filesystem::path& dir) override DANNAN_EXCLUDES(dannan::contract::no_io);
 };
 

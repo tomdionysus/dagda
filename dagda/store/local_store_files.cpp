@@ -153,6 +153,12 @@ bool PosixLocalStoreFiles::truncate(const std::filesystem::path& path, uint64_t 
   return cut;
 }
 
+bool PosixLocalStoreFiles::set_time(const std::filesystem::path& path, std::filesystem::file_time_type time) {
+  std::error_code error;
+  std::filesystem::last_write_time(path, time, error);
+  return !error;
+}
+
 std::vector<std::pair<std::filesystem::path, uint64_t>> PosixLocalStoreFiles::list(const std::filesystem::path& dir) {
   std::vector<std::pair<std::filesystem::path, uint64_t>> files;
   std::error_code error;

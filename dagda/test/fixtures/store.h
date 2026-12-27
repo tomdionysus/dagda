@@ -16,6 +16,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -215,13 +216,16 @@ inline void barrier_through_window(store::LocalStore& local, uint64_t generation
 // asked. Outlives the store it is handed to.
 class InterposedLocalStoreFiles final : public store::LocalStoreFiles {
  public:
-  enum class Op { install, read, read_at, append, truncate, list };
+  enum class Op { install, read, read_at, append, truncate, set_time, list };
   using Step = std::function<void(Op, const std::filesystem::path&)>;
 
   void before(Step step) {
     std::lock_guard lock(_mutex);
     _step = std::move(step);
   }
+
+  // While true the device sets no file's time and says so.
+  void refuse_times(bool refuse) { _refuse_times.store(refuse); }
 
   void install(const std::filesystem::path& path, std::span<const uint8_t> head, std::span<const uint8_t> body) override {
     run(Op::install, path);
@@ -243,6 +247,10 @@ class InterposedLocalStoreFiles final : public store::LocalStoreFiles {
     run(Op::truncate, path);
     return _device.truncate(path, size);
   }
+  bool set_time(const std::filesystem::path& path, std::filesystem::file_time_type time) override {
+    run(Op::set_time, path);
+    return !_refuse_times.load() && _device.set_time(path, time);
+  }
   std::vector<std::pair<std::filesystem::path, uint64_t>> list(const std::filesystem::path& dir) override {
     run(Op::list, dir);
     return _device.list(dir);
@@ -260,6 +268,7 @@ class InterposedLocalStoreFiles final : public store::LocalStoreFiles {
 
   std::mutex _mutex;
   Step _step;
+  std::atomic<bool> _refuse_times{false};
   store::PosixLocalStoreFiles _device;
 };
 

@@ -858,8 +858,7 @@ bool LocalStore::put_loose_locked(const ObjectId& id, const SealedRecord& sealed
       if (header.size() + sealed.ciphertext.size() != need) throw std::logic_error("local store loose object size mismatch");
       _files.install(file, header, sealed.ciphertext);
       // Its age is read on the node's wall (age_ms), so it is stamped from it, as a touch is.
-      std::error_code stamp_error;
-      std::filesystem::last_write_time(file, wall_file_time(), stamp_error);
+      (void)_files.set_time(file, wall_file_time());
       installed_stamp = loose_stamp(file);
       if (!installed_stamp) throw std::runtime_error("cannot stat installed local object");
     }
@@ -1075,8 +1074,7 @@ bool LocalStore::put_impl(const ObjectId& id, std::span<const uint8_t> data, std
         }
       }
       if (verified_fast || (existing && existing->size() == data.size() && std::equal(existing->begin(), existing->end(), data.begin()))) {
-        std::error_code touch_error;
-        std::filesystem::last_write_time(file, wall_file_time(), touch_error);
+        (void)_files.set_time(file, wall_file_time());
         const auto touched_stamp = loose_stamp(file);
         lock.lock();
         if (touched_stamp)
@@ -1488,7 +1486,7 @@ std::filesystem::file_time_type LocalStore::last_write(const ObjectId& id) const
   return error ? std::filesystem::file_time_type::min() : time;
 }
 
-void LocalStore::touch(const ObjectId& id) {
+bool LocalStore::touch(const ObjectId& id) {
   ObjectLock object_guard(_object_locks.mutex(id));
   Lock lock(_mutex);
   if (_packed.contains(id)) {
@@ -1503,11 +1501,11 @@ void LocalStore::touch(const ObjectId& id) {
       const auto generation = _durability_domain->complete_mutation(record.file, _packs);
       _last_mutation_generation = std::max(_last_mutation_generation, generation);
     }
-    return;
+    return true;
   }
   lock.unlock();
-  std::error_code error;
-  std::filesystem::last_write_time(path(id), wall_file_time(), error);
+  (void)_files.set_time(path(id), wall_file_time());
+  return true;
 }
 
 bool LocalStore::older_than(const ObjectId& id, std::chrono::milliseconds age) const {
