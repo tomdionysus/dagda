@@ -2762,7 +2762,7 @@ TEST(SimStore, AWriterRestartedAloneOwesNothingOnceItsPeersAreRetired) {
   EXPECT_TRUE(stores.api(2).objects().has(written.id));
   // No later write counts them either: the set is the writer alone, by both ways of asking.
   EXPECT_EQ(stores.node(2).store().replication_set(written.id).size(), 1u);
-  EXPECT_EQ(stores.node(2).store().write_placement(written.id).set.size(), 1u);
+  EXPECT_EQ(stores.node(2).store().write_placement(written.id, {}).set.size(), 1u);
 }
 
 // A CONTROL object put, offered and claimed on every node by node `i` while it is alone: it then
