@@ -1890,7 +1890,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   commit would else leave its author for nothing. It does ask for the broken-chain mark, for a restore shown by a head, and for an author a head shows left for ever. This narrows point 4 of the design. Numbers are reserved 1,024 at a time. The author's
   file gains its tail only once a number was given.
 
-- **`--reverse` is refused where a named claim stands or is remembered (2026-12-27, Dagda's; no code yet).** Layout v18 and Macha's binary have no place for a claim naming its space: taken back, those claims would be hidden or lost and
+- **`--reverse` is refused where a named claim stands or is remembered (2026-12-27, Dagda's; code `d88a2680`, not run).** Layout v18 and Macha's binary have no place for a claim naming its space: taken back, those claims would be hidden or lost and
   their objects collected. The refusal comes before the first write and says so by name; a store with no named trie goes back as today. A manifest's named claims are a section kind of their own, so a manifest already written stays readable
   and an older reader refuses the new kind instead of passing it over.
 - **`--reverse` is refused too where an object's put-again time is on record (2026-12-27, Dagda's; tests written, no code yet).** The store as extracted from Macha reads a claims record to its end and throws on the trailing time, and
