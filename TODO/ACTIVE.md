@@ -63,6 +63,11 @@ the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts
   `Control::put` and `Tickets::wait`'s blocking form wait on no peer past the caller's time. `runbound.sh` now has the step `redadmit` (2 ran, 2 failed expected) before the green. Told to LDC.
 
 Owed there: the runs, which confirm the asynchronous write and read too.
+**Dannan's lone-genesis recovery is on its develop, `bd474f1c`** (its suite 3336 of 3336). To do: build against it once `runbound` has ended (never under a running build),
+and run `AgreeFounding.*:SpaceFounding.*:*DurableStore*`. `ALoneGenesisNodeThatLostItsDisk...` (test 13) should go green UNCHANGED: its node is cut off from two that hold every slot, so it must not
+be given `RecoverOptions{.alone = true}`, which would make it vote. The statement is for a node that really is a cluster of one: if one of our one-node fixtures recovers an empty store, it needs it there; the run will tell.
+A host's operator sets `cluster.agree.recover_alone`: goes in our founding docs with the move. Still open at Dannan: a space first served after a restored node took its votes back does not recover first.
+`no_space_named` is accepted, its commit to come.
 **The header's fifth revision, written** (feature/cluster-contract `876644efc`, local; syntax check passes on build node C, warnings as errors): a put
 names its space by the writer's hold (`ClassedWrite::hold`), or says `grace_only`, which `SpreadEvidence` echoes; neither is refused `no_space_named`, both throws.
 The writes and CONTROL puts of context.h take the same two at version 10: said in the header's comment, their forms not declared yet. `no_space_named` is to go on Dannan's
