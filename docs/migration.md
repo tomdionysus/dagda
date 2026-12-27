@@ -148,6 +148,34 @@ at each checkpoint, so `--resume` goes on from the last one. Take the after pass
 node starts: the store truncates torn tails, prunes empty files and rewrites its
 accounting at its first open, and the comparison will report each one.
 
+### How many good copies the cluster holds
+
+A manifest of every node, all made with the whole cluster stopped, says how many good copies there
+are of each object. The count reads them all and writes nothing:
+
+```
+dagda-migrate --count-copies /elsewhere/node-1 --count-copies /elsewhere/node-2 ... \
+              [--data-copies N] [--control-copies N]
+```
+
+- **What must have copies** is every object a claim of any node is on, with each node's claims journal
+  applied over its ledger, as its next start would apply it. An object no node claims is counted apart and
+  is no fault.
+- **A good copy** is one the node would serve: a loose file at its own path or a pack's last record of the
+  id, which opened and gave the plaintext its id names. A copy in the cache is not counted.
+- **How many are wanted** is 2, or 1 for a node alone, unless the options say.
+
+`LOST` names an object that a node claims and none holds, `FEW` one with fewer copies than wanted and the
+nodes that hold it, `BAD COPY` a copy that does not open, and `NOT CHECKED` what a manifest could not say.
+For each class the summary gives how many objects have how many copies and, for each node, what it holds
+and which claimed objects it lacks. The exit code is 0, and the last line `RESULT: PASS`, only when no
+claimed object is lost or short and everything was checked. Bad copies alone do not fail the count, since
+good ones are there beside them; the nodes that have them have a disk to look at.
+
+The count is refused for two manifests of one node, one that does not name its node, and manifests of
+different cluster keys or domains. It holds the ids in memory, some tens of bytes for each copy and
+each claim.
+
 ### What a pass does
 
 It opens every sealed record with AES-GCM and checks the plaintext's size and

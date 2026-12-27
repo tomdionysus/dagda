@@ -45,11 +45,22 @@
 // every difference by name. Exit 0 only when nothing differs and everything was
 // checked; 1 for any difference, anything NOT CHECKED, or a manifest that is not
 // whole.
+//
+// How many good copies the cluster holds (dagda/migrate/copies.h, docs/migration.md):
+//
+//   dagda-migrate --count-copies FILE [--count-copies FILE]... [--data-copies N] [--control-copies N]
+//
+// Each FILE is one node's manifest, every node's given, all made with the cluster
+// stopped. Exit 0 only when every object a node claims has the copies wanted (2, or
+// 1 of a node alone, unless told) and everything was checked; 1 otherwise, each
+// object lost or short named.
 
 #include <unistd.h>
 
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -57,6 +68,7 @@
 #include <vector>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/migrate/copies.h"
 #include "dagda/migrate/manifest.h"
 #include "dagda/migrate/migrate.h"
 #include "dagda/version.h"
@@ -74,6 +86,7 @@ namespace {
 struct Arguments {
   std::map<std::string, std::string> options;
   std::vector<std::string> backends;
+  std::vector<std::filesystem::path> counted;
   bool dry_run = false;
   bool reverse = false;
   bool resume = false;
@@ -114,6 +127,8 @@ Arguments parse(int argc, char** argv) {
     const auto value = std::string(argv[++i]);
     if (option == "--backend")
       out.backends.push_back(value);
+    else if (option == "--count-copies")
+      out.counted.push_back(value);
     else
       out.options[option.substr(2)] = value;
   }
@@ -149,6 +164,7 @@ constexpr const char* usage =
     "       dagda-migrate --state DIR --node-state DIR --cluster-key FILE KEY [--backend DIR]... [--control DIR] [--cache DIR]\n"
     "                     [--space NAME] --write-manifest FILE [--resume]\n"
     "       dagda-migrate --compare-before FILE --compare-after FILE [--expect-before 18] [--expect-after 19]\n"
+    "       dagda-migrate --count-copies FILE [--count-copies FILE]... [--data-copies N] [--control-copies N]\n"
     "       dagda-migrate --version\n";
 
 void say_line(std::string_view line) { std::cout << line << (line.ends_with('\n') ? "" : "\n") << std::flush; }
@@ -180,6 +196,38 @@ int compare(const Arguments& arguments) {
   }
 }
 
+// Zero, which leaves the number to the count, where the option is not given.
+uint64_t copies_option(const Arguments& arguments, const std::string& name) {
+  const auto found = arguments.options.find(name);
+  if (found == arguments.options.end()) return 0;
+  const auto& text = found->second;
+  uint64_t out = 0;
+  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), out);
+  if (error != std::errc{} || end != text.data() + text.size() || !out) throw std::invalid_argument("--" + name + " is a number of copies, 1 or more");
+  return out;
+}
+
+// Exit 0 only for a count that passed; the last line says which it was.
+int count_copies(const Arguments& arguments) {
+  dagda::migrate::CopyCountOptions options;
+  options.data_copies = copies_option(arguments, "data-copies");
+  options.control_copies = copies_option(arguments, "control-copies");
+  options.say = say_line;
+  try {
+    const auto report = dagda::migrate::count_copies(arguments.counted, options);
+    say_line(report.summary());
+    if (report.passed()) {
+      std::cout << "RESULT: PASS\n";
+      return 0;
+    }
+    std::cout << "RESULT: FAIL: " << report.fault_count << " claimed objects with too few good copies, " << report.not_checked_count << " not checked\n";
+    return 1;
+  } catch (const dagda::migrate::ManifestDamaged& error) {
+    std::cout << "RESULT: FAIL: " << error.what() << "\n";
+    return 1;
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -197,6 +245,7 @@ int main(int argc, char** argv) {
   }
   try {
     if (arguments.options.contains("compare-before") || arguments.options.contains("compare-after")) return compare(arguments);
+    if (!arguments.counted.empty()) return count_copies(arguments);
     const std::filesystem::path state = need(arguments, "state");
     const std::filesystem::path node_state = need(arguments, "node-state");
     // The composition root: the file system every read and durable write goes through, made

@@ -95,7 +95,7 @@ struct DAGDA_EXPORT CopyCountReport {
 /// read it at its next start, its claims journal replayed. Throws MigrationRefused for no manifest,
 /// two of one node, one that names no node, manifests of different cluster keys or domains, or more
 /// copies wanted than nodes; ManifestDamaged for a manifest that is not whole. Reads the manifests'
-/// device alone; memory is 32 bytes for each copy and each claim. Thread-safe.
+/// device alone; memory grows with the copies and the claims, some tens of bytes for each. Thread-safe.
 DAGDA_EXPORT CopyCountReport count_copies(const std::vector<std::filesystem::path>& manifests, const CopyCountOptions& options = {});
 
 }  // namespace dagda::migrate

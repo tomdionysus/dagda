@@ -25,15 +25,22 @@ Dannan's part comes from its own guide, `docs/upgrading.md`: "To 0.15.0", which 
    a node answers 3: it would refuse to stamp, and so to commit.
 2. **Stop every node**, and copy each node's whole state directory and its data directories, with the old
    certificates. The copies are the way back.
-3. **Install** the hosted system built on 0.9.0 on every node. Its root derives the storage key from the same
+3. **Count the copies**, before anything changes. On each node, still stopped, write its manifest with the
+   `dagda-migrate` of the release that is installed (`--write-manifest`, `docs/migration.md`), to a place
+   outside its state and data directories. Bring the manifests to one machine and count them with the new
+   release's tool, from an unpacked package: `dagda-migrate --count-copies FILE`, the option given once for each
+   node's file. Go on when it says `RESULT: PASS`. If it says
+   an object is lost or has too few copies, the move has not begun: start the old release again and mend
+   that first.
+4. **Install** the hosted system built on 0.9.0 on every node. Its root derives the storage key from the same
    cluster key file as before, by `dagda::domain::storage_key_label_v1` (`README.md`, "Use"). The file does not
    change: with another, no node can open its data.
-4. **On each node, `dannan-custody upgrade`.** It keeps the node's id and its seal root, under which the
+5. **On each node, `dannan-custody upgrade`.** It keeps the node's id and its seal root, under which the
    node's own ledgers are sealed, and prints the id and a new public key. A node started without it refuses,
    and says to run it.
-5. **Issue each node a certificate** from the new CA for that id and key, and put it and the new `ca.pem` in
+6. **Issue each node a certificate** from the new CA for that id and key, and put it and the new `ca.pem` in
    place.
-6. **Start every node**, in any order. Check that what the hosted system wrote is there before it writes
+7. **Start every node**, in any order. Check that what the hosted system wrote is there before it writes
    more: until then the copies lose nothing.
 
 What changes and what does not:

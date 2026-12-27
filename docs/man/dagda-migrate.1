@@ -56,6 +56,16 @@ dagda-migrate \- move a Macha node's store from layout v18 to v19 in place
 .IR 19 ]
 .br
 .B dagda-migrate
+.B \-\-count-copies
+.I FILE
+.RB [ \-\-count-copies
+.IR FILE ]...
+.RB [ \-\-data-copies
+.IR N ]
+.RB [ \-\-control-copies
+.IR N ]
+.br
+.B dagda-migrate
 .B \-\-version
 .SH DESCRIPTION
 .B dagda-migrate
@@ -67,6 +77,10 @@ interrupted run is finished by running it again.
 The manifest form reads the whole state and writes nothing under it: run it
 once before the migration and once after, then compare the two. The compare
 form reports every difference by name.
+.PP
+The count form reads one manifest from every node and says how many good copies
+the cluster holds of each object a node claims. Every object lost or with too few
+copies is named.
 .SH OPTIONS
 .TP
 .BI \-\-state " DIR"
@@ -128,6 +142,14 @@ The two manifests to compare.
 .BI \-\-expect-before " N" "\fR, \fP\-\-expect-after " N
 The layouts the two manifests must record; 18 and 19 unless given.
 .TP
+.BI \-\-count-copies " FILE"
+One node's manifest; repeated, once for every node, all written with the whole
+cluster stopped. Manifests of layout 18 or 19 are read.
+.TP
+.BI \-\-data-copies " N" "\fR, \fP\-\-control-copies " N
+How many good copies of each DATA and each CONTROL object are wanted; 2 unless
+given, or 1 when one manifest is counted.
+.TP
 .B \-\-version
 Prints the version.
 .SH EXIT STATUS
@@ -139,3 +161,7 @@ in it.
 .PP
 Comparing: 0 only when nothing differs and everything was checked; 1 for any
 difference, anything not checked, or a manifest that is not whole.
+.PP
+Counting: 0 only when every claimed object has the copies wanted and everything
+was checked; 1 for an object lost or with too few, anything not checked, or a
+manifest that is refused or not whole; 2 for a usage error.
