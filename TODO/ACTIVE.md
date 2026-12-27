@@ -16,7 +16,9 @@ build hosts deleted; GitHub's own two merged pull request refs, which only GitHu
 **Stage 1 (renewals): its named cases pass** (`COMPLETED.md`), reported to the coordinator. It counts as green only once the 46 fixture cases and the restamp case have run (`runput.sh`'s suites; the coordinator). One condition to hold to: a renewed loose object's time has no barrier of its own, so **stage 1 never reaches a live node without stage 2's put claim**.
 
 **In hand: stage 2 on feature/space-references** (pushed, tip `ec4bc854`). Done: the ledger's named claims and their migration (`COMPLETED.md`). Written and not yet green: everything in the table, run one after the other
-on build-host-4 in `/root/dagda-stage1` (one tree, two cores), scripts and trees there. `runtip.sh` runs now: it builds the whole branch once, to show every compile fault before the rest; its mends go into the shipped trees too.
+on build-host-4 in `/root/dagda-stage1` (one tree, two cores), scripts and trees there. `runtip.sh` ended at 19:54Z: the whole branch at `4ed8423d` builds, 191 of 191, no error (warnings to mend, one small commit: a shadowed `ids` in `store/distributed_store.cpp:1147`, the loop copy in `heads_caught_up_test.cpp:1039`, a missing initialiser in `store_repair_test.cpp:4720`, `WorkContext` from braces three times in `node_declared_spaces_test.cpp`). `runput2.sh` runs since 19:55Z. The table's other scripts follow it, in order.
+
+The holder's question: red `338491d4` (pushed, never compiled): `NodeClosedPuts` 9 cases in `node_declared_spaces_test.cpp` and the authors reply's byte form in `heads_messages_test.cpp`. All nine fail on it; the seam reads the heads before the numbers and `Exchange::closed_puts` gives nothing. Next: the code, then its tars and run script, after `runheld.sh`.
 
 | Script | What it proves | Expected exit file |
 |---|---|---|
