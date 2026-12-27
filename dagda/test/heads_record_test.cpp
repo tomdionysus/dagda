@@ -236,7 +236,9 @@ TEST(HeadsRecord, TheHashIsTheReleasedOne) {
 
   auto record = make_record(9, previous, neutral_payload(test::head_with({"a"})));
   EXPECT_TRUE(valid_record(record));
-  record.payload.back() ^= 1;
+  Bytes altered(record.payload.begin(), record.payload.end());
+  altered.back() ^= 1;
+  record.payload = std::move(altered);
   EXPECT_FALSE(valid_record(record));
 }
 
