@@ -77,7 +77,7 @@ build node C, to start when `run45b.exit` is there (red 3 of 3, then green with 
 headers: `control` last in `TreeReferences` and `TreeRecordShape`, `TreeNodeChild::named`, the census counting both. A codec whose two
 answers differ on CONTROL is refused by `Tree::encode_record`, naming the key; a difference in DATA is not, as hosts may have one.
 Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
-**NEXT local work: test 12 and the sweep ruling, red first, on feature/space-references. Read, nothing written.** What the code does today (that branch's lines):
+**NEXT local work: test 12 and the sweep ruling, red first, on feature/space-references. The red tests are committed (`9bdf17d1f`, not compiled or run); the code is next.** What the code does today (that branch's lines):
 - `Node::maintenance_loop` (`node.cpp:1725`): after a pass `next_gc` is `interval` on if it has not settled, else `gc_interval` (5 min). "Settled" (`gc_pass_locked`,
   `:1199`) looks at the DATA sweep alone, so CONTROL work left over waits the whole rest (case a). Only a rebuilt inventory pulls `next_gc` in (`:1773`); a hold dropped, a window
   that has run, a member's answer or a claim released do not. A sweep that put something off is run again every interval until its grace has run (case e: it polls).
@@ -88,18 +88,19 @@ Collection in bounded pieces, continuously, is a property of step 7 with its own
 Shape: each sweep's step reports `more` (its walk or its compaction has work now) and `due_at` (the earliest sighting to mature); the loop runs the next piece at once while there is `more`
 (giving way between pieces, by the turns and the share it has), at `due_at` otherwise, and not at all with neither, until an event. The compaction is a piece of its own, one pack a piece.
 The walks' places are kept beside the sightings. The ruling goes into the same step: the pass that built an inventory may remove what the one before it also lacked.
-**"Two lists agree", as designed (nothing written):** `InventoryStep` gains `previous`, the complete inventory published before the one this pass built (none after a start, or where it
-was incomplete). `control_gate` and `data_gate` refuse a rebuilding pass only when there is no `previous`; the tombstone gate stays as it is. In a rebuilding pass the sweeps' `live` is
+**"Two lists agree", as designed:** `InventoryStep` gains `previous`, the complete inventory published before the one this pass built (none after a start, or where it
+was incomplete). `control_gate` and `data_gate` refuse a rebuilding pass only when there is no `previous`, and the tombstone gate the same. In a rebuilding pass the sweeps' `live` is
 the union of the two, so an object either names is kept and its sighting starts later. "No head has moved": the gate's generation check, and `known_generation` before each delete, which
 DATA already asks with the object marked and CONTROL asks just before the epoch (never inside it: the owner may hold its own lock there). The claims are asked again under the mark, as now.
 Tests, in `ledger_collector_test.cpp`: red on today's code, an object both lists lack, past its grace, goes in the pass that built the second, one for DATA and one for CONTROL, with
-`NodeMaintenance.WithACommitBeforeEveryPass...` beside them. The three races keep the object, so they pass on today's code by nature: they are proven red on a broken tree with the gate opened
-and nothing else (`previous` ignored, no generation check, claims taken once), as `broken7c` was. Seams: the public steps (a claim added between `inventory_step` and `control_step`), and
+`NodeMaintenance.WithACommitBeforeEveryPass...` beside them. The three races keep the object, so they pass on today's code by nature: they are proven red one guard at a time, each on
+its own broken tree, since opening the gate alone leaves the other guards standing: broken-a compares with one list only, broken-b asks no known generation before a delete (sweeps and tombstones),
+broken-c asks the claims once, not again under the mark. Seams: the public steps (a claim added between `inventory_step` and `control_step`), and
 `held_here`, asked before the generation check, for the head that moves. **Tombstones too (LDC, 2026-12-26 23:56Z, under the same ruling):** a tombstone goes only if both lists hold it as past its grace and nothing has moved since the build; a
 forced race beside it, red first: "a late write of the tombstoned key arrives between the two lists, and the key must not come back to life". At the collector that is: a retirement goes in a rebuilding
 pass only if both lists hold the same one (id, stamp and token) past its grace, or both call it stale; a batch only if both hold it matured; nothing at all if `known_generation` has passed the build.
 Stamping an unstamped one takes nothing away, so it is done. Whether the key itself stays dead is the owner's merge: for register spaces that is step 6's delete rule, so step 6 carries the same race.
-**Read for it, and settled (2026-12-26 23:55Z; still nothing written; work in build/wt-spacerefs, clean at `58e8d0aad`):**
+**Read for it, and settled (2026-12-26 23:55Z; work in build/wt-spacerefs):**
 - `PassFacts` gains one flag (a complete earlier inventory to compare with), false by default, so `contract_gates_test.cpp`'s tables over every input stand; new gate cases go beside them.
 - `Collector::inventory_step` takes the ledger's inventory as `previous` before it publishes, only if complete. The union is an `IdLookup` over both; both handles live in the `InventoryStep`. DATA's
   protected ids take the unmatured retirements of both. The previous stays readable: a published snapshot is never changed while held.
