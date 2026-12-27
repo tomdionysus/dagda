@@ -25,15 +25,17 @@ State at 2026-12-27, 23:50Z. Dannan's ids here are those of its rewritten histor
 - Not known: whether a head names any of the 1,077. Asked of Ilmarinen: walk the heads and intersect, read-only. Advised to the coordinator: if any are named, the holder offers those ids by the existing CONTROL offer, a live act for the maintainer's yes; until then none of the three holders is wiped, reinstalled or retired.
 - **For 0.9.0 (accepted by the coordinator):** check our line, then red tests first: (i) a node away at a commit gets its CONTROL objects after it returns, with no read and no operator; (ii) a node that missed them, or joined later, gets them through repair without a read, the missing copy counted and visible to the operator; (iii) several commits, the author stopped before delivery and started again, and all the newest head names reaches the peers (added here, told to the coordinator). The "peer away" log becomes a counted warning.
   - **Design of its code (from reading, 27 December, about 23:35Z; nothing written, waits for the five cases to be seen red):**
-    (a) *What a node lacks.* The ids in the CONTROL list of the last published inventory (`Node::gc_pass_locked`, node.cpp:1104), joined with
-    the CONTROL ids this node's ledger holds a claim of, less those `ControlObjects::has`. The inventory covers a node that was away or
-    joined late (it has the head and no claims); the claims cover a missing tree node that the head walk cannot get past. The walk throws on
-    a node it cannot read, so the list must be the last whole one, never emptied by a failed walk. To check: how the inventory is read by class.
-    (b) *Bringing it.* A bounded step in the maintenance pass, on the background share, with a cursor, each id by
-    `DistributedStore::ensure_control_local(id, bound)` as `recover_lost_control` (distributed_store.cpp:3187) does: all peers asked at once,
-    its own deadline, `lacking` telling an object no member has from one nobody answered for. One no member has is a WARN by name, at most one a
-    minute, as `note_unsourceable` (:5298), and stays counted. (c) *Counts.* `dagda.store.control_missing` is the size of the list
-    after the step, not a running total. (d) *Offers.* `Exchange::offer_to_all` (exchange.cpp:2011): an atomic beside `_announcements`
+    (a) *What is there already.* `Repair::claim_walks` (dagda/store/repair.cpp:257) walks the CONTROL ids claimed here (`_control_walk`,
+    `ledger::ClaimWalk`, claim_walk.h) and restores what is missing by `ensure_control_local`, on repair's credit. So a claimed object that
+    is lost is fetched; it is not counted for an operator, and the form it calls has no deadline. A node that was away or joined late has the
+    head and no claims, so nothing walks what the head names: that is the hole. DATA has the other half, `AvailabilityService::missing_here()`
+    (`Repair::lists`, repair.cpp:280), and CONTROL has none.
+    (b) *What to add.* A second CONTROL walk beside the first, over the CONTROL ids of the last published inventory (`ObjectLedger::inventory()`,
+    contract/object_ledger.h), with its own cursor, through the same `Restorer` and credit, each fetch with a deadline. A failed head walk
+    publishes nothing, so the last whole inventory stands. One that no member has is a WARN by name, at most one a minute, as
+    `note_unsourceable` (distributed_store.cpp:5298), and stays counted. To check: how the inventory lists its CONTROL ids (contract/horizon.cpp:106),
+    and whether an inventory is built at all on a node with no provider and only declared spaces. (c) *Counts.* `dagda.store.control_missing` is how many are
+    missing now, by both walks and each id once, not a running total: a walk's whole round replaces its part. (d) *Offers.* `Exchange::offer_to_all` (exchange.cpp:2011): an atomic beside `_announcements`
     (exchange.h:617), published at node.cpp:2032 as `head_offers_deferred`; both debug lines become WARN, at most one a minute a space, and
     name the peer by node id, not by host. A stop is not counted. The count is published at 0 from the start.
 - **Our line, by reading `feature/space-references` (27 December, not yet a test).** Better than 0.7.0: claims and copies owed to members are durable debts and outlive the writer's restart, and a node accepting a head fetches every tree node changed since its own head, not only the last head's (`Space::hold_beyond_own`). What is left:
