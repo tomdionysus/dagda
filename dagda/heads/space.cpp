@@ -757,7 +757,7 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
     Record proposed;
     proposed.generation = current.generation + 1;
     proposed.previous = current.hash;
-    proposed.closed_puts = current.closed_puts;
+    proposed.closed_puts = _replica->closed_puts_after(current.closed_puts, _spec.codec->head_fields(next).clock, mutation->closes());
     proposed.hash = record_hash(proposed.generation, proposed.previous, payload, proposed.closed_puts);
     if (_costs) _costs->record_bytes_hashed.fetch_add(payload.size(), std::memory_order_relaxed);
     proposed.payload = std::move(payload);
