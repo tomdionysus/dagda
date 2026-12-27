@@ -125,6 +125,44 @@ DAGDA_EXPORT Bytes encode_claim_named(RetentionClass, const contract::NamedClaim
 /// release: space 32 | commits | closed puts | u32 m | id x m, each clock u32 n | (author 16, u64 sequence) x n.
 DAGDA_EXPORT Bytes encode_release_named(RetentionClass, const contract::SpaceMark&, std::span<const ObjectId>);
 
+/// A frame of the WAL, read: only what its operation carries is set.
+struct DAGDA_EXPORT JournalFrame {
+  /// One of the operation bytes above.
+  uint8_t op = 0;
+  /// The class of every object it names.
+  RetentionClass type = RetentionClass::data;
+  /// An add's.
+  RetentionDot dot;
+  /// A release's clock.
+  RetentionClock observed;
+  /// A put again's time, Unix ms.
+  uint64_t unix_ms = 0;
+  /// A named claim's.
+  contract::NamedClaim claim;
+  /// A named release's.
+  contract::SpaceMark mark;
+  /// The objects it is of, in order, each once.
+  std::vector<ObjectId> ids;
+};
+/// Throws dannan::net::DecodeError for an operation or class it does not know, or anything not whole.
+DAGDA_EXPORT JournalFrame decode_frame(std::span<const uint8_t>);
+
+/// What a frame does to one object, which the ledger's own changes, its replay at a start and a count of
+/// the claims from a manifest (dagda/migrate/copies.h) all go by.
+
+/// Whether the claim changed the object. One at or before what a release has seen is a delayed or
+/// replayed old add, and is refused.
+DAGDA_EXPORT bool add_claim(ObjectState&, const RetentionDot&);
+/// Takes the adds the clock has seen; whether the object changed.
+DAGDA_EXPORT bool release_claims(ObjectState&, const RetentionClock& observed);
+/// What came of a named claim: made now, held already, or refused as at or below what a release has seen.
+enum class Claiming { made, held, refused };
+/// Makes the claim on `id` among `entries`, which are in the order encode_named() wants and stay so.
+DAGDA_EXPORT Claiming add_named_claim(std::vector<NamedEntry>& entries, const ObjectId& id, const contract::NamedClaim&);
+/// Takes the claim where it is of the mark's space and the mark has seen it: how far the mark had seen
+/// its author, or nothing where the entry did not change.
+DAGDA_EXPORT std::optional<uint64_t> release_named_claim(contract::NamedClaimState&, const contract::SpaceMark&);
+
 }  // namespace retention_format
 
 /// Whether `root` (<state>/retention) holds a checkpoint from before the claims
