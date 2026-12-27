@@ -216,7 +216,12 @@ const Registration barrier(
       plain.ticket = sample_ticket();
       message::BarrierRequest probe = plain;
       probe.probe = {sample_id(1), sample_id(2)};
-      return std::vector<Bytes>{message::encode_barrier(plain), message::encode_barrier(probe)};
+      message::BarrierRequest claimed = probe;
+      claimed.claim.emplace();
+      claimed.claim->space.bytes.fill(0x51);
+      claimed.claim->author.bytes.fill(0xa1);
+      claimed.claim->number = 7;
+      return std::vector<Bytes>{message::encode_barrier(plain), message::encode_barrier(probe), message::encode_barrier(claimed)};
     });
 
 const Registration probe_answer(

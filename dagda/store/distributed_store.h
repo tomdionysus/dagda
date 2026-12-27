@@ -1105,10 +1105,11 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   bool submit(std::function<void()> job, size_t ephemeral_bytes = 0);
   void worker_loop(std::stop_token stop);
   /// A copy acknowledged by `node` outside a write's own calls (prompt
-  /// replication, a ticket's catch-up): every ticket for `id` hears of it.
-  void note_acknowledged(const ObjectId& id, const dannan::identity::NodeId& node);
+  /// replication, a ticket's catch-up): every ticket for `id` hears of it, but one written under a
+  /// claim only of a copy put under that claim: nothing else keeps the object there for it.
+  void note_acknowledged(const ObjectId& id, const dannan::identity::NodeId& node, const std::optional<contract::PutClaim>& claim = std::nullopt);
   void on_roster(const dannan::RosterChange& change);
-  void catch_up(const ObjectId& id, const dannan::membership::NodeRecord& node);
+  void catch_up(const ObjectId& id, const dannan::membership::NodeRecord& node, const std::optional<contract::PutClaim>& claim);
   /// Asks for what the tickets' copies awaiting a barrier owe, one barrier a
   /// place (wait(), over many tickets).
   /// Every call ends by `until`, the probe after a refusal included.
@@ -1141,9 +1142,11 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void note_unsourceable(const ObjectId& id);
   void note_local_unreadable(const ObjectId& id);
 
-  /// `classes`: what the copy says of itself (said_or_known()).
+  /// `classes`: what the copy says of itself (said_or_known()). `claim`: the claim the peer makes before
+  /// it stores the copy; this node itself takes none here and answers false.
   bool put_on(const dannan::membership::NodeRecord& target, const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes,
-              dannan::sched::FrameType frame, std::optional<std::chrono::milliseconds> within = std::nullopt);
+              dannan::sched::FrameType frame, std::optional<std::chrono::milliseconds> within = std::nullopt,
+              const std::optional<contract::PutClaim>& claim = std::nullopt);
   /// What is recorded of a copy, or sent with it: what its source said, if it said anything; else what
   /// the ledgers here record; else of unknown class if this node ever cached or named one, or its
   /// stored kind's. Asked after the bytes are in hand. Waits as StoragePool::classes does.

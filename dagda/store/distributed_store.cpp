@@ -371,6 +371,8 @@ struct DistributedStore::TicketRecord {
   // The frame the write was made at: its barriers travel at it, as Macha's did at the
   // work's frame.
   FrameType frame DANNAN_GUARDED_BY(mutex) = FrameType::loader;
+  // The claim the write was made under: a copy counts for this ticket only where it stands.
+  std::optional<contract::PutClaim> claim DANNAN_GUARDED_BY(mutex);
   // A caller has asked after it (a wait armed or a status read): a settled deferred
   // ticket may be forgotten only then, as Macha's batch kept each extent until its
   // publisher consumed it.
@@ -1571,6 +1573,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
       record->landed = deferred && level != Durability::durable && success > 0 && success < floor ? success : floor;
       record->cancelled = cancelled_seen;
       record->frame = options.frame;
+      record->claim = options.claim;
       record->replicas.clear();
       const auto from_call = [&](ReplicaRecord& replica, const WriteRun::Call& call) {
         if (!call.done) {
@@ -1820,8 +1823,10 @@ ledger::PutClasses DistributedStore::said_or_known(const ObjectId& id, const led
 }
 
 bool DistributedStore::put_on(const NodeRecord& target, const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes, FrameType frame,
-                              std::optional<std::chrono::milliseconds> within) {
+                              std::optional<std::chrono::milliseconds> within, const std::optional<contract::PutClaim>& claim) {
   if (target.id == _self) {
+    // Only a write puts here under a claim, by its own path; one asked for here is not passed over.
+    if (claim) return false;
     // A copy this node takes for repair or replication is its own write.
     if (const auto refusal = scope_refusal(writer_of(std::nullopt, {}))) {
       _logger.debug("local copy refused id=" + to_string(id) + " " + *refusal);
@@ -1836,7 +1841,8 @@ bool DistributedStore::put_on(const NodeRecord& target, const ObjectId& id, std:
   }
   // No lease here across the peer's admission: two nodes replicating to each
   // other would each wait on the other's slot.
-  auto payload = message::encode_object(id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead), said_or_known(id, classes));
+  auto payload =
+      message::encode_object(id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead), said_or_known(id, classes), claim);
   const auto claims = owe_placed(target.id, id);
   const auto started = _time.now();
   const auto outcome = call_and_wait(target, message::put_object, std::move(payload), frame,
@@ -2237,23 +2243,38 @@ void DistributedStore::run_barriers(const std::vector<std::shared_ptr<TicketReco
             place_done();
             return;
           }
-          // One probe with every id that named this place, as many as a
-          // request may carry, counted on the round's line; the place is done
-          // once every part has answered.
+          // Every id that named this place, a probe for each claim they were put
+          // under and as many ids as a request may carry, counted on the round's
+          // line; the place is done once every part has answered.
           round->rederived = true;
           round->peers_probed.fetch_add(1);
-          auto parts = std::make_shared<std::atomic<size_t>>((asked->records.size() + message::max_barrier_probe - 1) / message::max_barrier_probe);
+          struct Part {
+            std::optional<contract::PutClaim> claim;
+            std::vector<std::shared_ptr<TicketRecord>> records;
+          };
+          std::vector<Part> asks;
+          for (const auto& record : asked->records) {
+            std::optional<contract::PutClaim> claim;
+            {
+              Lock lock(record->mutex);
+              claim = record->claim;
+            }
+            // The last part of a claim is the one with room.
+            const auto open = std::find_if(asks.rbegin(), asks.rend(), [&](const Part& part) { return part.claim == claim; });
+            if (open != asks.rend() && open->records.size() < message::max_barrier_probe)
+              open->records.push_back(record);
+            else
+              asks.push_back({claim, {record}});
+          }
+          auto parts = std::make_shared<std::atomic<size_t>>(asks.size());
           const auto part_done = [parts, place_done] {
             if (parts->fetch_sub(1) == 1) place_done();
           };
-          for (size_t start = 0; start < asked->records.size(); start += message::max_barrier_probe) {
-            const auto count = std::min<size_t>(message::max_barrier_probe, asked->records.size() - start);
-            std::vector<std::shared_ptr<TicketRecord>> part(asked->records.begin() + static_cast<std::ptrdiff_t>(start),
-                                                            asked->records.begin() + static_cast<std::ptrdiff_t>(start + count));
-            message::BarrierRequest probe{asked->ticket, {}};
+          for (const auto& [claim, part] : asks) {
+            message::BarrierRequest probe{asked->ticket, {}, claim};
             for (const auto& record : part) probe.probe.push_back(record->id);
             _context.routes().call(peer, message::object_durability_barrier, message::encode_barrier(probe), asked->frame, remaining, _executor,
-                                   [part, node = asked->node, transient, refuse, each, in_round, round, part_done](CallOutcome answer) {
+                                   [part = part, node = asked->node, transient, refuse, each, in_round, round, part_done](CallOutcome answer) {
                                      if (!answer.reply || answer.reply->type != dannan::net::message::ok) {
                                        const auto why = outcome_text(answer);
                                        each(part, node, [&](ReplicaRecord& replica) { transient(replica, "probe: " + why); });
@@ -2323,19 +2344,24 @@ void DistributedStore::run_barriers(const std::vector<std::shared_ptr<TicketReco
   }
 }
 
-void DistributedStore::note_acknowledged(const ObjectId& id, const NodeId& node) {
+void DistributedStore::note_acknowledged(const ObjectId& id, const NodeId& node, const std::optional<contract::PutClaim>& claim) {
   std::vector<std::shared_ptr<TicketRecord>> records;
   {
     Lock lock(_shared->mutex);
     for (const auto& [serial, record] : _shared->tickets)
       if (record->id == id) records.push_back(record);
   }
-  for (const auto& record : records)
+  for (const auto& record : records) {
+    {
+      Lock lock(record->mutex);
+      if (record->claim && record->claim != claim) continue;
+    }
     update(record, node, [](ReplicaRecord& replica) {
       if (replica.evidence.state == ReplicaState::pending && replica.awaiting == Awaiting::barrier) return;
       if (replica.evidence.state != ReplicaState::acknowledged) replica.evidence.repaired = true;
       acknowledge(replica);
     });
+  }
 }
 
 void DistributedStore::on_roster(const dannan::RosterChange& change) {
@@ -2351,8 +2377,10 @@ void DistributedStore::on_roster(const dannan::RosterChange& change) {
   }
   for (const auto& record : records) {
     bool due = false;
+    std::optional<contract::PutClaim> claim;
     {
       Lock lock(record->mutex);
+      claim = record->claim;
       for (auto& replica : record->replicas)
         if (replica.evidence.node == change.node.id && replica.awaiting == Awaiting::dead && !replica.running) {
           replica.running = true;
@@ -2360,14 +2388,14 @@ void DistributedStore::on_roster(const dannan::RosterChange& change) {
         }
     }
     if (due)
-      submit([this, id = record->id, node = change.node, record] {
-        catch_up(id, node);
+      submit([this, id = record->id, node = change.node, claim, record] {
+        catch_up(id, node, claim);
         update(record, node.id, [](ReplicaRecord& replica) { replica.running = false; });
       });
   }
 }
 
-void DistributedStore::catch_up(const ObjectId& id, const NodeRecord& node) {
+void DistributedStore::catch_up(const ObjectId& id, const NodeRecord& node, const std::optional<contract::PutClaim>& claim) {
   ObjectData bytes = read_local(_data, _context.buffers(), id);
   if (!bytes) {
     ReadOptions options;
@@ -2378,7 +2406,7 @@ void DistributedStore::catch_up(const ObjectId& id, const NodeRecord& node) {
     _logger.debug("catch-up found no copy id=" + to_string(id));
     return;
   }
-  if (put_on(node, id, bytes->bytes, bytes->classes, FrameType::speculative)) note_acknowledged(id, node.id);
+  if (put_on(node, id, bytes->bytes, bytes->classes, FrameType::speculative, std::nullopt, claim)) note_acknowledged(id, node.id, claim);
 }
 
 // ---- Owed copies -----------------------------------------------------------

@@ -393,11 +393,13 @@ DurabilityTicket decode_ticket(std::span<const uint8_t> payload) {
 }
 
 Bytes encode_barrier(const BarrierRequest& request) {
+  if (request.claim && request.probe.empty()) throw std::invalid_argument("a barrier's claim is for the objects it asks after, and it names none");
   Writer writer;
   encode(writer, request.ticket);
   if (!request.probe.empty()) {
     writer.u32(static_cast<uint32_t>(request.probe.size()));
     for (const auto& id : request.probe) writer.fixed(id.bytes);
+    if (request.claim) encode_claim(writer, *request.claim);
   }
   return writer.take();
 }
@@ -406,13 +408,17 @@ BarrierRequest decode_barrier(std::span<const uint8_t> payload) {
   Reader reader(payload);
   BarrierRequest out;
   out.ticket = decode_durability_ticket(reader);
-  // An optional trailing id list turns a refusal into a probe.
+  // An optional trailing id list turns a refusal into a probe; the claim its objects were put under follows it.
   if (reader.remaining()) {
     const auto count = reader.u32();
     if (count > max_barrier_probe) throw DecodeError("too many durability probe ids");
-    if (reader.remaining() != static_cast<size_t>(count) * 32) throw DecodeError("durability probe size does not match its count");
+    if (reader.remaining() < static_cast<size_t>(count) * 32) throw DecodeError("durability probe size does not match its count");
     out.probe.reserve(count);
     for (uint32_t i = 0; i < count; ++i) out.probe.push_back(read_id(reader));
+    if (reader.remaining()) {
+      if (!count || reader.u8() != claim_mark) throw DecodeError("durability probe size does not match its count");
+      out.claim = decode_claim(reader);
+    }
   }
   reader.finish();
   return out;

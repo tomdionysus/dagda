@@ -470,8 +470,28 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
                         " domain=" + std::to_string(barrier.ticket.domain) + " generation=" + std::to_string(barrier.ticket.generation));
           return Handled::failed(409, "epoch_changed", "storage durability epoch changed");
         }
+        // The bytes can have outlived the claim they were put under. It is made again first, durably, so no
+        // delete can begin on what is answered for; an object it cannot be made on is not answered for.
+        std::vector<ObjectId> claimed;
+        if (barrier.claim) {
+          if (auto refused = scope_refusal(peer, std::nullopt)) return std::move(*refused);
+          const auto& source = _context.time().source();
+          const auto stands = [&](std::span<const ObjectId> ids) {
+            return claim_put(_data.claim_locks(), _claims, contract::RetentionClass::data, ids, *barrier.claim, source, source.now()) == PutClaimed::stands;
+          };
+          try {
+            if (stands(barrier.probe)) {
+              claimed = barrier.probe;
+            } else {
+              for (const auto& id : barrier.probe)
+                if (stands(std::span<const ObjectId>(&id, 1))) claimed.push_back(id);
+            }
+          } catch (const std::exception& error) {
+            return Handled::failed(500, "barrier_failed", std::string("the claims cannot be made durable: ") + error.what());
+          }
+        }
         message::BarrierProbeAnswer answer{epoch, {}};
-        for (const auto& id : barrier.probe)
+        for (const auto& id : barrier.claim ? claimed : barrier.probe)
           if (auto ticket = _data.reassert_durable(id, barrier.ticket)) answer.present.emplace_back(id, *ticket);
         _logger.info("object durability re-derived after epoch change present=" + std::to_string(answer.present.size()) + "/" +
                      std::to_string(barrier.probe.size()) + " expected=" + expected + " current=" + current);
