@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 00:20Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-27, 00:30Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -87,7 +87,7 @@ pass among them); (c) what changes from `130444f82`. Other work goes on: bounded
 Draft 1 of all three is `2026-12-27-collection-rule.md`, sent to LDC 2026-12-27; its review is awaited. It finds that `130444f82` still frees nothing when
 a head moves in every pass, and that an earlier list from before a founding or a roster change counts today.
 Sent after it, 2026-12-27: a claim whose author is not proven a space's own is never released by the collector (clock zero), so the P0 closes only with
-step 6's space in the claim beside this rule; and tombstones reach only a host with its own provider. **Waits on LDC's review of both messages.**
+step 6's space in the claim beside this rule; and tombstones reach only a host with its own provider. LDC accepted draft 1's direction with seven points; **draft 2 (the changed parts, in the same note) answers them and waits on LDC**, then the maintainer. `runbound.sh` is running on build node C since 00:27Z.
 Meanwhile, in hand: 5 (e)'s store part (below, "Then (e) and (f)"); build node C's queue, `runbound.sh` first, the wait is running.
 **Held by that stop: test 12 and the sweep ruling, on feature/space-references. The two-list rule is written: red `9bdf17d1f`, code `130444f82`, neither compiled nor run. Its run is
 `run7h.sh` on build node C (after `run7g`; its trees are there: red7h, broken7ha to c, green7h), expected 13 of 13 red; broken-a 4, broken-b 3, broken-c 2 failed; green and its suites pass but for the lone-genesis case.

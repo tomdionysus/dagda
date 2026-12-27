@@ -1,6 +1,6 @@
 # The collection rule: what makes an object safe to remove
 
-Status: DRAFT 1, 2026-12-27, for LDC's review; then to the maintainer in plain words. No code until both agree. It answers the
+Status: DRAFT 2, 2026-12-27 (the changed parts, at the end), for LDC's review; then to the maintainer in plain words. No code until both agree. It answers the
 maintainer's "discuss with it before it writes something crap" on "Two lists agree". Everything under "Today" was read in the
 code of feature/space-references (`130444f82`); nothing here has been compiled, run or measured.
 
@@ -104,3 +104,110 @@ That is a different mechanism from the one the maintainer was told of, so it goe
    running, not by the calendar, and collection opens when it has run.
 2. How many tries an object gets in one piece.
 3. Whether an unreadable space may ever stop holding back the rest of the node. Proposed: no; name it to the operator.
+
+# Draft 2: the changed parts
+
+2026-12-27, answering LDC's seven points and two follow-ups. Where it differs from draft 1, this stands. Text only; nothing built, compiled, run or measured.
+
+## A. The invariant the rule rests on
+
+**A head is accepted only when every object its changed keys name was renewed by this operation on every holder counted in its evidence, and the proposer holds and
+claims each until the head stands.** Stricter than "not named by the parent": a key written again with the same object renews it too, because the parent may have been
+replaced elsewhere meanwhile. The cost is the size of the change. A failed renewal is a failed put.
+
+It is broken today in three places, each closed at its source:
+1. A commit that finds a CONTROL node here holds and claims it, and does not renew it. It will renew on finding.
+2. A loose object's failure to set its time is ignored and the put answers success. It will fail, and the holder is not counted.
+3. A member that takes a head reads the tree nodes beyond its own and renews nothing. Before it answers, it will walk the difference and renew what it holds of it,
+   DATA and CONTROL, and say what it lacks. That rides on the head's own message and answer: no added round trip.
+
+**Where it cannot hold:** a commit made while cut off renews only on the holders it reaches, and only those are in its evidence. If the others replace the same key and stay apart
+from it for longer than the grace, their copies may go. That is the case already ruled "Accept, and report 'named, and gone'"; the guard would not have saved it either.
+
+## B. Evidence
+
+Confirmed for a write: only an answered put counts, here or on a member, and a put of bytes already held renews them, except for fault 2 above. "Do you have it" is asked in two
+places, both to choose where to claim; neither feeds a write's evidence. For a head, a member counts today when it can read the tree; under A, when it has also renewed.
+
+## C. The mark decides
+
+Mark a bounded batch; then ask claims and holds; then read the head sequence and catch the live set up to it, once; then remove what is not named, claimed or held and has served its grace.
+No second look, no retry; open question 2 goes. What comes between the mark and the removal:
+
+| What comes | What happens |
+|---|---|
+| a put | before the unlink it renews the age, which the removal asks under the object's lock, so the object stays; after it, the bytes are written afresh |
+| a claim | told "not present"; the claimant sends the bytes |
+| a head or merge of this node | claims first, is told "not present", and makes the attempt again |
+| another node's head | under A this node either renewed the object for it (first row) or is not in its evidence. It may lose an uncounted copy, which repair sends again |
+| a head whose parent is not here either | the same, one step back: this node was counted for the parent, and then D's claim is here, or it was not counted |
+| a reader opening an older view | "gone, read again", as already ruled |
+
+The catch-up failing takes the marks back and keeps the batch for the next piece; that is counted and shown. Heads that never stop cannot starve it, since each batch catches up to one fixed sequence.
+Cost to watch: a claim that meets a mark sends bytes needlessly, so the batch stays small.
+
+## D. What keeps X on B: the writer's claim comes with the put
+
+**Is a claim whose author cannot be reached ever released? Today: yes, by any node whose sole accepted head's clock covers it, if the author is proven the space's own; otherwise never. No elapsed time releases one.**
+
+Proposed, on claims that name their space (the maintainer's choice of 2026-12-21, step 6):
+- A put that counts as evidence leaves a claim on each holder: the space, the author, and the author's **put number**. It travels in the put message and is written with the object: no round trip.
+- It is not the commit's own sequence. A later commit of the same author may land first, and its clock would then release a put still waiting. So puts have their own counter, and each head
+  carries for its author the lowest put number still open.
+- The holder ends it only when: the naming head arrives here (the ordinary claim is written first, then this one goes); or an accepted head shows that number closed, learnt here or by asking the
+  space; or the writer withdraws. A restarted writer closes everything before its restart, since its operations died with it.
+- An author that never returns: its claims go once every remaining member has answered for the space or been retired, as already ruled. Until then it is a leak bounded by what it had in hand, shown to the operator.
+
+In the case given, B keeps X for as long as it is cut off, and still after A's disk has died.
+
+**Contract change, for LDC to rule on:** a put must say which space it is for, and gives back a hold that the host commits or drops. A put that names no space can be promised only the grace, and its evidence should say so.
+The alternative is to refuse such a put. Recommended: allow it and say so.
+
+Grace is always counted in this node's running time, kept on disk. A use seen after the first sighting starts it again.
+
+## E. A space that cannot be read, or has not arrived
+
+T works, and no stamp per named object is needed. **Today a named object's use is not stamped at a sweep;** only the first sighting of an unnamed one is on disk, and finding it named forgets the sighting. So:
+- T of a space is the number of the last sweep that listed it completely. One small record per space per complete sweep, written after that sweep's forgotten sightings are on disk.
+- Every sighting carries the number of the sweep that made it, in the width of today's time field. The running-time clock is read once per sweep and kept beside the number.
+- **While S is unreadable, an object may go only if it was first sighted at or before T of S, and not used since.** It was unnamed by S at T; anything S has named since was renewed (A), which ends the sighting.
+
+Attack: a crash between the forgotten sightings and T leaves T old, which only waits longer. A lost T means none, and nothing goes until a complete list. A space never listed here has no T, so it holds back everything on the
+node until its first complete list or until the operator retires it: the one case left in which a space stops the node.
+
+**Guard 6 becomes this same rule.** A space that has not `arrived` (section 5 of the design, a set of one included) is treated as unreadable. A returning node still frees what was garbage before it went, and nothing newer. Open questions 1 and 3 go.
+
+## F. What starts again
+
+| Event | T | Catch-up | Sightings, running time, claims | Sooner's member answers |
+|---|---|---|---|---|
+| restart | stands; used until the space has arrived | from a new list | stand | asked again |
+| founded again | cleared for every space | from a new list | stand | asked again |
+| roster change | stands | stands | stand | asked again of the new roster |
+| a space opened | none for that space | that space joins at the next list | stand | asked again |
+| stores lost | gone with the store | from a new list | gone with the store | asked again |
+
+One test each.
+
+## G. The two reads, and the operator's figures
+
+**Tombstones.** The collector hands a host the id, stamp and token, and neither compares nor asks the host to. Only the host knows the present value, but the call can make forgetting impossible: the host is asked to visit one
+retirement, and inside its own transaction hands the collector the stamp and token it holds now. The collector answers with a leave to erase, or not. The leave cannot be made by a host, and the call's result needs it. A host can
+still lie; it cannot forget. The race is forced against the test provider.
+
+**A claim with no provable author** is never released by the collector on a node that releases by its own spaces: read, and as draft 1 says. L6 stands.
+
+Figures: each space and member that has not answered, since when, and the bytes waiting; each space unreadable or not arrived, its T, and the bytes held back by it; claims of puts still open, by author and age; catch-ups that failed.
+
+## Order of landing
+
+1. The renewals (A). They only keep more. 2. Claims that name their space, the holder's question, and the put's claim (D): layout v20, one way. 3. Then the rule itself (C, E, F).
+4. The two-list compare and the node-wide stop go in the same change as 3, never before it. **The store shrinks as it should only when 2 and 3 are both in**: 2 alone leaves the starvation, 3 alone leaves claims nobody can end.
+All in the one release.
+
+## Tests added, each red first
+
+A1 a commit reusing a CONTROL node renews it. A2 a member counted for a head has renewed what it holds of it. A3 a key written again with the same object renews it. B1 a holder whose renewal failed is not in the evidence.
+C1 to C5 the first five rows of C's table, forced between the mark and the removal. C6 a failed catch-up keeps the batch. D1 LDC's case: B cut off past the grace, A's disk gone, X still on B. D2 a later commit landing first does not release an open put.
+D3 a restarted writer's open puts close. D4 an author gone for ever: kept, shown, then freed once the rest have answered. E1 an unreadable space: older garbage goes, newer waits. E2 what S named after T stays. E3 a crash before T is written.
+E4 a returning node not yet arrived. F1 to F5 the table. G1 a late write inside the visit.
