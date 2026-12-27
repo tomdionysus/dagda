@@ -236,3 +236,27 @@ The maintainer has ruled for it; it is being written in the landing order.
 
 B says a put of bytes already held renews them, except where setting a loose object's time fails. **There is a second exception:** `LocalStore::put_sealed` of an object already held answers
 true and renews nothing. It is closed the same way, with its own test, red first: B2, a sealed copy put again renews the one held, and is not confirmed when it cannot.
+
+## Stage 1, as designed (2026-12-27)
+
+Three commits: the seam with behaviour unchanged (the red tests need it to compile), the red tests, the code.
+
+**Seam.** `LocalStoreFiles` gains `set_time(path, time)`, false if it cannot; implemented by `PosixLocalStoreFiles` and by the tests' `InterposedLocalStoreFiles` (test/fixtures/store.h), which can
+make it refuse. `LocalStore` uses it in its three places (`put_loose_locked`, the loose re-put in `put_impl`, `touch`). `LocalStore::touch` answers whether the object is here; only tests call it today.
+
+**B1, B2.** A time that cannot be set throws, as a failed packed touch does: false already means "no room", and the pool then takes the backend out of use and tries the next. A new loose file whose time
+cannot be set is removed before the throw: the control store is a `LocalStore` with no pool over it, and a file left behind is in no account. `put_sealed` of a held object renews it, packed or
+loose. `touch` answers false for an object not here and throws where it cannot renew.
+
+**A1.** `ControlTreeNodeStore::put` asks `touch` in place of `has`: a node found is renewed, one gone is written.
+
+**A loose renewal is not durable:** no barrier covers a file's time (a packed one has it), so a power loss just after may lose it. Stage 2's put claim, durable in the ledger, covers it.
+
+**A2, as read; the code is not designed yet.** The handler of `accept_commit` (heads/spaces.cpp) already walks before it answers: `Space::hold_introduced` (against the head's parent) and
+`Space::hold_beyond_own` (against this node's own head) fetch each tree node missing, and answer no when one cannot be had. `Replica` is not the place. What is missing: neither renews a node
+it finds here, neither looks at the DATA and CONTROL objects the values name, and `hold_beyond_own` returns early for a head already in this node's history. The renewal goes after both
+and before `Space::accept`, over the same difference, so it adds no round trip.
+
+**A3, as read.** `Space::claim` gets what the mutation introduced (`Introduced::data` and `control`) and the changed nodes, and claims them here through `ClaimBarrier::retain_data_here` and
+`retain_control_here`. Still to read: whether a key written again with the same object is in `Introduced` (`brought`, `carried`), and what the barrier does with a claim it holds already.
+A mutation that changes nothing answers `unchanged` before `claim`, so it renews nothing today: A3's test covers it.

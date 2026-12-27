@@ -10,15 +10,9 @@ State at 2026-12-27, 02:30Z. Detail and rulings: "Decisions", and "Working notes
 **Running on a build machine, one wake-up each:** `runbound.sh` (claim "main", until 03:25Z; no result read yet); `runf13.sh` (claim "founding13", until 04:02Z): Dannan `bd474f1c` and our
 `5b7d3de7d` in trees of their own, only the two agreement test files compiled, to `f13.exit`. It proves the lone-genesis case, which stays as written (no `alone` statement). If its healed half
 fails, Dannan takes the reason text at once. Then release that claim, delete the scratch tree, tell the maintainer, Dannan and LDC.
-**In hand: stage 1 of the collection rule, the renewals, on feature/space-references (`130444f82`, clean; nothing of stage 1 written yet).** Found by reading:
-- `LocalStore::touch` and a re-put of a loose object (put_impl) ignore the error of setting the time: B1. The seam is the existing port `LocalStoreFiles` (dagda/store/local_store_files.h):
-  it gets an operation that sets a file's time and says whether it did. The fakes are in store_local_store_test.cpp, store_local_store_presence_test.cpp and store_local_format_test.cpp.
-- **`LocalStore::put_sealed` of an object already held answers true and renews nothing: a gap draft 2 does not list.** `StoragePool::put_sealed` calls it; that one's callers are still to be
-  found. Its own red test is B2. Tell LDC with stage 1's report.
-- `ControlTreeNodeStore::put` returns at a node already held (`_found`) without renewing it: A1. The packed branch of a re-put renews and is right.
-- A2 (a member taking a head walks the difference and renews before it answers): traced through `Exchange::store_commit_on` and `accept_commit_on` to `Replica::store_commit` and `Replica::accept`;
-  neither looks at the tree or renews. The walk's likely place is `Space::admit`. Still to read: the handlers in heads/spaces.cpp, and how a member learns it lacks a tree node.
-- A3 (a key written again with the same object) goes beside `Space::claim`, where a mutation claims what it introduces.
+**In hand: stage 1 of the collection rule, the renewals, on feature/space-references (`130444f82`, clean; no code or test of stage 1 written yet).** The code is read; the design, with its
+places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-collection-rule.md`. Next: the seam commit, the red tests for B1, B2 and A1, their code, then A2 and A3 the same way.
+Nothing is compiled before runbound's result. LDC is told of B2 and of the loose renewal's durability with stage 1's report.
 **Then, in order:** runplace (class placement 5 (e), written, not compiled), run7a to run7g, run5cd. run7h is not run.
 **The push of 02:26Z is done** (Decisions). Commits of this branch since `83f922528` are local. Six branches never go to GitHub.
 **A lapse, found after that push:** plan files on the public remote name build machines and one live node (about 440 times, since at least 2026-12-02, in main too), and older history
