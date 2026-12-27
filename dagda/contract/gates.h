@@ -36,8 +36,11 @@ struct DAGDA_EXPORT PassFacts {
   // event (its quiet window unbounded).
   bool busy = false;
   bool gc_waiting_for_event = false;
-  // The inventory was rebuilt in this pass: not yet used destructively.
+  // The inventory was rebuilt in this pass: used destructively only beside an earlier one.
   bool rebuilt_inventory = false;
+  // A complete inventory from before that rebuild is at hand. What a pass that rebuilt takes away
+  // is only what both agree on; with nothing to agree with, it takes nothing.
+  bool earlier_inventory = false;
   // The inventory is behind and its rebuild is held back: not used destructively.
   bool held_back_inventory = false;
   // A sole accepted head to release against.
@@ -57,11 +60,12 @@ struct DAGDA_EXPORT GateVerdict {
 // Before the first inventory the owner's inventory counts as complete and
 // its generation as zero.
 
-// Tombstone collection: due, the inventory not rebuilt this pass, the
-// inventory complete.
+// Tombstone collection: due, the inventory not rebuilt this pass or an earlier
+// one there to agree with it, the inventory complete.
 DAGDA_EXPORT GateVerdict tombstone_gate(const PassFacts&, const InventoryHorizon*);
 
-// CONTROL release and GC: due, not rebuilt, a release view, the inventory
+// CONTROL release and GC: due, not rebuilt or an earlier inventory there to
+// agree, a release view, the inventory
 // complete, an inventory, at or past the known generation.
 DAGDA_EXPORT GateVerdict control_gate(const PassFacts&, const InventoryHorizon*);
 

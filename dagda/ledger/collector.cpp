@@ -8,6 +8,7 @@
 #include "dagda/ledger/collector.h"
 
 #include <algorithm>
+#include <set>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -36,6 +37,13 @@ std::string joined_ids(const std::vector<contract::Garbage>& refs) {
   std::string joined;
   for (const auto& id : hex) joined += (joined.empty() ? "" : ",") + id;
   return joined;
+}
+
+// What neither inventory names may go: an object either refers to is live.
+contract::IdLookup live_in(const InventoryStep& step, RetentionClass kind) {
+  if (!step.previous) return step.inventory->lookup(kind);
+  return contract::IdLookup(
+      [now = step.inventory->lookup(kind), before = step.previous->lookup(kind)](const ObjectId& id) { return now.contains(id) || before.contains(id); });
 }
 
 }  // namespace
@@ -69,28 +77,46 @@ void Collector::save_sightings(UnreferencedSince& sightings, dannan::contract::T
   sightings.save();
 }
 
-void Collector::collect_tombstones(const contract::InventoryHorizon& inventory) {
+void Collector::collect_tombstones(const InventoryStep& step) {
+  const auto& inventory = *step.inventory;
+  // Built in this pass: only what the inventory before it holds the same goes.
+  std::set<contract::Garbage> before, stale_before;
+  std::set<contract::GarbageBatch> batches_before;
+  if (step.previous) {
+    before.insert(step.previous->garbage().begin(), step.previous->garbage().end());
+    stale_before.insert(step.previous->stale_garbage().begin(), step.previous->stale_garbage().end());
+    batches_before.insert(step.previous->batches().begin(), step.previous->batches().end());
+  }
+  const auto agreed = [&](const auto& earlier, const auto& candidate) { return !step.previous || earlier.contains(candidate); };
   const auto now_ns = static_cast<int64_t>(_services.wall.unix_ms()) * 1'000'000;
   const auto grace = grace_ns(_options.garbage_grace);
   contract::GarbageCollection collection;
-  collection.erase = inventory.stale_garbage();
-  size_t collected = 0;
+  for (const auto& candidate : inventory.stale_garbage())
+    if (agreed(stale_before, candidate)) collection.erase.push_back(candidate);
+  std::vector<ObjectId> matured_ids;
   for (const auto& candidate : inventory.garbage()) {
     // A zero retirement time is one never stamped: ineligible until the
     // owner stamps it, which grants it a full grace from then.
     if (candidate.retired_at_ns == 0) collection.stamp.push_back(candidate);
-    if (!matured(candidate.retired_at_ns, now_ns, grace)) continue;
+    if (!matured(candidate.retired_at_ns, now_ns, grace) || !agreed(before, candidate)) continue;
     // A matured retirement no longer protects the object from the sweep. Its
     // bytes are not deleted here: the sweep's age check and remove spares an
     // object reaffirmed since, even if this inventory is stale. A cache copy
     // is disposable and goes now.
-    if (_cache) _cache->remove(candidate.id);
+    matured_ids.push_back(candidate.id);
     collection.erase.push_back(candidate);
-    ++collected;
   }
   for (const auto& batch : inventory.batches())
-    if (matured(batch.retired_at_ns, now_ns, grace)) collection.matured_batches.push_back(batch.id);
-  _services.observations.add("maintenance.tombstones.collected", collected);
+    if (matured(batch.retired_at_ns, now_ns, grace) && agreed(batches_before, batch)) collection.matured_batches.push_back(batch.id);
+  // A head known since the build may have written again what these retire.
+  if (step.rebuilt && _provider.known_generation() > inventory.generation()) {
+    collection.erase.clear();
+    collection.matured_batches.clear();
+    matured_ids.clear();
+  }
+  if (_cache)
+    for (const auto& id : matured_ids) _cache->remove(id);
+  _services.observations.add("maintenance.tombstones.collected", matured_ids.size());
   if (!collection.erase.empty()) trace("tombstones", "erase=[" + joined_ids(collection.erase) + "]");
   // Macha's pass stamps nothing, so its trace has no word for this.
   if (!collection.stamp.empty()) trace("tombstones", "stamp=[" + joined_ids(collection.stamp) + "]");
@@ -104,6 +130,7 @@ contract::PassFacts Collector::facts(const PassDue& due, const InventoryStep& in
   out.busy = due.busy;
   out.gc_waiting_for_event = due.gc_waiting_for_event;
   out.rebuilt_inventory = inventory.rebuilt;
+  out.earlier_inventory = inventory.previous != nullptr;
   out.held_back_inventory = inventory.held_back;
   return out;
 }
@@ -134,6 +161,7 @@ InventoryStep Collector::inventory_step(const std::function<void()>& pause, bool
     }
   };
   const Paid paid{_services, started};
+  if (out.inventory && out.inventory->complete()) out.previous = out.inventory;
   // The pass reads what the ledger holds, never its own copy.
   _ledger.publish(_builder.inventory(pause));
   out.inventory = _ledger.inventory();
@@ -160,7 +188,7 @@ TombstoneStep Collector::tombstone_step(const PassDue& due, const InventoryStep&
   TombstoneStep out;
   out.gate = contract::tombstone_gate(facts(due, inventory), inventory.inventory.get());
   trace_gate("gate.tombstones", out.gate);
-  if (out.gate.permitted && inventory.inventory) collect_tombstones(*inventory.inventory);
+  if (out.gate.permitted && inventory.inventory) collect_tombstones(inventory);
   return out;
 }
 
@@ -192,8 +220,8 @@ ControlStep Collector::control_step(const PassDue& due, const InventoryStep& inv
   gate_facts.release_view = release.head.has_value();
   gate_facts.known_generation = _provider.known_generation();
   out.gate = contract::control_gate(gate_facts, inventory.inventory.get());
-  // The rule every gate keeps: a newly built inventory is never used
-  // destructively in the pass that built it.
+  // The rule every gate keeps: a newly built inventory is used destructively in
+  // the pass that built it only beside the one before it.
   if (inventory.rebuilt) trace("control-gate-in-rebuilding-pass", out.gate.permitted ? "open" : "shut");
   trace_gate("gate.control", out.gate);
   if (!out.gate.permitted) return out;
@@ -204,7 +232,7 @@ ControlStep Collector::control_step(const PassDue& due, const InventoryStep& inv
     _services.observations.add("retention.released.control", out.released);
     if (out.released) trace("release.control", std::to_string(out.released));
   }
-  out.removed = control_gc_step(inventory.inventory->lookup(RetentionClass::control), _options.garbage_grace, _options.control_budget, &_control_sightings,
+  out.removed = control_gc_step(live_in(inventory, RetentionClass::control), _options.garbage_grace, _options.control_budget, &_control_sightings,
                                 _services.wall.unix_ms(), inventory.inventory->generation());
   save_sightings(_control_sightings, _control_saved, false);
   _services.observations.add("catalogue.control_gc.removed", out.removed);
@@ -254,13 +282,16 @@ DataStep Collector::data_step(const PassDue& due, const InventoryStep& inventory
   const auto now_ns = static_cast<int64_t>(now_ms) * 1'000'000;
   const auto& live = *inventory.inventory;
   std::vector<ObjectId> protected_ids;
-  protected_ids.reserve(live.garbage().size());
-  for (const auto& candidate : live.garbage())
-    if (!matured(candidate.retired_at_ns, now_ns, grace_ns(_options.garbage_grace))) protected_ids.push_back(candidate.id);
+  const auto protect = [&](const contract::InventoryHorizon& horizon) {
+    for (const auto& candidate : horizon.garbage())
+      if (!matured(candidate.retired_at_ns, now_ns, grace_ns(_options.garbage_grace))) protected_ids.push_back(candidate.id);
+  };
+  protect(live);
+  if (inventory.previous) protect(*inventory.previous);
   std::sort(protected_ids.begin(), protected_ids.end());
   protected_ids.erase(std::unique(protected_ids.begin(), protected_ids.end()), protected_ids.end());
   sweep_data(
-      live.lookup(RetentionClass::data), live.size(RetentionClass::data), protected_ids, now_ms, due,
+      live_in(inventory, RetentionClass::data), live.size(RetentionClass::data), protected_ids, now_ms, due,
       [&] { return _provider.known_generation() > live.generation(); }, out);
   return out;
 }

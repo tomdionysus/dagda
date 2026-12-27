@@ -1165,7 +1165,8 @@ bool Node::gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_toke
     return false;
   }
   const auto& pass = *report.gc;
-  // Never swept in the pass that built it (Macha's maintenance.cpp:649-652).
+  // Swept, in the pass that built it, only for what the inventory before it agrees on: the rest
+  // waits for a pass after the window.
   if (pass.rebuilt_inventory && _gates) _gates->rebuilt_inventory(pass_time().now());
   // One that yielded has not had its turn: it stays due.
   if (pass.data && pass.data->permitted && !pass.swept_data.yielded && _gates) _gates->swept();

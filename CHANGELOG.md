@@ -12,6 +12,12 @@ On Dannan 0.16.0. The program's root changes, because `dagda::Node` takes the wr
 
 Changed:
 
+- **Collection no longer stops while commits never do.** The pass that built an inventory of what is referenced used to
+  remove nothing, and under commits that never pause every pass builds one, so nothing was ever removed. It now removes
+  what the complete inventory before it also found unreferenced: past its grace, unclaimed, and with no newer head known
+  since the build. A tombstone goes in such a pass only if both inventories hold the same one past its grace, or both
+  call it stale. An object either inventory names is kept and its grace starts again. A host's own pass over
+  `ledger::Collector`'s steps gets this through `InventoryStep::previous`.
 - **A read at a head let go says so: "gone, read again".** `HeadLookup`, `HeadListing`, `HeadChanges`, `RegisterRead`,
   `RegisterList` and `RegisterChanges` have a `read_again`, set when the read could not finish because its head was
   replaced here and what it named may be collected. A host that reads at a named head takes the head as it is now and

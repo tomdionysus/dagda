@@ -114,8 +114,9 @@ struct DAGDA_EXPORT PassDue {
 };
 
 struct DAGDA_EXPORT PassReport {
-  // An inventory was built and published this pass: nothing destructive used
-  // it, so the caller schedules a pass after its quiet window that will.
+  // An inventory was built and published this pass. Only what the one before it
+  // also found unreferenced was removed, so the caller schedules a pass after
+  // its quiet window for the rest.
   bool rebuilt_inventory = false;
   // The gates the pass reached, in order.
   std::optional<contract::GateVerdict> tombstones;
@@ -130,8 +131,10 @@ struct DAGDA_EXPORT PassReport {
 };
 
 // What inventory_step() found: the horizon a pass reads. `rebuilt`: built and
-// published by this step, so nothing destructive may use it in this pass, and
-// the caller schedules a pass after its quiet window that will. `held_back`: it
+// published by this step, so this pass removes only what `previous` agrees on, and
+// the caller schedules a pass after its quiet window for the rest. `previous`: with
+// `rebuilt`, the complete inventory the ledger held before; none after a start or where
+// that one was incomplete, and then nothing destructive runs in this pass. `held_back`: it
 // is behind, and the caller or background work's share said not to rebuild it yet: nothing
 // destructive may use it either.
 struct DAGDA_EXPORT InventoryStep {
@@ -141,6 +144,7 @@ struct DAGDA_EXPORT InventoryStep {
   // Held back for the share: when to ask again, on the collector's time. An owner whose loop sleeps
   // until an event wakes for it; the caller's own refusal names none.
   std::optional<dannan::contract::TimePoint> retry_at{};
+  contract::ObjectLedger::InventoryHandle previous{};
 };
 
 struct DAGDA_EXPORT TombstoneStep {
@@ -185,8 +189,10 @@ struct DAGDA_EXPORT DataStep {
 // provider's CONTROL epoch) and prunes; the DATA sweep releases DATA claims,
 // runs the pool's sweep and prunes.
 //
-// What it keeps, as Macha does: an inventory is never used destructively in
-// the pass that built it; an incomplete release is never published; claims
+// What it keeps: the pass that built an inventory removes only what the complete
+// inventory before it also found unreferenced, past its grace, unclaimed, and with
+// no head known since the build (Macha removes nothing in that pass, which under
+// commits that never stop is every pass); as Macha does, an incomplete release is never published; claims
 // go only as the release head's clock dominates them; an object goes only
 // once this node has seen it unreferenced and unclaimed for the grace on its
 // own clock, and a copy with any local claim is untouchable, checked again
@@ -240,7 +246,10 @@ class DAGDA_EXPORT Collector {
   static constexpr dannan::sched::Waits inventory_step_waits = contract::ReachabilityProvider::answer_waits;
   InventoryStep inventory_step(const std::function<void()>& pause = {}, bool may_rebuild = true);
 
-  // The tombstone gate and, open, what it decides, handed to the provider.
+  // The tombstone gate and, open, what it decides, handed to the provider. In the
+  // pass that built the inventory a tombstone goes only if both inventories hold the
+  // same one past its grace, or both call it stale, and none once a head newer than
+  // the inventory is known.
   // Throws what the provider's collect_garbage throws.
   static constexpr dannan::sched::Waits tombstone_step_waits = contract::ReachabilityProvider::answer_waits;
   TombstoneStep tombstone_step(const PassDue& due, const InventoryStep& inventory);
@@ -277,7 +286,7 @@ class DAGDA_EXPORT Collector {
   std::string node_short() const;
   void trace_gate(std::string_view gate, const contract::GateVerdict& verdict) const;
   void save_sightings(UnreferencedSince&, dannan::contract::TimePoint& saved, bool complete);
-  void collect_tombstones(const contract::InventoryHorizon&);
+  void collect_tombstones(const InventoryStep&);
   void log_data_gate(const contract::GateVerdict&);
   // The pool's sweep and the prune, once a DATA gate is open: what `live` and `protected_ids`
   // name stays, and so does what a claim holds.

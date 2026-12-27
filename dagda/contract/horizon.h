@@ -98,8 +98,8 @@ class DAGDA_EXPORT ReferencedSets {
 };
 
 // The inventory at a generation of the owner's state: what repair,
-// tombstone collection, CONTROL GC and the DATA sweep act on. Never used
-// destructively in the pass that built it.
+// tombstone collection, CONTROL GC and the DATA sweep act on. In the pass that
+// built it only what the complete inventory before it agrees on is taken away.
 class DAGDA_EXPORT InventoryHorizon : public ReferencedSets {
  public:
   // `garbage` is every retirement the owner holds; one whose id is still

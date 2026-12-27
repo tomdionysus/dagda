@@ -19,8 +19,8 @@
 // ledger (an inventory complete only at the head, a release of what nothing
 // refers to) is the provider's answer here.
 //
-// New: an inventory is never used destructively in the pass that built it;
-// an incomplete release is never published; a claim from an unseen branch
+// New: the pass that built an inventory takes away only what the complete one
+// before it agrees on, and nothing without one; an incomplete release is never published; a claim from an unseen branch
 // survives the sweeps; the grace runs on this node's own clock; tombstone
 // collection's decisions; a removal never races a new CONTROL epoch. Time,
 // steady and wall, is stepped.
@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -525,11 +526,13 @@ TEST_P(LedgerCollectorUnderCommits, AClaimThatArrivesAfterTheBuildKeepsTheObject
   const auto object = put();
   (void)gc.pass_after_commit();
   (void)gc.pass_after_commit();
+  dannan::identity::NodeId writer{};
+  writer.bytes[0] = 9;
   size_t asked = 0;
   gc.before_held = [&](const ObjectId& id) {
     if (id != object) return;
     // After the claims were looked at, for the first question.
-    if (asked++ == 0) gc.retention->retain(GetParam(), object, {NodeId::random(), 1});
+    if (asked++ == 0) gc.retention->retain(GetParam(), object, {writer, 1});
   };
   (void)gc.pass_after_commit(61min);
   EXPECT_EQ(asked, 1u) << "the second question ends at the claim";

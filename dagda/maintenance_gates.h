@@ -21,11 +21,10 @@ namespace dagda {
 // garbage is marked only once metadata has converged (`garbage_due = !busy &&
 // !metadata_dirty`, :575), and the sweep waits out a quiet window, `foreground_quiet`
 // long, that any node event, any move of a space's committed generation (:347-362) and
-// the pass that rebuilt the inventory (:649-652: "never consumed destructively in the
-// pass that built it") start again. The window puts a sweep off and never cancels it: one
-// refused for `longest_hold` is due at the next pass, and stays due until one has run. The
-// pass that built the inventory is never that pass. Owned by the maintenance thread; not
-// thread-safe.
+// the pass that rebuilt the inventory (:649-652) start again: that pass takes away only what
+// the inventory before it agrees on, and the rest needs one more. The window puts a sweep off and never cancels it: one
+// refused for `longest_hold` is due at the next pass, and stays due until one has run.
+// Owned by the maintenance thread; not thread-safe.
 class DAGDA_EXPORT MaintenanceGates {
  public:
   // The windows a sweep may be put off by when no longest hold is given.
@@ -44,7 +43,7 @@ class DAGDA_EXPORT MaintenanceGates {
     _generations = generations;
   }
 
-  // The pass rebuilt the inventory: it is not swept until the window has passed.
+  // The pass rebuilt the inventory: the next sweep waits until the window has passed.
   void rebuilt_inventory(dannan::contract::TimePoint now) {
     _quiet_until = now + _quiet;
     _built_at = now;

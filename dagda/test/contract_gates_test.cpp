@@ -244,5 +244,25 @@ TEST(ContractGates, EachShutGateNamesTheFirstConditionThatFailed) {
   EXPECT_EQ(control_gate(shut, &current).reason, "foreground busy");
 }
 
+// The maintainer, 2026-12-26, "Two lists agree": a pass that built its inventory may take away what an earlier complete one
+// agrees on. The flag lifts that refusal and no other, and says nothing of a pass that built none.
+TEST(ContractGates, AnEarlierInventoryOpensTheGatesOfThePassThatBuiltOneAndLiftsNothingElse) {
+  over_every_pass([](const Reference& r, PassFacts facts, const InventoryHorizon* inventory) {
+    auto as_if_not_rebuilt = facts;
+    as_if_not_rebuilt.rebuilt_inventory = false;
+    facts.earlier_inventory = true;
+    for (const auto gate : {tombstone_gate, control_gate, data_gate}) {
+      const auto verdict = gate(facts, inventory), other = gate(as_if_not_rebuilt, inventory);
+      EXPECT_EQ(verdict.permitted, other.permitted);
+      EXPECT_EQ(verdict.reason, other.reason);
+      EXPECT_NE(verdict.conditions.find(flag("rebuilt", r.rebuilt)), std::string::npos);
+    }
+    facts.held_back_inventory = true;
+    EXPECT_FALSE(tombstone_gate(facts, inventory).permitted);
+    EXPECT_FALSE(control_gate(facts, inventory).permitted);
+    EXPECT_FALSE(data_gate(facts, inventory).permitted);
+  });
+}
+
 }  // namespace
 }  // namespace dagda::contract

@@ -20,6 +20,9 @@ bool generation_current(const PassFacts& facts, const InventoryHorizon* inventor
   return (inventory ? inventory->generation() : 0) >= facts.known_generation;
 }
 
+// Built in this pass, and no earlier inventory to agree with it.
+bool nothing_to_agree_with(const PassFacts& facts) { return facts.rebuilt_inventory && !facts.earlier_inventory; }
+
 std::string not_due_reason(const PassFacts& facts) {
   return facts.busy ? "foreground busy" : facts.gc_waiting_for_event ? "complete; waiting for an event" : "quiet window";
 }
@@ -30,7 +33,7 @@ GateVerdict tombstone_gate(const PassFacts& facts, const InventoryHorizon* inven
   GateVerdict verdict;
   if (!facts.garbage_due)
     verdict.reason = "not due";
-  else if (facts.rebuilt_inventory)
+  else if (nothing_to_agree_with(facts))
     verdict.reason = "inventory rebuilt this pass";
   else if (facts.held_back_inventory)
     verdict.reason = "inventory behind, its rebuild held back";
@@ -46,7 +49,7 @@ GateVerdict control_gate(const PassFacts& facts, const InventoryHorizon* invento
   GateVerdict verdict;
   if (!facts.gc_due)
     verdict.reason = not_due_reason(facts);
-  else if (facts.rebuilt_inventory)
+  else if (nothing_to_agree_with(facts))
     verdict.reason = "inventory rebuilt this pass";
   else if (facts.held_back_inventory)
     verdict.reason = "inventory behind, its rebuild held back";
@@ -69,7 +72,7 @@ GateVerdict data_gate(const PassFacts& facts, const InventoryHorizon* inventory)
   GateVerdict verdict;
   if (!facts.gc_due)
     verdict.reason = not_due_reason(facts);
-  else if (facts.rebuilt_inventory)
+  else if (nothing_to_agree_with(facts))
     verdict.reason = "inventory rebuilt this pass";
   else if (facts.held_back_inventory)
     verdict.reason = "inventory behind, its rebuild held back";
