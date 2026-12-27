@@ -183,7 +183,14 @@ collected as usual (condition 3). Whether to offer this at all is question 1.
     a copy made by repair, the ledger's compaction and a record's rewrite each leave the shadow of an
     object with a standing named claim, and the object.
 
-## Verified in the code, and still to verify
+18. Repair's drop of a surplus copy: a claim made between its read of the claims and its removal keeps
+    the copy. Forced in the wait for device admission.
+19. A put over a loose copy that cannot be read back, on a store with no room: the put is refused and
+    the old file is still there.
+20. A claim or release that would take a record past what a read accepts is refused by name before the
+    journal is written; the ledger opens after a checkpoint.
+
+## Verified in the code
 
 Verified: an origin is 16 bytes; the released release rule never takes an add from an origin the
 clock does not list; a record keeps one sequence per origin and is at most 16 KiB.
@@ -194,12 +201,8 @@ the old ledger's record. A released build refuses both (an unknown operation at 
 bytes in a record). So both move: the named ledgers get their own journal, and the put-again time
 its own record there. The old journal and records then hold only the three released operations.
 
-To verify before the tests are written:
-
-- that a released build ignores files it does not know under the ledger's directory (test 1 decides);
-- what a released build does with a head record that carries `closed_puts` and the declaration:
-  refuse the space or ignore the fields. Either is safe (it can release no shadow, and after test 9
-  everything named has one); which it is decides what an operator sees;
+Both items once "to verify" are settled by the audits below (condition 3): unknown files under the
+ledger's directory are ignored, and a head record with fields the build does not know is an error.
 
 ## Questions for the coordinator's batch
 
@@ -265,3 +268,60 @@ released tree by the run script, opens the directory an environment variable nam
 
 Its answers to the questions: (1) the way back is offered; the preserved copy holds its own claims
 and ends by itself after the grace, and a revert after that is refused by name. (2) Accepted.
+
+## Condition 2: every removal path of 0.7.0 and 0.8.6 (read 2026-12-27)
+
+Two read-only audits of the trees at the tags. Checked again by hand: the ledger's rules and the
+journal's truncation in 0.7.0, repair's drop in both, the loose replace in 0.8.6. The other rows are
+the audits' reading; test 1 is the proof. "Shadow" = can it release a shadow; "object" = can it
+delete an object a shadow holds. The two releases agree except where said.
+
+| Path | Where | Shadow | Object |
+|---|---|---|---|
+| The collector's release | `retention.cpp` 170-198, 401-434 | only if the release's clock lists its origin; the host's provider's clock passes unfiltered | - |
+| Prune of a record | `retention.cpp` 200-210 | no: a record with any add stays | - |
+| Checkpoint, compaction, record rewrite | `retention.cpp` 212-220 | no: no entry is filtered | - |
+| The instant delete, local or a peer's | `store/remove.cpp`, `storage_server.cpp` 451-468 | only if the caller's clock lists its origin; never built from the claims, never checked | kept while any add stands |
+| Author drop, member retired | none exists: an origin is never compared with a member or an author | no | - |
+| The sweeps, DATA and CONTROL | `collector.cpp`, `storage_pool.cpp` gc_step | - | no: any claim, under the object's lock |
+| `delete_object`, `erase_all` | `storage_server.cpp` 378-393 | - | no: refused, "claimed" |
+| Repair's drop of a surplus copy | `distributed_store.cpp` 3670-3678 (0.8.6: 3872-3880) | - | **a race: below** |
+| A copy that fails its check, on read or scrub | `storage_pool.cpp` | - | goes with no claim asked; it was unreadable |
+| A loose copy that cannot be read back, on a put | `local_store.cpp` 1034-1076 | - | **goes before the room check: below** |
+| Torn pack tail, empty loose file, cache, rebalance, pack compaction | `local_store.cpp`, `persistent_cache.cpp` | - | no whole copy of the store's own is lost |
+| A torn or unreadable frame in `claims.log` | `sealed_journal.cpp` 135-181 | **every later frame is cut off** | - |
+
+What follows from it:
+
+1. **The shadow holds in both releases** on two conditions: no clock lists its origin (condition 1's
+   design), and its frames are ones the old build can open. So 0.9.0 writes shadows with the same key,
+   label, operations and frame limit as before, and nothing else ever goes into `claims.log`.
+2. **Where the instant delete's clock comes from: the host's call, or a peer's message.** Dagda never
+   builds it. But the answer "kept by claim" lists each remaining origin and sequence: a host on an old
+   build could copy the shadow from it into its next call. To ask of each host; none is known to.
+3. **Names 0.9.0 may not use under `retention/`:** `claims.current`, `claims.meta`, `checkpoints/`
+   (deleted at every checkpoint). Any other name is ignored, neither read nor removed.
+4. **Repair's drop is a fault in our own line too** (`distributed_store.cpp:5010` today): it reads the
+   claims, waits for device admission, then removes, with no lock and no mark, so a claim made during
+   that wait is lost sight of. It drops only where every kept owner is counted as holding a copy, so
+   it is not the last copy going; but it breaks "no claimed object is removed". Test 18, red first,
+   then removal under the object's lock with the claims asked again. A released build keeps the race:
+   it cannot be mended there, and it is the released rule for claims made while that build runs.
+5. **The loose replace:** any failure to read the old copy back, a device error too, removes it, and
+   the put may then be refused for room. The caller holds the bytes and is told no. Test 19: the old
+   copy goes only once the new one is written.
+6. **The record's limit:** neither release checks 16 KiB when it adds or releases, only when it reads
+   back after a checkpoint, and then the whole leaf is unreadable. An entry is 24 bytes, so about 682
+   entries. The shadow adds one. A release adds one per origin its clock lists. Not caused by the
+   shadow, but growth under a hard limit: Test 20, refused by name before the journal is written.
+
+**Condition 3, for the upgrade guide.** A head record has no version field: fields a build does not
+know are an error, never ignored. A new record in a space's sealed checkpoint **refuses the whole node,
+naming the space**, not the space alone, unless a valid cache seed lets it recover (the files are set
+aside). In the head journal it is worse: the journal is cut at that record, the tail set aside, and the
+space opens at its **older head**. So an older build over a 0.9.0 state does not meet "refuse by name and
+still serve the rest", and could serve and extend an old head. No claimed object is freed either way.
+**Open, for the coordinator:** what 0.9.0 writes that an older build must read. Recommendation: keep
+the head record in the released form and put `closed_puts` and the declaration in a file of the
+space's own, bound to the head it speaks of; missing or for another head, it reads as "not known", which
+only holds removal back. Then an older build opens every space at its true head. To design and test.
