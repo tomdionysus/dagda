@@ -338,6 +338,9 @@ class DAGDA_EXPORT Replica {
     uint64_t accepted = 0;
     // Earlier ids of this node, newest first.
     std::vector<NodeId> past;
+    // The last put number that may have been given under `id`, and those of `past` that gave any.
+    uint64_t put_end = 0;
+    std::set<NodeId> past_putters;
   };
   // Declared first in a function that may change the head set, so the revision
   // moves once the change is in place and any lock released.
@@ -410,6 +413,8 @@ class DAGDA_EXPORT Replica {
   void recover_from_seed(const Record& seed, const std::string& reason) DANNAN_REQUIRES(_mutex);
   void load_author_locked(const NodeId& node, const HeadClock& head_clock) DANNAN_REQUIRES(_mutex);
   void persist_author_locked() DANNAN_REQUIRES(_mutex);
+  // Reads the author's record where there is one that can be read; false otherwise, and none is made.
+  bool read_author_locked() DANNAN_REQUIRES(_mutex);
   void take_author_locked(const NodeId& next) DANNAN_REQUIRES(_mutex);
   void rotate_author_locked(std::string_view why) DANNAN_REQUIRES(_mutex);
   // The constructor's look at whether this directory is a copy put back, before anything else in it.
@@ -497,6 +502,8 @@ class DAGDA_EXPORT Replica {
   std::optional<HistoryEntry> _pending_history DANNAN_GUARDED_BY(_mutex);
   bool _author_loaded DANNAN_GUARDED_BY(_mutex) = false;
   Author _author DANNAN_GUARDED_BY(_mutex);
+  // Shared with each number given: a hold may outlive this. Its lock nests inside _mutex.
+  const std::shared_ptr<PutNumbers> _puts = std::make_shared<PutNumbers>();
   size_t _journal_records DANNAN_GUARDED_BY(_mutex) = 0;
   uint64_t _journal_bytes DANNAN_GUARDED_BY(_mutex) = 0;
   size_t _history_records DANNAN_GUARDED_BY(_mutex) = 0;

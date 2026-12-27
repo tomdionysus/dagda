@@ -48,6 +48,8 @@ class DAGDA_EXPORT PutNumbers {
   void close(const PutNumber& put) noexcept DANNAN_EXCLUDES(_mutex);
   /// `author` gives no more: once its last open number closes, every put of it is closed.
   void leave(const NodeId& author) DANNAN_EXCLUDES(_mutex);
+  /// Drops what is known of `author`, one left, as soon as none of its numbers is open.
+  void forget(const NodeId& author) DANNAN_EXCLUDES(_mutex);
   /// Per author that gave any, the highest number at or below which every one is closed; `besides` is
   /// taken as closed. An author whose first number is still open has no entry.
   HeadClock closed(const std::optional<PutNumber>& besides = {}) const DANNAN_EXCLUDES(_mutex);
@@ -56,6 +58,7 @@ class DAGDA_EXPORT PutNumbers {
   struct Author {
     uint64_t given = 0;
     bool left = false;
+    bool forgotten = false;
     std::set<uint64_t> open;
   };
   mutable dannan::contract::Mutex _mutex;

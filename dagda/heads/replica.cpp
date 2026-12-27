@@ -215,7 +215,16 @@ std::optional<NodeId> Replica::recorded_author_locked() {
 
 void Replica::take_author_locked(const NodeId& next) {
   _author.past.insert(_author.past.begin(), _author.id);
-  if (_author.past.size() > 64) _author.past.resize(64);
+  if (_author.put_end != 0) {
+    _author.past_putters.insert(_author.id);
+    _puts->leave(_author.id);
+    _author.put_end = 0;
+  }
+  while (_author.past.size() > 64) {
+    _author.past_putters.erase(_author.past.back());
+    _puts->forget(_author.past.back());
+    _author.past.pop_back();
+  }
   _author.id = next;
   _author.reserved = 0;
   _author.accepted = 0;
@@ -461,7 +470,20 @@ void Replica::load_author_locked(const NodeId& node, const HeadClock& head_clock
       const auto past = plain.u32();
       if (past > 64) throw std::runtime_error("too many past author ids");
       for (uint32_t i = 0; i < past; ++i) _author.past.push_back(NodeId{plain.fixed<16>()});
+      // Nothing more in a record written before puts had numbers.
+      if (plain.remaining() > 0) {
+        _author.put_end = plain.u64();
+        const auto putters = plain.u32();
+        if (putters > past) throw std::runtime_error("more past authors that put than past authors");
+        for (uint32_t i = 0; i < putters; ++i) _author.past_putters.insert(NodeId{plain.fixed<16>()});
+      }
       plain.finish();
+      // No hold outlives a restart: what may have been given is closed, and an author left gives no more.
+      _puts->resume(_author.id, _author.put_end);
+      for (const auto& id : _author.past_putters) {
+        _puts->resume(id, 1);
+        _puts->leave(id);
+      }
     } catch (const std::exception& error) {
       throw std::runtime_error("metadata author file " + _author_path.string() + ": " + error.what());
     }
@@ -488,6 +510,12 @@ void Replica::persist_author_locked() {
   plain.u64(_author.accepted);
   plain.u32(static_cast<uint32_t>(_author.past.size()));
   for (const auto& id : _author.past) plain.fixed(id.bytes);
+  // An author file with no put number in it keeps the bytes it had before there were any.
+  if (_author.put_end != 0 || !_author.past_putters.empty()) {
+    plain.u64(_author.put_end);
+    plain.u32(static_cast<uint32_t>(_author.past_putters.size()));
+    for (const auto& id : _author.past_putters) plain.fixed(id.bytes);
+  }
   replace_file(_author_path, seal_file(*_local_key, _magics.author, _author_aad, plain.data()));
 }
 
@@ -523,13 +551,70 @@ Dot Replica::reserve_mutation_dot(const NodeId& node, const HeadClock& head_cloc
   return {_author.id, _author.reserved};
 }
 
-std::unique_ptr<OpenPut> Replica::open_put(const NodeId&, const HeadClock&, const HeadClock&) {
-  return std::make_unique<OpenPut>(std::make_shared<PutNumbers>(), PutNumber{});
+std::unique_ptr<OpenPut> Replica::open_put(const NodeId& node, const HeadClock& standing, const HeadClock& closed) {
+  Lock lock(_mutex);
+  load_author_locked(node, standing);
+  const auto shown = [&](const HeadClock& in) DANNAN_REQUIRES(_mutex) {
+    const auto found = in.find(_author.id);
+    return found == in.end() ? uint64_t{0} : found->second;
+  };
+  const bool marked = std::filesystem::exists(_author_chain_broken_path);
+  if (marked) {
+    rotate_author_locked("the head set was replaced");
+  } else if (_own_files.looks() && (shown(standing) > _author.reserved || shown(closed) > _author.put_end)) {
+    leave_restored_author_locked();
+  } else if (shown(closed) == PutNumbers::every) {
+    rotate_author_locked("a head shows that it was left");
+  }
+
+  const auto last = std::max(_puts->given(_author.id), shown(closed));
+  if (last >= PutNumbers::every - put_numbers_block) throw std::runtime_error("metadata put numbers exhausted");
+  const PutNumber put{_author.id, last + 1};
+  if (put.number > _author.put_end) {
+    const auto before = std::exchange(_author.put_end, last + put_numbers_block);
+    try {
+      persist_author_locked();
+    } catch (...) {
+      _author.put_end = before;
+      throw;
+    }
+  }
+  if (marked) {
+    std::error_code ignored;
+    std::filesystem::remove(_author_chain_broken_path, ignored);
+  }
+  auto out = std::make_unique<OpenPut>(_puts, put);
+  _puts->open(put);
+  return out;
 }
 
-HeadClock Replica::own_closed_puts() { return {}; }
+bool Replica::read_author_locked() {
+  if (_author_loaded) return true;
+  if (!std::filesystem::exists(_author_path)) return false;
+  try {
+    load_author_locked({}, {});
+  } catch (const std::exception&) {
+    return false;  // The first mutation or put reports it.
+  }
+  return true;
+}
 
-HeadClock Replica::closed_puts_after(const HeadClock& parent, const HeadClock&, const std::optional<PutNumber>&) { return parent; }
+HeadClock Replica::own_closed_puts() {
+  Lock lock(_mutex);
+  return read_author_locked() ? _puts->closed() : HeadClock{};
+}
+
+HeadClock Replica::closed_puts_after(const HeadClock& parent, const HeadClock& clock, const std::optional<PutNumber>& closing) {
+  Lock lock(_mutex);
+  auto out = parent;
+  if (!read_author_locked()) return out;
+  for (const auto& [author, upto] : _puts->closed(closing)) {
+    if (!clock.contains(author)) continue;
+    auto& entry = out[author];
+    entry = std::max(entry, upto);
+  }
+  return out;
+}
 
 bool Replica::leave_node_author(const NodeId& node) {
   Lock lock(_mutex);
