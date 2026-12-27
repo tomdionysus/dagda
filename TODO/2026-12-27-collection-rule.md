@@ -66,12 +66,19 @@ one extra guard only: sooner also needs every member to have answered that nothi
 and when; it has no guards of its own.
 
 **Tombstones** are not objects, and guard 2 does not fit them. A retirement goes only by comparing at the moment of erasing: the key
-still holds this very retirement, past its grace, else it stays. That makes a late write safe with no list and no node-wide guard. Not yet
-checked: whether the store's own spaces ever hand the collector a tombstone, and whether the erase compares today.
+still holds this very retirement, past its grace, else it stays. That makes a late write safe with no list and no node-wide guard. Read
+2026-12-27: Dagda's own spaces never hand the collector a retirement and ignore what it decides, so this concerns only a host that registers its own
+provider. The collector gives that host the id, the stamp and the token, and does not compare; the contract does not ask the host to. So the compare must
+be written into `collect_garbage`'s contract, and a host that erases by key alone is told. Until then the late-write race is the host's.
 
 **An absent member.** The grace way asks no member, so an absence does not stop it. The sooner way waits for as long as one member neither answers nor
-is retired. Nothing today names that member. Wanted: a figure giving the space, the member, since when, and the bytes waiting. Not yet checked: whether
-a claim whose author nobody present can prove is ever released.
+is retired. Nothing today names that member. Wanted: a figure giving the space, the member, since when, and the bytes waiting. 
+
+**A claim nobody can end (read 2026-12-27).** All of the above frees only what has no claim. A claim is released by a clock, and an author not proven to be a
+space's own, one listed by a space elsewhere, and every node id get clock zero. So on a node that releases by its own spaces, a claim under such an author is
+never released there by the collector, and its object never goes, 30 days or not. That is safe and it is a leak. The cure is already chosen and not built on this
+line: the claim names its space and the holder asks (`2026-12-21-collection-liveness.md`, "Chosen"; layout v20, step 6). This rule does not replace it, and the
+fault is not closed until both are in. Test L6: an orphan claimed under an unproven author goes once its space has answered.
 
 ## Forced tests, each red first
 
