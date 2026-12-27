@@ -6,7 +6,10 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 20:36Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 20:41Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+
+**THE COLLECTION RULE IS REOPENED (the maintainer, 2026-12-27, about 20:50Z, by the question tool here).** On the state's v20 marker the coordinator relayed their word: "FFS. Old data needs to work and be safe. New data needs to be safe. Get Dagda to rethink and sort it out." Asked how wide the rethink goes, they chose "The whole collection rule" (over the marker alone, or stage 2's claims too), and "Tidy up first, then start".
+So: **no code of stage 3, and no further code of stage 2, until a design note is agreed.** The note goes to the coordinator first; questions go to it, in batches. What is written and running (the table below) carries on to its counts, as evidence of what exists; none of it is settled design any more. The conditions the new design must meet are under "Decisions", first entry.
 
 **The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
 never GitHub; apart from them the two are equal, the forge's `github-pull/1` and `/2` having been deleted on the maintainer's word (16:57Z). Ordinary pushes go to both, never forced. Kept on the old history on purpose:
@@ -29,15 +32,15 @@ The holder's question is written (red `338491d4`, `b1d2ea12`; code `b8c8fe0c`), 
 | `runheld.sh` (trees `1955f3f8` and `772f2f98`) | what is put under a writer's hold is claimed for it everywhere it is counted | `held.exit`: redheld 1 (7 of 7 of `NodeHeldPuts` without the threads case); redthreads 1 (`SeveralThreadsAddToOneHold` alone: a race, it may crash); greenheld 0 (8, and `ContextAfterStop.*`); suite 0 |
 | `runclosed.sh` (trees `b1d2ea12` and `b8c8fe0c`) | which puts a holder may take as closed | `closedq.exit`: redclosedq 1 (9 of 9 of `NodeClosedPuts`); greenclosedq 0 (9, and the messages' cases); suite 0 |
 | `runmark.sh` (trees `94a921e4` and `445882b4`) | the state's marker: v20 before a claim names its space | `mark.exit`: redmark 1 (8 of 8); greenmark 0 |
-| `runnamed.sh` (trees `df832a1c` and `07fe0ff2`) | a claim that names its space counts wherever claims are asked | `named.exit`: rednamed 1 (5 of 5); greennamed 0; suite 0: the whole suite, all targets, once and at the tip |
+| `runnamed.sh` (trees `df832a1c` and the tip, both with the tip's declared-spaces cases) | a claim that names its space counts wherever claims are asked | `named.exit`: rednamed 1 (6 of 6); greennamed 0; suite 0: the whole suite, all targets, once and at the tip |
 
 `runput2.sh` ended at 20:17Z: every named step as designed (`COMPLETED.md`); `runwire.sh` runs since. **Its head suites have 10 failures, all `NodeDeclaredSpaces.Sooner*`: the cause is found on reading, in the tests and not in Dagda, and mended (`07fe0ff2`, not compiled).**
 The spaces' CONTROL epoch stands one `retry_window` of the passes' own (steady) time, and a removal needs a later epoch than the first sighting. These cases set a window of 5 minutes and stepped the wall alone, so the epoch never moved; every other case of the file has a window of 0. They now step both clocks (`MaintenanceOptions::time`). Behind it stood a second fault: `SoonerWhatWasPutAgainOnOneMemberStaysOnBoth` put straight into the local store, which records no put again; it now makes the host's own call.
 Proof still owed: the 10 green in `runnamed.sh`'s suite. The trees shipped for `runnamed.sh` (green) and `run7g.sh` (red7g5, red7g6, green7g) carry the mend; the suites of the scripts between them do not, and will show the same 10.
-**The named-claims fault is mended in code** (red `df832a1c`, code `1620d677`; not compiled, `runnamed.sh`): `unkept_here` and `remove_here` could let go of an object kept only by a claim that names its space; three more never freed what such claims had released. New question `ClaimStore::released`. In the CONTROL checks the claims are read before the put-again time, so a put that claims in between is seen by its time. A node's own sooner case with named claims is not written yet.
+**The named-claims fault is mended in code** (red `df832a1c`, code `1620d677`; not compiled, `runnamed.sh`): `unkept_here` and `remove_here` could let go of an object kept only by a claim that names its space; three more never freed what such claims had released. New question `ClaimStore::released`. In the CONTROL checks the claims are read before the put-again time, so a put that claims in between is seen by its time. The node's own case is `NodeDeclaredSpaces.SoonerAClaimThatNamesItsSpaceOnOneMemberKeepsItOnBoth`, in the same run.
 - Left, not a removal, for stage 3: the claims reply and repair's use of it (store/storage_server.cpp, store/distributed_store.cpp) carry plain claims only, so a copy repair makes has no named claim. The inventory keeps it once a head names it.
 No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are `990be292`, `989c6b5e`, `4ed8423d` and in every shipped tree.
-**Next, in order:** (0) a node's sooner case with a claim that names its space; (1) stage 3, the rule: its tests first; the state's v20 marker is written (red `94a921e4`, code `30a00a01`), never compiled, its run last in the table; (2) the runs' counts to `COMPLETED.md` and the coordinator. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
+**Next, in order:** (0) the design note of the reopened collection rule (see the top), to the coordinator, before any code; (1) only once it is agreed: stage 3, the rule, its tests first; the state's v20 marker is written (red `94a921e4`, code `30a00a01`), never compiled, its run last in the table; (2) the runs' counts to `COMPLETED.md` and the coordinator. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
 
 **The class placement run has ended** (counts in `COMPLETED.md`); three of its 1043 suite cases failed. `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is a known red. Two are to be looked at:
 `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s; an object dropped stays on `a`; likely the same fault, not shown) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
@@ -50,8 +53,8 @@ an error with since-when, as for a disk that left.
 Both designs are at the end of `TODO/2026-12-27-collection-rule.md`: "Stage 1, as designed" and "Stage 2, as designed".
 **A fault found on reading, in step 7's declaration:** `TreeShape`'s `first_unsaid` gave a leaf record to the shape reader from its key, so the key was read as the value: a declaration would be refused, or
 name the wrong key. Mended in `53f51fd9` (feature/space-references), not compiled. `HeadsDeclaration.*` forces it. Every queued tree on build-host-3 from run7c on
-has the mend; run7b keeps one without it, so **run7b ends "red7b 1; green7b 1; mended7b 0;"**: its green step is this fault's red. run5cd and run7a predate the function.
-**Step 7's runs moved to build-host-2, two cores:** run7a is green (`COMPLETED.md`). `/root/dagda-base` there is a full copy of build-host-3's, the binary equal by checksum, compiler, libraries and Dannan prefix the same; run7b runs there since 19:04Z, then run7c to run7g and run5cd in the same tree. It has no `ccache`: `/root/dagda-base/bin` holds a pass-through one and goes first on `PATH`. Every remaining script now names Macha's fixtures. run7h is not run.
+has the mend; run7b keeps one without it, and run7b ended so (`COMPLETED.md`): its green step was this fault's red. run5cd and run7a predate the function.
+**Step 7's runs moved to build-host-2, two cores:** run7a is green (`COMPLETED.md`). `/root/dagda-base` there is a full copy of build-host-3's, the binary equal by checksum, compiler, libraries and Dannan prefix the same; run7b ended there at 20:37Z as designed (`COMPLETED.md`); run7c waits in the queue for two cores, then run7d to run7g and run5cd in the same tree. It has no `ccache`: `/root/dagda-base/bin` holds a pass-through one and goes first on `PATH`. Every remaining script now names Macha's fixtures. run7h is not run.
 **The push of 02:26Z is done** (Decisions). Six branches never go to GitHub.
 Dannan's `no_space_named` is on its develop, `130851d2`, last of cluster::Reason.
 
@@ -92,7 +95,7 @@ no longer usable here and no newer than the committed one; six answers carry it 
 **Next:** `run7g.sh` (made, with its whole-tree tars, on build-host-3; needs `run7f.exit`; its header holds the counts expected of six red sets and the green) for all of (c); then (d) and test 12.
 **(c)'s docs are done:** `2cc613c6f` on feature/space-references folds the changelog's 0.10.0 section into 0.9.0 and mends upgrade.md, restore.md, objects.md and CONTRIBUTING.md.
 **For step 6 (layout v20):** `dagda/node.cpp`'s startup WARN and two expectations in `node_seams_test.cpp` still say "0.10.0"; change them there, with the changelog's and upgrade.md's v19 lines.
-**build-host-2's order, one claim of 2 cores each:** run7b, run7c, run7d, run7e, run7f, run7g, run5cd (which must bring its own CMake lists).
+**build-host-2's order, one claim of 2 cores each:** run7c, run7d, run7e, run7f, run7g, run5cd (which must bring its own CMake lists).
 **Every public call bounded by its caller: a breach, in current work** (the maintainer through LDC, 2026-12-26: "That shouldn't be possible at all. All calls are bounded as per
 the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts the mend. On feature/bounded-calls, red then code:
 - A queued call is answered at its deadline, or by the stop, by whoever takes it out of the queue: `d7e036f90`, `8c111c484`, then `9c33791ed` (`633fc2745` mends my own fault in it, an
@@ -1886,6 +1889,17 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+### The collection rule is reopened; what the new design must meet (the maintainer, 2026-12-27)
+
+Rejected by the maintainer: holding all removal after a found-over until the operator says the cluster is not going back, and any way back whose safety rests on the operator's timing. Their word, relayed: "Old data needs to work and be safe. New data needs to be safe." Their own answer here on the width: "The whole collection rule".
+The coordinator's four conditions, which stand on whatever replaces the design:
+1. Old data: everything written before 0.9.0 opens and is served by 0.9.0 unchanged, and nothing in it can be freed while a head names it.
+2. New data: no build, older or newer, can ever free an object a claim holds. An older build that opens a 0.9.0 state either refuses by name before it does anything, or sees every claim that holds an object; it never reads a named claim as no claim.
+3. The store shrinks in ordinary running after the move. No hold that waits on an operator's word.
+4. Going back, if offered at all, is safe by construction (for example `dagda-migrate --reverse` turning named claims into claims the old layout keeps), never by the operator's timing.
+Directions the coordinator named to weigh: each named claim also written in a form older releases already honour (an older build then keeps more than needed, never less); or the marker moving at first open with a `--reverse` that converts.
+Why: the earlier decision ("The state's marker", `TODO/2026-12-27-collection-rule.md`) made new data safe from an older build only by refusal, and made going back safe only by an operator's promise. That entry and "holding removal after a found-over" in step 11 are superseded; the text stays until the note replaces it.
 
 ### What an instant delete says of a claim that names its space (Dagda, 2026-12-27)
 

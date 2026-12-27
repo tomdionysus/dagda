@@ -9,6 +9,12 @@ shipped and the gate counts.
 One atomic push, 16:34:48Z to 16:35:01Z, each ref leased on the forge's own value, on the maintainer's yes for this push: 188 forced (175 branches, 13 tags), 19 already equal, none new, none deleted. Read back: every ref as sent, and
 all 226 GitHub entries (peeled tags counted) equal. No target reaches a commit from before the rewrite; every value replaced is in the backup. The mirror's pack went from 56.6 MB to 9.68 MiB.
 
+## Step 7: the space declaration, with the forced case of the unsaid value (run7b, 2026-12-27, build-host-2)
+
+Macha's fixtures named, nothing skipped. Red (tests, no code): 9 ran, 9 failed. Green without the mend of `53f51fd9`: 793 ran, 790 passed, 3 failed
+(`HeadsDeclaration.IsRefusedNamingTheFirstKeyWhoseValueCannotSayAll`, `.NoSpaceIsFoundedDeclaredWithoutItOrWithAValueThatCannotSayAll`, `.OnceOnACommitWritesNoValueThatCannotSayAll`): the fault's own red.
+With the mend: 793 ran, 793 passed. Reported to the coordinator.
+
 ## Collection rule, stage 2: put numbers and the commit that closes them (runput2.sh, 2026-12-27, build-host-4)
 
 Red, each as designed: put numbers 13 of 13 failed; the commit's closing 3 of 5; the hold 1 of 3; the shared hold 1 of 3; `--reverse` 2 of 2. Green: 21 of 21, and the way back 2 of 2.
