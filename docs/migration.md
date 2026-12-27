@@ -272,10 +272,12 @@ is on its way back: the store and a forward run refuse it, since part of it is
 each layout, and running `--reverse` again finishes it. Only Macha's domain goes back. Objects and markers come
 back byte for byte as Macha wrote them; a ledger holds what it held, sealed under
 a fresh nonce. What Dagda wrote while the node ran v19 goes back with the rest,
-but for two things layout v18 has no place for: a claim that names its space,
-standing or released and remembered, and the time an object was put again. Macha
+but for three things layout v18 has no place for: a claim that names its space,
+standing or released and remembered; the time an object was put again; and put
+numbers, those this node gave and those a head says are closed. Macha
 would not see the first, and would collect what it keeps; for the second it would
-not open the ledger. A state that holds either is refused by name before the
+not open the ledger, nor for the third the author file or the head. A state that
+holds any of them is refused by name before the
 first write, and goes back only as the copy made before it moved forward.
 
 ## The metadata
