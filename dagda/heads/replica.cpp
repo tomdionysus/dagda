@@ -523,6 +523,14 @@ Dot Replica::reserve_mutation_dot(const NodeId& node, const HeadClock& head_cloc
   return {_author.id, _author.reserved};
 }
 
+std::unique_ptr<OpenPut> Replica::open_put(const NodeId&, const HeadClock&, const HeadClock&) {
+  return std::make_unique<OpenPut>(std::make_shared<PutNumbers>(), PutNumber{});
+}
+
+HeadClock Replica::own_closed_puts() { return {}; }
+
+HeadClock Replica::closed_puts_after(const HeadClock& parent, const HeadClock&, const std::optional<PutNumber>&) { return parent; }
+
 bool Replica::leave_node_author(const NodeId& node) {
   Lock lock(_mutex);
   if (_author_loaded || !std::filesystem::exists(_author_path)) return false;

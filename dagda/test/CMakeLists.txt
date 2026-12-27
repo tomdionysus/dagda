@@ -40,6 +40,7 @@ add_executable(dagda_tests
   heads_cost_test.cpp
   heads_record_test.cpp
   heads_register_map_test.cpp
+  heads_put_numbers_test.cpp
   heads_replica_bytes_test.cpp
   heads_replica_test.cpp
   heads_retirement_test.cpp

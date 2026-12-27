@@ -37,6 +37,7 @@ add_library(dagda SHARED
   heads/node_pack.cpp
   heads/offline_restamp.cpp
   heads/own_files.cpp
+  heads/put_numbers.cpp
   heads/retirement.cpp
   heads/sealed_file.cpp
   heads/space.cpp

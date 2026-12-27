@@ -25,6 +25,7 @@
 #include "dagda/export.h"
 #include "dagda/heads/codec.h"
 #include "dagda/heads/own_files.h"
+#include "dagda/heads/put_numbers.h"
 #include "dagda/heads/record.h"
 #include "dagda/heads/sealed_file.h"
 #include "dagda/heads/tree.h"
@@ -171,6 +172,19 @@ class DAGDA_EXPORT Replica {
   // A commit carrying this dot was accepted here. Memory only until the next
   // reservation (R9).
   void note_author_accepted(const Dot& dot) DANNAN_EXCLUDES(_mutex);
+  // How many put numbers one write of the author's file reserves; a restart leaves out what is left of them.
+  static constexpr uint64_t put_numbers_block = 1024;
+  // The number one hold's puts are claimed under, open until the answer goes; never given again, after a
+  // restart either. `standing` and `closed` are the clock and the closed puts of the head that stands now:
+  // the number is above what `closed` shows, and an author either shows to be a restored store's is left
+  // first. A head that lacks an accepted mutation leaves the author to the next mutation: these numbers are
+  // the file's, and no head's. Waits as reserve_mutation_dot, once in a block.
+  std::unique_ptr<OpenPut> open_put(const NodeId& node, const HeadClock& standing, const HeadClock& closed) DANNAN_EXCLUDES(_mutex);
+  // What this node's authors have closed, as a holder that asks is told: read it before the head.
+  HeadClock own_closed_puts() DANNAN_EXCLUDES(_mutex);
+  // The closed puts of a record made here: `parent`'s, raised to what this node's authors have closed, for
+  // those `clock` lists. `closing` is the number of the hold this commit alone has.
+  HeadClock closed_puts_after(const HeadClock& parent, const HeadClock& clock, const std::optional<PutNumber>& closing) DANNAN_EXCLUDES(_mutex);
   // Where this node still authors under a node id, as every space with no author record did
   // up to 0.5.0, it takes an author of its own, the node id kept among the past ones; true when
   // it did. That id is every such space's, so no clock can tell their claims apart. The id may be
