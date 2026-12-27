@@ -96,6 +96,9 @@ its last share goes, this node keeps all that head names and every id added with
 object; an id `add()` returns was already going, so put or fetch that object again without asking whether it is here. A
 hold is refused once that head stands here no longer: read again. Give the hold to `mutate` or `mutate_delta` as the
 last argument, and the commit keeps a share until it has landed or can no longer land, even after its caller's deadline.
+Everything put under one hold carries one number of this node's, `number()`, given at the first put. It closes when the
+last share goes, and the space's next head made here says so. A caller that puts nothing after its commit should move its only share into the
+call: that commit's own head then says the number closed.
 A hold is in this node's memory only: other nodes are not told of it, and a restart ends it. Let it go when the operation ends,
 because what it holds is not collected here meanwhile.
 

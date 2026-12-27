@@ -204,7 +204,9 @@ Added:
   the head `view` is of names, and every id added to it (`heads::OperationHold`), until its last share goes; it is
   refused, "read again", once that head stands here no longer. Given to `mutate` or `mutate_delta` as the new last
   argument, it is kept until the commit has landed or can no longer land, its caller's deadline passed or not. In this
-  node's memory only: a restart ends every hold.
+  node's memory only: a restart ends every hold. What is put under a hold has one number
+  (`OperationHold::number`), and each head says which of its author's numbers are closed: move the only share into the
+  commit to have that commit close it.
 - **A CONTROL object put again is on record with the time.** `Context::Control::put` of an object this node's claims
   know, held or released, writes the time into its claims record, durable before it returns; an object never claimed
   gets no record. An earlier build refuses a claims log or record that holds one, so a node does not go back.
