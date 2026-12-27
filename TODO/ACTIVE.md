@@ -6,31 +6,25 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 17:06Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 17:50Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
 never GitHub; apart from them the two are equal, the forge's `github-pull/1` and `/2` having been deleted on the maintainer's word (16:57Z). Ordinary pushes go to both, never forced. Kept on the old history on purpose:
 `build/wt-bounded` (detached, an unresolved conflict of 8 files), `build/wt-050`, `build/wt-070`, two worktrees of another session, `refs/backup`. `build/wt-heal085` keeps its uncommitted test edit. Left: my old clones on the
 build hosts deleted; GitHub's own two merged pull request refs, which only GitHub can remove, are with the coordinator.
 
-**Running on build-host-4 since 16:48Z: `runboth.sh`** (it replaces `runclosed.sh`): stage 1's mended tests and slice 1's red in one build, then slice 1's green and the whole store and head suites. Expected `both.exit`:
-"stage1 0; closedred 1; stage1suite 0; closedgreen 0; suite 0;" (17 named; 13 red, all to fail; 13 green). Then the claim is released and stage 1's report goes to LDC. The causes of stage 1's five green failures:
-- A real fault, two pool cases and part of the third: `online_backends()` was a count `refresh()` stored, so a disk just taken offline was still counted. It now moves with the disk, under the disk's lock (`86213c0c`).
-- Test faults, expectations kept: the third pool case copied a file by hand, which no ledger knows; the CONTROL case's 300 KiB object is under the 1 MiB packing size; the merge-declaration case asked a read for the refusal, and
-  a read whose merge fails serves its own head by design, so it asks `Exchange::repair_once`. The 31 queued tars on build-host-3 with that case are mended.
+**Stage 1 (renewals) is green** (`COMPLETED.md`), reported to the coordinator and accepted. One condition to hold to: a renewed loose object's time has no barrier of its own, so **stage 1 never reaches a live node without stage 2's put claim**.
 
-**In hand: stage 2 on feature/space-references** (tip `805aa022`; nothing after `a4c32744`'s parent is compiled or run). Its runs are on build-host-4 in `/root/dagda-stage1`, two cores, one after the other as they share one tree:
-- `runboth.sh`, running: stage 1's rerun and slice 1. So far the 17 named cases pass, the 13 closed-puts cases fail on the red tree as they must, and that tree's suite has one failure, `HeadsOfflineRestamp.TheToolsUsageVersionAndRefusal` (the trimmed build leaves
-  the `dagda-restamp` tool out; no fault). Expected `both.exit`: `stage1 0; closedred 1; stage1suite 1; closedgreen 0; suite 1;`, that one case each time. Then stage 1's report goes to the coordinator.
-- `runled.sh`, shipped: the ledger's named claims and their migration. Expected `led.exit`: `redledger 1` (14 of 14 at `d45d86d1`), `redmig 1` (6 of 6 at `ef1bc7cd`), `greenledger 0; greenmig 0;` (`d88a2680`), then the ledger and migration suites.
-- `runput.sh`, shipped: the hold and its put number. Expected `put.exit`: `redput 1` (every `HeadsPutNumbers` case, `db4f520f`), `redcommit 1` (3 of 5 `HeadsCommitClosesPuts`: the tip with the record's `closed_puts` put back to the parent's; `AnUnchangedAnswer...` and
-  `ARefusedCommit...` pass), `redhold 1` (`AHoldMovedIntoItsCommitClosesInThatCommitsHead` of 3, `07a94374`), `loose 1` (`AHoldStillSharedStaysOpenPastItsCommit` of 3: the tip closing without asking whether the hold is shared), `green 0`, then the head suites
-  (`heads_replica_bytes_test` above all: a store that gave no number keeps its author file's bytes) with the restamp tool built.
+**In hand: stage 2 on feature/space-references** (pushed). Its runs are on build-host-4 in `/root/dagda-stage1`, two cores, one after the other as they share one tree:
+- `runled.sh`, running since 17:40Z: the ledger's named claims and their migration. Expected `led.exit`: `redledger 1` (14 of 14 at `d45d86d1`), `redmig 1` (6 of 6 at `ef1bc7cd`), `greenledger 0; greenmig 0;` (`d88a2680`), then the ledger and migration suites.
+  It does not name Macha's fixtures (`DAGDA_MACHA_FIXTURES=/root/macha-fixtures`), so cases skip: run its suite's binary again with them before `runput.sh` replaces it.
+- `runput.sh`, shipped: the hold, its put number, and going back. Expected `put.exit`: `redput 1` (every `HeadsPutNumbers` case, `db4f520f`), `redcommit 1` (3 of 5 `HeadsCommitClosesPuts`: the tip with the record's `closed_puts` put back to the parent's; `AnUnchangedAnswer...`
+  and `ARefusedCommit...` pass), `redhold 1` (`AHoldMovedIntoItsCommitClosesInThatCommitsHead` of 3, `07a94374`), `loose 1` (`AHoldStillSharedStaysOpenPastItsCommit` of 3: the tip closing without asking whether the hold is shared), `redback 1` (2 of 2, `d569ba64`),
+  `green 0; greenback 0;` (`cb7c394d`), then the head suites with the restamp tool built and the fixtures named, so nothing should skip for want of them.
 
-**Written in that slice:** the numbers (`heads/put_numbers.{h,cpp}`, `Replica::open_put`), the record's half (`closed_puts_after`), and the hold's: `OperationHold::number()` takes one at the first put, `given()` says it, the last share closes it, and a commit that has the
-only share left closes it in its own head (`heads::PutClosing`, the last argument of `Space::mutate` and `mutate_delta`). **Next, in order:** (1) `dagda-migrate --reverse` refuses by name, before the first write, a state whose author file carries put numbers or whose records
-carry `closed_puts`: test red first, in `migrate_migrate_test.cpp` beside `MigrateBack.WhatLayoutV18HasNoPlaceForIsRefusedByNameBeforeAnyWrite`; the code goes in `HeadsPass::plan()` for the reverse direction (`migrate/heads_metadata.cpp`: the author file, checkpoint, history
-and journal frames are opened there already), which the reverse run asks before anything is written; (2) the wire, the put calling `number()`; (3) the holder's question; (4) layout v20; then stage 3, the rule. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
+**Written in that slice:** the numbers (`heads/put_numbers.{h,cpp}`, `Replica::open_put`), the record's half (`closed_puts_after`), the hold's (`OperationHold::number()` takes one at the first put, `given()` says it, the last share closes it, and a commit that has the
+only share left closes it in its own head: `heads::PutClosing`, the last argument of `Space::mutate` and `mutate_delta`), and `--reverse`'s refusal of a state that holds put numbers or closed puts (`HeadsPass::plan()`), with the manifest reader's hash check, which had left closed puts out.
+**Next, in order:** (1) the wire, the put calling `number()`; (2) the holder's question; (3) layout v20; then stage 3, the rule. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
 
 **The class placement run has ended** (counts in `COMPLETED.md`); three of its 1043 suite cases failed. `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is a known red. Two are to be looked at:
 `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s; an object dropped stays on `a`; likely the same fault, not shown) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
@@ -40,14 +34,11 @@ and journal frames are opened there already), which the reverse run asks before 
 an unmounted disk, so the node must not make it. Open question, for LDC's next batch: should a node that has never had a disk at a configured path refuse to start, or run and show it to the operator? Recommendation: run, and show it as
 an error with since-when, as for a disk that left.
 
-**Written, waiting for that run's result, both on feature/space-references:** stage 1, the renewals (seams `72410119c`, `de4c2327`; red `dabad5884`, `89626e42`, `b97c188a`; code `8d0c4fac4`, `81ae67a6`, `a8ecb9b9`; mends `ae4ec57f`,
-`86213c0c`; docs `b7d80747`, `60418c2e`), and stage 2's first slice, `closed_puts` in Dagda's own record (seam `9c4affca`, red `5cbc7aa4` and `fe49bd93`, code `6fa8786a`). Both designs are at the end of
-`TODO/2026-12-27-collection-rule.md`: "Stage 1, as designed" and "Stage 2, as designed". Stage 1's first run and its counts are in `COMPLETED.md`.
+Both designs are at the end of `TODO/2026-12-27-collection-rule.md`: "Stage 1, as designed" and "Stage 2, as designed".
 **A fault found on reading, in step 7's declaration:** `TreeShape`'s `first_unsaid` gave a leaf record to the shape reader from its key, so the key was read as the value: a declaration would be refused, or
 name the wrong key. Mended in `53f51fd9` (feature/space-references), not compiled. `HeadsDeclaration.*` forces it. Every queued tree on build-host-3 from run7c on
 has the mend; run7b keeps one without it, so **run7b ends "red7b 1; green7b 1; mended7b 0;"**: its green step is this fault's red. run5cd and run7a predate the function.
-LDC is told of B2 and of the loose renewal's durability with stage 1's report.
-**Then, in order:** run7a to run7g, run5cd. run7h is not run.
+**On build-host-3, two cores:** run7a, running since 17:40Z; then run7b to run7g, run5cd. run7h is not run.
 **The push of 02:26Z is done** (Decisions). Six branches never go to GitHub.
 Dannan's `no_space_named` is on its develop, `130851d2`, last of cluster::Reason.
 
@@ -1886,6 +1877,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **A commit is told what it closes by its caller, not by the owner's mutation (27 December):** the hold is the caller's, and an owner's mutation knows nothing of it. A hold is the commit's alone when the commit's own share is the only one left.
   A merge never raises its own author's closed puts: two nodes merging the same heads must make the same commit.
 
+- **`--reverse` is refused too for put numbers and closed puts (2026-12-27, Dagda's; code `cb7c394d`, not run; accepted by the coordinator).** Macha's reader refuses an author file that goes on past what it knows, and would call a record whose hash covers closed puts
+  damaged. Found in the author file, the checkpoint, the history, the journal and the cache seed while the run is planned, so before any write. The upgrade guide says such a state goes back only as the copy made before it moved forward.
+
 - **Put numbers (27 December, stage 2):** a put number is unique by the author's file alone, so giving one does not ask whether the standing head lacks an accepted mutation (the next mutation still does, and leaves the author): a hold opened beside a
   commit would else leave its author for nothing. It does ask for the broken-chain mark, for a restore shown by a head, and for an author a head shows left for ever. This narrows point 4 of the design. Numbers are reserved 1,024 at a time. The author's
   file gains its tail only once a number was given.
@@ -1893,7 +1887,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **`--reverse` is refused where a named claim stands or is remembered (2026-12-27, Dagda's; code `d88a2680`, not run).** Layout v18 and Macha's binary have no place for a claim naming its space: taken back, those claims would be hidden or lost and
   their objects collected. The refusal comes before the first write and says so by name; a store with no named trie goes back as today. A manifest's named claims are a section kind of their own, so a manifest already written stays readable
   and an older reader refuses the new kind instead of passing it over.
-- **`--reverse` is refused too where an object's put-again time is on record (2026-12-27, Dagda's; tests written, no code yet).** The store as extracted from Macha reads a claims record to its end and throws on the trailing time, and
+- **`--reverse` is refused too where an object's put-again time is on record (2026-12-27, Dagda's; code `d88a2680`, not run).** The store as extracted from Macha reads a claims record to its end and throws on the trailing time, and
   throws on journal operation 4, so it would not open the ledger. This fault was there before the named claims. Refused by name before the first write, as for a named claim, not dropped: a state that has run contract 10 has named
   claims in any case, so dropping the time would let nothing more go back. Shown from the extracted code, not from a run of Macha's binary.
 - **Going back leaves the marker `retention/ledger` as it is (2026-12-27).** The extracted reader asks only whether the file exists, never what it says, and a rewrite to "1" would read as a difference in the comparison there and back.

@@ -9,10 +9,16 @@ shipped and the gate counts.
 One atomic push, 16:34:48Z to 16:35:01Z, each ref leased on the forge's own value, on the maintainer's yes for this push: 188 forced (175 branches, 13 tags), 19 already equal, none new, none deleted. Read back: every ref as sent, and
 all 226 GitHub entries (peeled tags counted) equal. No target reaches a commit from before the rewrite; every value replaced is in the backup. The mirror's pack went from 56.6 MB to 9.68 MiB.
 
+## Collection rule, stage 1 (renewals) green, and stage 2's closed puts (2026-12-27, build-host-4)
+
+feature/space-references, `runboth.sh`, ended before 17:38Z. Stage 1: the 17 named cases passed, the first run's five failures among them; store and head suites 783 ran, 736 passed, 46 skipped, 1 failed. Slice 1 of stage 2 (`closed_puts` in Dagda's own
+record): red 13 of 13 failed, green 13 of 13 passed, suites 796 ran, 749 passed, 46 skipped, 1 failed. The one failure, both times, is `HeadsOfflineRestamp.TheToolsUsageVersionAndRefusal`: the run left the `dagda-restamp` tool out. All 46 skips are cases
+that read Macha's fixtures, which the run did not name (`DAGDA_MACHA_FIXTURES`): both are faults of the run script, put right in `runput.sh`, whose head suites run these cases again on the later tree.
+
 ## Collection rule, stage 1 (renewals): the first run (2026-12-27, build-host-4)
 
 feature/space-references. Red: 66 ran, 9 failed; 14 of 14 failed; 15 ran, 4 failed (1 as designed, 3 of them faulty tests). Named: 15 ran, 12 passed, 3 failed. Green: 346 ran, 337 passed, 4 skipped, 5 failed.
-The five, all mended (`86213c0c`), the rerun in progress: two pool cases were one real fault, a disk's online count changed outside the disk's lock and so went stale; one was that fault plus a hand-copied file no
+The five, all mended (`86213c0c`), green in the run above: two pool cases were one real fault, a disk's online count changed outside the disk's lock and so went stale; one was that fault plus a hand-copied file no
 ledger knows; the CONTROL case used 300 KiB, under the 1 MiB packing size; the merge-declaration case expected a read that by design falls back to the node's own head, and now asks `repair_once`.
 
 ## Placement and repair by class: the run (2026-12-27, build-host-3)
