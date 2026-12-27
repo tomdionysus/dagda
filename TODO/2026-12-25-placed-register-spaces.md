@@ -18,7 +18,7 @@ below comes first in importance; the inputs above it are what it answers.
   counted view after founding. Weighted rendezvous over the agreed roster; holders keep a lost slot's data until it is handed over.
 - Node-by-node upgrades are required from 0.10.0.
 
-## Today's code (feature/stack-090, 1821b2a29)
+## Today's code (feature/stack-090, 9b31605a5)
 
 `Policy::Kind::replicas` exists and `policy_refusal` refuses it. These count or ask every node:
 

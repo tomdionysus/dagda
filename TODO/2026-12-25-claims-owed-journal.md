@@ -1,9 +1,9 @@
 # Claims owed to peers are journalled (item 9)
 
-Ruled by LDC, 2026-12-25: a durable debt, not a strict claim before the answer, and the debt is the member's (B). LDC's two sets of conditions are below. Branch `feature/owed-claims`, worktree build/wt-peerclaims, on 1468f9db9.
-Status: the class is built and tested (8584dfb21, 20 of 20 with g++, one run; its cases were written with it, not seen red).
+Ruled by LDC, 2026-12-25: a durable debt, not a strict claim before the answer, and the debt is the member's (B). LDC's two sets of conditions are below. Branch `feature/owed-claims`, worktree build/wt-peerclaims, on a95dd1458.
+Status: the class is built and tested (dc2fa3b96, 20 of 20 with g++, one run; its cases were written with it, not seen red).
 The store does not call it yet. The four reds of `SimStore` are queued on build-host-3 (`claims-run.sh`). The heads half of the interface is declared
-with its reds (2150ccc24, being run red on build-host-1) and mended (e2fb59540, syntax checked only). The wiring is at the end of this file.
+with its reds (c722beced, being run red on build-host-1) and mended (33a41777c, syntax checked only). The wiring is at the end of this file.
 
 ## The loss, and LDC's first conditions
 
@@ -61,12 +61,12 @@ the bound every commit on the node that owes a claim is refused: one absent memb
 
 ## The reds
 
-- (a) and (d): written, ccea64e1e, `SimStore.AClaimOwedToAHolderThatWasAwayOutlivesTheWritersRestart` and
+- (a) and (d): written, eb7946226, `SimStore.AClaimOwedToAHolderThatWasAwayOutlivesTheWritersRestart` and
   `SimStore.AClaimOwedToAHolderThatWasAwayIsMadeWhenItReturns`. Local syntax check only: not built with g++, not run.
-- (b), written (b013ae76b), `SimStore.AClaimWhoseAttemptFailedIsMadeOnceThePeersCanBeReached`: as (d), but the peers stay up and listed
+- (b), written (0979b553b), `SimStore.AClaimWhoseAttemptFailedIsMadeOnceThePeersCanBeReached`: as (d), but the peers stay up and listed
   (`dead_after` 600 s) and node 2's messages to them are cut (`block(2, 0)`, `block(2, 1)`); the commit answers, the
   attempt ends unmade, the link heals, and both peers must come to hold the claim.
-- Repair's copy, written (b013ae76b), `SimStore.ACopyRepairPlacesOnANewMemberIsClaimedThere`: two members found and commit a register that names an object; a third joins for the first
+- Repair's copy, written (0979b553b), `SimStore.ACopyRepairPlacesOnANewMemberIsClaimedThere`: two members found and commit a register that names an object; a third joins for the first
   time, so it is owed nothing (condition 4), and a maintenance pass places a copy there: that copy must be claimed.
 - (c) and the crash case need the mend's interface: they come with its declaration. The two cases that pin the drop
   (heads_space_test.cpp:768, heads_exchange_test.cpp:1367) change to no drop and a refusal; neither is deleted.
@@ -106,7 +106,7 @@ Proposed, to put to LDC: a store opened with claims and no journal (its first op
 behind, once. The walk then claims every copy that something still claims elsewhere. It does not reach a copy whose
 claims were all let go of before the walk: that one stays until 0.10.0's rule for orphans.
 
-## The class (8584dfb21)
+## The class (dc2fa3b96)
 
 `ledger::ClaimDebts`, dagda/ledger/claim_debts.{h,cpp}, tests in test/ledger_claim_debts_test.cpp, modelled on `OwedCopies`.
 It holds the attempts too, under the one lock, so a commit that finds a mark and writes nothing cannot race the pass that
@@ -136,7 +136,7 @@ frame that says so, which compaction keeps; with that frame there, `begin` chang
 
 ## The wiring, from reading the code (04:05Z; no code yet)
 
-Line numbers are build/wt-peerclaims at 8584dfb21.
+Line numbers are build/wt-peerclaims at dc2fa3b96.
 
 - **Where the member is marked.** At the end of `Space::claim` (heads/space.cpp:674-725), after the local claims and before
   `accept_locally` (:641); for a merge, before `publish_commit` (heads/exchange.cpp:1376-1389). A node-local space owes nobody.
@@ -177,7 +177,7 @@ Line numbers are build/wt-peerclaims at 8584dfb21.
   (heads_exchange_test.cpp:1323), `PeersRefuse` and `PeersHang` (heads_reconcile_test.cpp:932, :973). A third case pins what a commit
   owes and in what order: heads_space_test.cpp:750.
 
-## The heads half (2150ccc24 the interface and reds, e2fb59540 the mend)
+## The heads half (c722beced the interface and reds, 33a41777c the mend)
 
 - `OwedTicket` (heads/space.h) is held by each `OwedClaims`, moves and does not copy, and goes to `ClaimBarrier::leave_to_walk` unless it
   was `settled()`. Reason: whatever becomes of a commit's claims (past the bound, a throw, a stop, a commit never accepted), the debt
@@ -221,7 +221,7 @@ Line numbers are build/wt-peerclaims at 8584dfb21.
   and beginning with nobody would mark nobody, for ever. A new store is begun too; its walk finds nothing.
 - **Retired:** the pass drops the mark of a member no longer in `everyone()`.
 
-### Settled for the walk and the direct claims by a second reading (written: 85cba88b4 the reds, af167467c the mend)
+### Settled for the walk and the direct claims by a second reading (written: abd74f55c the reds, ae3b0528a the mend)
 
 Written in three commits: the commit path and the walk; placed copies pushed; placed copies pulled (`object_claims`).
 
@@ -253,9 +253,9 @@ Written in three commits: the commit path and the walk; placed copies pushed; pl
   So the bound is reached only with a member that runs a store away, by 2^18 claims on objects not held here (LDC's condition 5). Tell LDC.
 - `ClaimDebts*` is the last member of `Stores`, since node.cpp fills it by position.
 
-### The second commit, copies pushed (written: 63716798a red, 05a61c83e mend)
+### The second commit, copies pushed (written: 49842e9aa red, a77f831e0 mend)
 
-Line numbers are store/distributed_store.cpp at 60d12ec79. The pushes: `put_on` (:1655-1681), repair's `send_now` (:5223-5259), and the two
+Line numbers are store/distributed_store.cpp at 7eaad5688. The pushes: `put_on` (:1655-1681), repair's `send_now` (:5223-5259), and the two
 other places a `put_object` request is built, :1213 and :4477, still to be read.
 
 - **Two helpers.** `owe_placed(peer, id)` before the bytes go: `owe({peer})` where this node's ledger has a live claim on the id, else ticket 0.
@@ -270,10 +270,10 @@ other places a `put_object` request is built, :1213 and :4477, still to be read.
   it has chosen its ids (:2513-2536) becomes the function both use. All made, `landed`; else `failed`.
 - **`owed_loop` runs the walk on every wake today**, so a wake for the drain alone must not run it: a mark is cleared on the paced pass or a member's return only,
   or a long repair writes and clears a mark for each copy. The drain has its own due flag.
-- **Red:** `ACopyRepairPlacesOnANewMemberIsClaimedThere` (seed 74; node 2 runs the only pass and holds the copy, so it is a push) is red on af167467c by reading;
+- **Red:** `ACopyRepairPlacesOnANewMemberIsClaimedThere` (seed 74; node 2 runs the only pass and holds the copy, so it is a push) is red on ae3b0528a by reading;
   it is to be seen red there. To add: a push refused by a full member clears its mark; the queue full, then the walk makes the claim.
 
-**As written (05a61c83e), where it differs from the above:**
+**As written (a77f831e0), where it differs from the above:**
 
 - `owe_placed`, `note_placed`, `claim_placed` (the drain) and `claim_step` (what the walk and the drain share). All four push sites use them: `put_on`, a write's
   own sends, `replicate_all` with a deadline, repair's `send_now`.
@@ -286,9 +286,9 @@ other places a `put_object` request is built, :1213 and :4477, still to be read.
   gap already told to LDC: garbage kept, never data lost.
 - Cases: seeds 82 (a repeated write), 83 (past the bound), 84 (stopped between the copy and its claim). Not covered by a case: a refused push, and the crash window with ticket 0.
 
-### The third commit, copies pulled (settled from the code at 5ab2e7f50; the reds are 2e11afe5e)
+### The third commit, copies pulled (settled from the code at 38e98abb2; the reds are dcc61859d)
 
-Line numbers are store/distributed_store.cpp at 5ab2e7f50.
+Line numbers are store/distributed_store.cpp at 38e98abb2.
 
 - **The message.** `object_claims` = 777, `object_claims_reply` = 778 (775 and 776 are the wrap keys'), both on the control lane in any class, DATA claims only. The request is `encode_ids`, at most
   `max_fetch_batch`. The reply: u32 how many of the ids asked are answered, in order and at least one, then for each u32 n and (origin 16, u64 sequence) x n.
@@ -311,13 +311,13 @@ Line numbers are store/distributed_store.cpp at 5ab2e7f50.
   job that adopts, stores and lands it. The cache is looked at before `lists.unavailable`, as now. No answer lands as `try_later`: a fetch would have found nobody either.
 - **A copy kept in passing** (`LocalCopy`) carries the node that served it, which `finish_fetch` knows, so only `make_local` and that promotion ask every member. Its claims are asked
   for only when it is to be stored as DATA, between the cache's admission and the store's: no DATA credit is held while a peer is asked, here or anywhere else.
-- **The setup of every case where node 0 joins last was wrong until a298a8da7** (seeds 74, 82 to 86): `SimNodes` starts every node from node 0, so the other two never met. They now start from node 1. Any red or green of those cases from before it is void.
-- **The reds (2e11afe5e, not yet run).** `StoreMessages.AQuestionOfClaimsIsAnsweredForTheLeadingIdsWithTheirDots`; `SimStore.ACopyRepairPullsOntoANewMemberIsClaimedThere` (seed 85) and
+- **The setup of every case where node 0 joins last was wrong until e0d75ab24** (seeds 74, 82 to 86): `SimNodes` starts every node from node 0, so the other two never met. They now start from node 1. Any red or green of those cases from before it is void.
+- **The reds (dcc61859d, not yet run).** `StoreMessages.AQuestionOfClaimsIsAnsweredForTheLeadingIdsWithTheirDots`; `SimStore.ACopyRepairPullsOntoANewMemberIsClaimedThere` (seed 85) and
   `ACopyAskedForOnANewMemberIsClaimedThere` (86); `StoreRepair.CopiesFetchedManyToAMessageTakeTheClaimsOfTheirHolder`, `ACopyFetchedAloneTakesTheClaimsOfItsHolder`,
   `ACopyWhoseClaimsCannotBeHadIsNotStoredUntilTheyCan` and `ACopyPromotedFromTheCacheTakesTheClaimsOfTheMembersPresent`. The encoders are stubs there. A read answered from the
   cache queues a local copy as well (`enqueue_local_copy`), with no server to name: it asks every member, on the local writer's thread.
 
-**As written (545f9445a), where it differs from the above:**
+**As written (1027b0b35), where it differs from the above:**
 
 - **Many dots, one sync.** `retain_batch` syncs a frame for each dot, and a fetch of 4096 small records may bring 4096 dots. `ClaimStore::retain_dots` writes a frame a dot, in
   the format there is, and syncs once. Case: `LedgerRetention.ManyDotsAreClaimedTogether`; it has no red, being new API.

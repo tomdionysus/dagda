@@ -1,7 +1,7 @@
 # Keep both: no acknowledged register write is dropped at a heal (design, draft 1)
 
 Status: draft 1, 2026-12-23, for the coordinator and then the maintainer. No code yet.
-Read against the 0.9.0 candidate (9f4855d73); file and line references are to it.
+Read against the 0.9.0 candidate (801473c58); file and line references are to it.
 
 ## The rulings this answers
 

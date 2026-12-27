@@ -22,7 +22,7 @@ Nothing is wrongly deleted. Nothing is deleted at all: disk grows without limit,
 deleted mail message) is never deleted on that node. It breaks "Dagda runs the GC always" (Decisions).
 
 Found 2026-12-21 through the coordinator's split case (a minority node with no inventory keeps its copy:
-`SimStore.NodesCutOffTogetherCopyNothingDeletedToTheMajority`, feature/return-pushback 678ca2ed3, node 4).
+`SimStore.NodesCutOffTogetherCopyNothingDeletedToTheMajority`, feature/return-pushback 726556647, node 4).
 
 ## Who it reaches
 
@@ -91,7 +91,7 @@ tell "every claim released" from "a claim not yet arrived".
 ## Resume here (evaluation in progress, 2026-12-21, reading only)
 
 The maintainer asked for an evaluation and the deep fix ("good, not fast or cheap"). Step 1's trace is
-part done; the facts so far, all at feature/upgrade-check b9b7ea17a:
+part done; the facts so far, all at feature/upgrade-check 0656f303c:
 
 - **Two ways to know what is referenced, only one finished.** The collector frees by a local trace: an
   inventory of everything the owner or the open spaces name (`ledger/collector.cpp:113-143`, `:207-277`),
@@ -272,10 +272,10 @@ no web; (e) is nobody's deployment today and still a promise of the store.
 ## Stage 0, next: the failing tests
 
 Each written for what the design requires, run red, before any code of its stage. Branch
-`feature/holder-sweep` off `develop` (f57e99351), worktree `build/wt-holder`. Tests 1 and 2 are written (`dagda/test/node_maintenance_test.cpp`:
+`feature/holder-sweep` off `develop` (70a6b2cb8), worktree `build/wt-holder`. Tests 1 and 2 are written (`dagda/test/node_maintenance_test.cpp`:
 `NodeMaintenance.ADeletedObjectLeavesAHolderWithNoOwnerAndNoSpaceOpen` and
 `...ADeletedObjectLeavesAHolderRestartedBeforeAnySpaceIsReopened`, two nodes, two copies, one object
-deleted and one still claimed); committed as af296ec68, since split, as said below. They must be seen red before any stage 1 code.
+deleted and one still claimed); committed as f45695cec, since split, as said below. They must be seen red before any stage 1 code.
 
 1. An ordinary delete, a holder with no owner and no space open: its copy goes (configurations c, e).
 2. The same holder restarted, before any host reopens a space (d).
@@ -374,7 +374,7 @@ all of the below. Settled for the code:
 **For the v20 cut:** a holder without a space has only its id, a hash of a name it does not know, so it cannot compute the
 v20 id. The prepare's old-to-new map must carry space ids, from the nodes that hold the space.
 
-## Stage 1, as written (2026-12-21, b809c58e2 and f1e265eb7; state of its runs in ACTIVE.md)
+## Stage 1, as written (2026-12-21, 6001c2540 and 47a33fc86; state of its runs in ACTIVE.md)
 
 As designed below, with these settled in the writing: `contract::claims_gate` is due and nothing else;
 `Collector::claims_pass` shares the sweep and prune with `data_step` and reads, builds and publishes no inventory;
@@ -382,9 +382,9 @@ As designed below, with these settled in the writing: `contract::claims_gate` is
 that comes meanwhile keeps the copy; `heads::open_register_spaces` is the one count of open spaces, thread-safe. An
 inventory a gone owner left is not read. `gc.skipped` no longer counts these passes; `gc.passes` does.
 
-## Stage 1, the design from the code (2026-12-21; line numbers are `build/wt-holder`, off `develop` f57e99351)
+## Stage 1, the design from the code (2026-12-21; line numbers are `build/wt-holder`, off `develop` 70a6b2cb8)
 
-**The three reds are seen (build-host-1, b8f003ad8, 2026-12-21 12:14Z; gate-holder.out):** each still holds the copy no claim keeps, as the
+**The three reds are seen (build-host-1, 3530404f6, 2026-12-21 12:14Z; gate-holder.out):** each still holds the copy no claim keeps, as the
 design says, and the two guards beside them pass. The code is being written on `feature/holder-sweep`.
 
 - **Already there:** with no owner, `CollectorOptions::data_sweepable` (node.cpp:824) lets the sweep take only an object
@@ -409,7 +409,7 @@ design says, and the two guards beside them pass. The code is being written on `
 - **Tests to change with the code, never deleted:** `NodeMaintenance.WithNoProviderTheCollectorRemovesNothingAndSaysSo` (:107; an unclaimed
   orphan is still kept, the words and counters change), `StoreRemove.ANodeWithNoInventoryPublishedKeepsItsCopy` (:442).
 
-**Tests, split (b8f003ad8, replacing af296ec68's two), seen red:** the sweep, claims released on each node directly, the copy kept
+**Tests, split (3530404f6, replacing f45695cec's two), seen red:** the sweep, claims released on each node directly, the copy kept
 inside the grace and gone after it, a claimed copy kept: `NodeMaintenance.AHolderWithNoOwnerAndNoSpaceOpenFreesWhatNoClaimKeeps` and
 `NodeMaintenance.AHolderRestartedBeforeAnySpaceIsReopenedFreesWhatNoClaimKeeps`. The instant delete, with a shared and a never-claimed copy kept:
 `StoreRemove.AHolderWithNoOwnerAndNoSpaceOpenDecidesByItsClaims`. Still to write with the code: an owner registered with no current inventory keeps.
@@ -465,4 +465,4 @@ in place of an inventory, and the unclaimed rule asks it too. No reader, or no a
 why. Rejected: parsing references from agreement values (a format in Dannan's opaque values), a global
 reachability provider (a view of the domain), mirroring into register spaces (writes twice). Rides stage 2
 (0.10.0, v20). Until then the rule, documented from 0.9.0: an object named from an agreement register is
-also named from a Dagda register or head space, or claimed. Accepted by the coordinator 2026-12-23: the reader's port goes in stage 2's red tests; the interim rule is documented on develop (9bb8adb20).
+also named from a Dagda register or head space, or claimed. Accepted by the coordinator 2026-12-23: the reader's port goes in stage 2's red tests; the interim rule is documented on develop (6136bfde0).

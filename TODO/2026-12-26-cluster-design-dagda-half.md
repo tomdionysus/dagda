@@ -6,7 +6,7 @@ sha256 1fd014fad51e7ccb), which is the design. Dannan's file of the rulings is
 `../dannan/TODO/2026-12-25-cluster-model.md`. This file is the record of the negotiation,
 kept as written: where a later section corrects an earlier one, the later one stands. Cells
 state the model as ruled; where the code differed when read the cell carries a T-note. Code
-lines are in the 0.9.0 stack (feature/stack-090, 032d4e6ac), read and not run. The build
+lines are in the 0.9.0 stack (feature/stack-090, 7f2cf6eaf), read and not run. The build
 order that follows from it is in `ACTIVE.md`.
 
 ## Reading the cells
@@ -703,7 +703,7 @@ Now read (2026-12-26; read, not run): who an object read asks. T17.
 - The model's row closes it: the set asked is the agreed members of the object's set, not
   the nodes heard lately; a member not heard makes the answer `copies_unreachable` until
   it answers or is retired.
-- 0.8.6 (the tag, 4972353ee; read, not run): the same. Candidates from `placement()` and
+- 0.8.6 (the tag, 905cb87f1; read, not run): the same. Candidates from `placement()` and
   then `active()` peers without the advert (distributed_store.cpp:839-844, 2786-2792,
   2818-2831); "not found" when at least one was asked and every one asked said absent
   (2835, 2906). 0.8.6 links Dannan 0.14.x (debian/control:8-9); that Dannan's
@@ -1759,7 +1759,7 @@ The six new items:
 
 Dannan's working copy `build/cluster-design-draft4-wip.md`, 4.1 (the `domain` record)
 and 4.7 ("A change over several keys of one set") read; the rest not. Dagda's code read
-on the main checkout (feature/register-gc 30e744945): `dagda/context.h` 290-298,
+on the main checkout (feature/register-gc cf4974b30): `dagda/context.h` 290-298,
 `dagda/store/distributed_store.h` 177-205 and 284-295, `dagda/heads/space.h` 56-68,
 `dagda/domain/domain.h`. Nothing built or run.
 

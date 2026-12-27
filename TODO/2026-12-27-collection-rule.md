@@ -2,18 +2,18 @@
 
 Status: AGREED, 2026-12-27: draft 2 (the changed parts, at the end) with the coordinator's conditions, ruled for by the maintainer ("Use the new design"; its three costs, "Accept, shown to operator"). It answers the
 maintainer's "discuss with it before it writes something crap" on "Two lists agree". Everything under "Today" was read in the
-code of feature/space-references (`130444f82`); nothing here has been compiled, run or measured.
+code of feature/space-references (`075985042`); nothing here has been compiled, run or measured.
 
 ## Today, and what is wrong with it
 
 1. **The guard "no head known since the build" is node-wide**, one stamp over every open space, asked at each removal. The window
    runs from the start of the build to each removal. What went before a trip stays gone; the rest of the pass is dropped. If a head
-   moves between the build and the first removal of every pass, nothing is ever freed. **So the fault is still there in `130444f82`,
+   moves between the build and the first removal of every pass, nothing is ever freed. **So the fault is still there in `075985042`,
    for a node whose commits come faster than its build.** No figure exists for a store of the forge's size
    (`maintenance.inventory.build_us` would give it).
 2. **The second list mostly repeats a guard we had.** An object goes only when its sighting has matured: a complete list lacked it
    at least the grace ago, and no sweep since saw it named or claimed. That is an earlier list agreeing, per object, far older than
-   the list before this one, and it is on disk. What `130444f82` really changes is that the pass that built a list may use it.
+   the list before this one, and it is on disk. What `075985042` really changes is that the pass that built a list may use it.
 3. **The earlier list is kept in memory**, so after a restart there is none and the first building pass removes nothing. Safe. But
    nothing drops it at a founding, a roster change or a space opened: **such a list does count as the earlier one today. A gap.**
 4. **Reuse.** A put of bytes already held renews the object's age, DATA and CONTROL, and the age is asked again at the removal, under
@@ -90,7 +90,7 @@ S10 one table of cases through both CONTROL ways: whatever a shared guard keeps 
 Liveness: L1 a head moves during every build and before every removal, and what nobody touches still goes. L2 a restart part way loses no wait already served.
 L3 a node alone still frees. L4 a member absent for ever: the grace way frees, the sooner way waits and names it. L5 the cost of a catch-up follows the change, not the store.
 
-## What changes from `130444f82`
+## What changes from `075985042`
 
 Goes: the in-memory earlier list and everything that compares two of them; the node-wide stop at the removal. Comes: late names, guard 6, use counted at a claim
 and an ended hold, a renewal that can fail, the tombstone's compare at the erase, the absent member's figure. Stays: the pass that built a list may use it, and its

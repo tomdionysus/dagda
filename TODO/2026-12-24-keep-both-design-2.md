@@ -5,7 +5,7 @@ mends, written in below (sections 7, 9, 10 and tests 9, 20, 28); the names and t
 threshold (subject to test 24 as a measured run) are accepted.** It
 replaces `2026-12-23-keep-both-design.md` (draft 1 and its appended sections), which
 stays as the record of how each answer was reached. No keep-both code exists. Read
-against the 0.9.0 candidate (9f4855d73); file and line references are to it.
+against the 0.9.0 candidate (801473c58); file and line references are to it.
 
 ## 1. What is ruled
 
@@ -97,7 +97,7 @@ is the dot on the register.
 - **Measured (test 24, `TheWorstLeafConflictedOnEveryKeyStaysWithinTheNodeBound`,
   build-host-1, 2026-12-24).** Without the spill, two registers on every key of the worst
   leaf made one node of 17,909,256 bytes against the bound of 16,777,216 (red at
-  8505f828d). With it (e57fd7317): one register a key, the largest node 9,478,920 bytes
+  816ae119e). With it (ab53996e5): one register a key, the largest node 9,478,920 bytes
   and the tree the same; two, the largest node 9,484,168 bytes (5,248 more, the leaf's
   spill references) and the tree 17,914,888 bytes over 128 spill nodes, each within
   `TreeLimits::spill_max_bytes` (1 MiB). The other conditions held: a later-write-wins

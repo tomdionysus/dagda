@@ -1,6 +1,6 @@
 # How the collector learns that an author is a space's own
 
-Accepted by LDC 2026-12-24 (A, B and C in 0.9.0; ACTIVE.md, Decisions). Read from develop 73c2c9e16; built on `feature/collector-parent` (all three written, 09769abd2, syntax-checked, not yet built). It follows `2026-12-11-forgotten-node.md`, whose rules stand:
+Accepted by LDC 2026-12-24 (A, B and C in 0.9.0; ACTIVE.md, Decisions). Read from develop 679486aea; built on `feature/collector-parent` (all three written, 8cee2f603, syntax-checked, not yet built). It follows `2026-12-11-forgotten-node.md`, whose rules stand:
 an author not proven is clocked at zero, and disproof wins over proof.
 
 ## The fault (0.8.5 and 0.8.6)
@@ -83,7 +83,7 @@ answers with another record proves nothing. The kept file's own cases
 
 ## 2026-12-25: mend B does not work yet
 
-landgreen (09769abd2) was mend B's first run against the rewritten case, and both of its cases failed: the peer that
+landgreen (8cee2f603) was mend B's first run against the rewritten case, and both of its cases failed: the peer that
 holds the head before was never asked for it (0 calls). The cause is not known; what is ruled out and what is to be
 told apart is in ACTIVE.md, "Next, in order". Separately, by reading, an ask that fails is not made again while the
 space stays quiet, against "asked at every inventory until a peer gives it" above: an inventory is built only when

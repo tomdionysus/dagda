@@ -76,7 +76,7 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
     answer (the one asked before a sooner removal) also says which authors of the space are its own, from its author records; that is
     kept with the proofs. Until the answer exists only this node's own claims are released, which is safe and not enough: a
     test of its own, red first, two nodes, the peer's replaced object goes.
-  - **The CONTROL epoch (written 2026-12-26, `a21adc470` on feature/space-references; not compiled or run).** Before it
+  - **The CONTROL epoch (written 2026-12-26, `3486e248d` on feature/space-references; not compiled or run).** Before it
     `RegisterReachability::control_epoch` answered none, so without an owner no CONTROL was ever swept. The sweep removes an object only in a later epoch than the one it was first seen
     unreferenced in, and an epoch that moved only with the heads would keep a quiet space's garbage for ever. So the spaces' epoch moves
     when the stamp moves and also when a retry window has passed, on the node's time source. What a running commit staged is
