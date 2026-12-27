@@ -296,6 +296,31 @@ TEST_F(LedgerSealedJournal, AFrameThatFailsTakesTheUnsyncedOnesBeforeIt) {
   EXPECT_EQ(replay_all(reopened), (std::vector<std::string>{"frame-0", "frame-3"}));
 }
 
+// An owner that applied a frame before its sync can tell that it is still owed one, and that it was given up.
+TEST_F(LedgerSealedJournal, FramesGivenUpBeforeTheirSyncAreCounted) {
+  dannan::test::TempDir dir;
+  bool fail = false;
+  SealedJournal journal(dir.path() / "journal.log", key_of(1), test_aad, 1U << 20, quiet_logger(), files(), read_journal_file, [&](int fd) {
+    if (!fail) return ::fsync(fd);
+    errno = EIO;
+    return -1;
+  });
+  (void)journal.append_unsynced(frame_text(0));
+  EXPECT_TRUE(journal.unsynced());
+  journal.append(frame_text(1));
+  EXPECT_FALSE(journal.unsynced());
+  EXPECT_EQ(journal.losses(), 0u);
+
+  (void)journal.append_unsynced(frame_text(2));
+  fail = true;
+  EXPECT_THROW(journal.append(frame_text(3)), std::runtime_error);
+  fail = false;
+  EXPECT_FALSE(journal.unsynced());
+  EXPECT_EQ(journal.losses(), 1u);
+  journal.append(frame_text(4));
+  EXPECT_EQ(journal.losses(), 1u);
+}
+
 // A reset that fails may or may not have taken effect: nothing is appended until it has been done again.
 TEST_F(LedgerSealedJournal, AResetThatFailedIsDoneAgainBeforeTheNextFrame) {
   dannan::test::TempDir dir;
