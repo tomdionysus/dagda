@@ -1575,7 +1575,7 @@ ControlPut Context::Control::put(heads::OperationHold& hold, const ObjectId& id,
       out.why = held.why;
       return out;
     }
-    switch (store::claim_put(_node.data().claim_locks(), _node.claims(), contract::RetentionClass::control, id, *held.claim, time, end)) {
+    switch (store::claim_put(_node.data().claim_locks(), _node.claims(), contract::RetentionClass::control, id, *held.claim, time.source(), end)) {
       case store::PutClaimed::stands:
         break;
       case store::PutClaimed::closed:
