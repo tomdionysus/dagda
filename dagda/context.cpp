@@ -795,7 +795,7 @@ void Context::Heads::commit(const heads::SpaceId& space, heads::MutationFactory 
                 return out;
               }
               try {
-                const heads::PutClosing closing = [] { return std::optional<heads::PutNumber>{}; };
+                const heads::PutClosing closing = [&kept] { return kept->use_count() == 1 ? (*kept)->given() : std::nullopt; };
                 say_finished(out, supplied ? found->mutate_delta(work, mutation, retries, identity, {}, closing)
                                            : found->mutate(work, mutation, retries, identity, {}, closing));
               } catch (const heads::CommitNotReplicated& short_of) {
