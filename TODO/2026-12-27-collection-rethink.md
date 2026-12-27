@@ -403,3 +403,21 @@ record), 875-895, 1021-1031, 1425, 1444, 1532, 1549, 1715, 1787, 1875-1880, 1941
 space.cpp:778 (the proposed record); spaces.cpp 369, 451-508 (the handlers); messages (the wire form beside an entry);
 heads_fuzz.cpp 234-300; fixtures/heads.h `record_closing`. The model for the file is `AuthorProofs`
 (replica.cpp:671-724). `Replica::closed_facts(head)` is the bare declaration the tests use.
+
+**Settled while reading for the code (Dagda's, 27 December; to be told to the coordinator with the code):**
+
+- **In memory `beside` is always the accepted heads.** One hook, in `Replica::persist_heads_locked()`, after every change of
+  the head set: when every old `beside` head is accepted, or is by history an ancestor of an accepted one, it is restated;
+  otherwise the facts are forgotten and learnt again. The file is judged the same way once, at the end of opening.
+- **The file** has its own magic and AAD, is sealed under the node-local key, and has a mutex of its own taken before
+  `_mutex`. It is not written when nothing changed. A failed write warns, forgets the facts and drops the file.
+  `settle_own_files` drops it wherever it drops the author proofs.
+- **Numbers waiting for their commit** are held by the commit's hash in a small bounded table, the oldest let go; a lost one is
+  asked for. They are folded in `accept()` when the hash is an accepted head or an ancestor by history, never by clock.
+- **Only `put_commit` carries numbers** beside its entry. This narrows the wire line above: history and reconciliation replies
+  carry none, for a receiver of those asks the author.
+- **The authors' answer also carries what this node's facts say**, its heads read after. Without it a new member could never
+  learn what an author that has left had closed, which the head record told it before. Needs its own red test.
+- **`closed_puts_after`** sends only authors in the head's clock, so a dropped author does not spread back.
+- **`Exchange::closed_puts`** trims first, then reads the own numbers and the facts, both before `every_head_usable()`. With
+  nothing wanted, or while recovery is required, it still says nothing.

@@ -6,9 +6,9 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 22:05Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 22:10Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
-**In hand: the facts file's product code** (`facts.meta`; design and every place to change at the end of `TODO/2026-12-27-collection-rethink.md`), on `feature/space-references` (red tests at `0c280c5a`). Order: the record back to its released form; `Replica`'s statement; the space and the exchange; the restamp and the migration; the tests to restate, each named to the coordinator; test 21 tightened to the grace.
+**In hand: the facts file's product code** (`facts.meta`), on `feature/space-references` (red tests at `0c280c5a`). Design, the settled details and every place to change: the last section of `TODO/2026-12-27-collection-rethink.md`. State: `heads/record.h` and `record.cpp` are edited in `build/wt-spacerefs`, uncommitted and not building until every user is changed (`build/scratch/rec_edit.py` made them; do not run it again); one commit when whole. Order left: `Replica`'s statement; the space, the exchange and the wire form; the restamp, the migration and the fuzz target; the tests to restate, each named to the coordinator; one new red test (an author's numbers told by a member that is not the author); test 21 tightened to the grace.
 **Red cases written, not yet compiled or run:** `StoreMemoryWait` (6), `StoreMendedCopy` (3), `NodeSpaceFacts` (4), `StoreRemove.TheClaimsThatNameTheirSpaceAreListedAsSuch` (1): `runredfour.sh` on build-host-4 after the shadow run, 14 ran and 14 failed expected.
 **After it, in order:** (a) those counts; (b) a node whose settings a class can never meet is told so at start (`Budget::declare`); (c) a bad CONTROL copy whose refetch fails is still named; then the code of all of them.
 **What the code must do:** refuse at once, by name and counted, a read its class can never hold; one wait in place of 25 ms slices, ended by the release or by `Budget::wake()`; memory before DATA credit; a deadline on every background read; WARN and a count for each bad local copy replaced, by a put or a fetch, DATA and CONTROL (test 23). Open in the design: a caller that cancels sets only a flag, so either the read notices it by itself or the cancel gains a wake.
@@ -67,9 +67,7 @@ No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are
 `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s; an object dropped stays on `a`; likely the same fault, not shown) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
 "space-founding" on one side only).
 
-**A finding of Tir ML's (0.8.5):** a node whose DATA folder has never existed starts, logs a warning, and refuses every durable put until the folder appears (13 hours there). The puts did fail with an error. A missing folder may be
-an unmounted disk, so the node must not make it. Open question, sent to LDC's batch (27 December): should a node that has never had a disk at a configured path refuse to start, or run and show it to the operator? Recommendation: run, and show it as
-an error with since-when, as for a disk that left.
+**A missing DATA folder (Tir ML's finding on 0.8.5): ruled, inside 0.9.0; see Decisions.** Red tests to write: a folder that never existed, and one that appears later (a disk mounted late), taken up without a restart.
 
 Both designs are at the end of `TODO/2026-12-27-collection-rule.md`: "Stage 1, as designed" and "Stage 2, as designed".
 **A fault found on reading, in step 7's declaration:** `TreeShape`'s `first_unsaid` gave a leaf record to the shape reader from its key, so the key was read as the value: a declaration would be refused, or
@@ -1910,6 +1908,12 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+### A node with a missing DATA folder runs and says so (the coordinator, 2026-12-27, about 22:15Z; inside 0.9.0)
+
+It runs and never creates the folder; it shows the operator an error with since-when; it refuses each durable put by name, as for
+a disk that left; and it takes the folder up without a restart when it appears. Reason: a missing folder may be an unmounted disk,
+so making it would write to the wrong device, and a node that refused to start would lose its other disks and its CONTROL store.
 
 ### Copies are counted at the move, and the facts-file design stands (the maintainer and LDC, 2026-12-27, about 21:50Z)
 
