@@ -290,3 +290,14 @@ answers, sorted, those no online backend made young, and takes a backend that th
 **Tests, red first.** Store: a batch renews each object, waits once, names the absent and the unrenewable. Tree: `changed_references` over an inline value, a child sequence both sides name, a spill, an
 unreadable old side. Store claims: `retain_data_here` and the member's handler make the object young, and say not here when they cannot. Heads (`AuthorAlone`, heads_messages_test.cpp): b's
 yes to an offered head finds its tree nodes, DATA and CONTROL young; b answers no when its clock of files refuses.
+
+**Settled on reading the code (2026-12-27).**
+- `TreeShape::changes(before, after, store, pause)` answers `TreeChanges{nodes, data, control}`: `nodes` is what `collect_changes` gives and the child sequences and spills of every record that
+  differs, `data` and `control` what those records name. Old records come from `diff_nodes`' removed leaves, kept as key and hash; when that walk cannot read an old node, every record of the
+  changed leaves counts as differing. The spine only is read on the old side: no superseded child sequence is fetched for it.
+- The renewal is inside `Space::hold_introduced` and `hold_beyond_own`, through `ClaimBarrier::renew_control_here(ids)` and `renew_data_here(ids)`, each answering what is not here. So the pull in
+  `exchange.cpp` renews too, with no change there.
+- A tree node not here after the renewal, or a CONTROL renewal that throws, refuses the head. A DATA renewal that fails takes its backend offline, so its objects are no longer here: the same as
+  not placed here, and the claim that follows is told `not_present`. (This corrects "a failed renewal: no" for DATA.)
+- When this node's own head is the offered head's parent both differences are one: `hold_beyond_own(..., introduced_held = true)` then renews nothing a second time. Only the accept handler passes it.
+- `renew` waits for the touch records to be durable before it answers, as a put does; `touch` still does not wait.
