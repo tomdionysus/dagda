@@ -155,7 +155,9 @@ DAGDA_EXPORT void append_classes(Bytes& payload, const ledger::PutClasses& class
 
 /// put_object, put_object_deferred, put_control_object, object_reply,
 /// control_object_reply: the id, then the bytes as a blob; for the two puts,
-/// the principal when given; for the two puts and object_reply, the classes when said.
+/// the principal when given; for the two puts and object_reply, the classes when said; for the three
+/// puts, the claim when there is one: the byte 0xfe (no principal's kind), the space, the author, and
+/// the number as a u64, none of them zero.
 struct DAGDA_EXPORT ObjectPayload {
   /// The object.
   ObjectId id{};
@@ -170,12 +172,15 @@ struct DAGDA_EXPORT ObjectPayload {
 };
 /// The most append_classes adds: the mark, the flags, the count and as many of the longest names as a record keeps.
 inline constexpr size_t classes_overhead = 1 + 1 + 4 + ledger::HeldLedger::max_classes * (4 + ledger::HeldLedger::max_class_name);
+/// What a put's claim adds: its mark, the space, the author and the number.
+inline constexpr size_t claim_overhead = 1 + 32 + 16 + 8;
 /// The most encode_object adds to an object's bytes: the id, the length, a principal
-/// of the longest id and prefix decode_principal takes, and the classes. A buffer this much
+/// of the longest id and prefix decode_principal takes, the classes and the claim. A buffer this much
 /// larger than the object is never grown.
-inline constexpr size_t object_overhead = 32 + 4 + 1 + (4 + 4096) + (4 + 4096) + classes_overhead;
+inline constexpr size_t object_overhead = 32 + 4 + 1 + (4 + 4096) + (4 + 4096) + classes_overhead + claim_overhead;
 /// Written into `into` (its bytes replaced, its capacity kept): a buffer taken from the node's
-/// transfer pool (Context::buffers), which Dannan gives back once the message is written.
+/// transfer pool (Context::buffers), which Dannan gives back once the message is written. Throws
+/// std::invalid_argument for a claim with no space, author or number.
 DAGDA_EXPORT Bytes encode_object(const ObjectId& id, std::span<const uint8_t> data, const std::optional<WritePrincipal>& principal = std::nullopt,
                                  Bytes into = {}, const ledger::PutClasses& classes = {}, const std::optional<contract::PutClaim>& claim = std::nullopt);
 /// Throws dannan::net::DecodeError past max_object_bytes.

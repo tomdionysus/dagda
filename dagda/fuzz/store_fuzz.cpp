@@ -72,9 +72,14 @@ const Registration object(
     [] {
       const Bytes bytes{1, 2, 3};
       const Bytes none;
+      contract::PutClaim claim;
+      claim.space.bytes.fill(1);
+      claim.author.bytes.fill(2);
+      claim.number = 3;
       return std::vector<Bytes>{message::encode_object(sample_id(1), bytes),
                                 message::encode_object(sample_id(2), bytes, sample_principal(dannan::contract::Principal::Kind::directory)),
-                                message::encode_object(sample_id(3), none, sample_principal(dannan::contract::Principal::Kind::node))};
+                                message::encode_object(sample_id(3), none, sample_principal(dannan::contract::Principal::Kind::node)),
+                                message::encode_object(sample_id(4), bytes, std::nullopt, {}, ledger::PutClasses::written("packs"), claim)};
     });
 
 const Registration principal(

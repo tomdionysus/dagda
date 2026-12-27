@@ -118,6 +118,7 @@ namespace {
 
 // No principal's kind, so what follows an object's bytes is told from its first byte.
 constexpr uint8_t classes_mark = 0xff;
+constexpr uint8_t claim_mark = 0xfe;
 constexpr uint8_t class_unknown = 1;
 constexpr uint8_t class_of_stored_kind = 2;
 constexpr uint8_t class_said_by_holder = 4;
@@ -153,14 +154,39 @@ ledger::PutClasses decode_classes(Reader& reader) {
   return out;
 }
 
-// What follows an object's bytes in a payload of its own: a principal, its classes, both or neither.
+bool whole(const contract::PutClaim& claim) { return claim.space != contract::SpaceId{} && claim.author != contract::NodeId{} && claim.number; }
+
+void encode_claim(Writer& writer, const contract::PutClaim& claim) {
+  if (!whole(claim)) throw std::invalid_argument("a put's claim with no space, author or number");
+  writer.u8(claim_mark);
+  writer.fixed(claim.space.bytes);
+  writer.fixed(claim.author.bytes);
+  writer.u64(claim.number);
+}
+
+// What follows the mark.
+contract::PutClaim decode_claim(Reader& reader) {
+  contract::PutClaim out;
+  out.space.bytes = reader.fixed<32>();
+  out.author.bytes = reader.fixed<16>();
+  out.number = reader.u64();
+  if (!whole(out)) throw DecodeError("a put's claim with no space, author or number");
+  return out;
+}
+
+// What follows an object's bytes in a payload of its own: a principal, its classes and the claim it is
+// put under, in that order, each there or not.
 template <typename Object>
 void decode_trailer(std::span<const uint8_t> payload, Reader& reader, Object& out) {
   const auto next = [&] { return payload[payload.size() - reader.remaining()]; };
-  if (reader.remaining() && next() != classes_mark) out.principal = decode_principal(reader);
+  if (reader.remaining() && next() != classes_mark && next() != claim_mark) out.principal = decode_principal(reader);
   if (reader.remaining() && next() == classes_mark) {
     (void)reader.u8();
     out.classes = decode_classes(reader);
+  }
+  if (reader.remaining() && next() == claim_mark) {
+    (void)reader.u8();
+    out.claim = decode_claim(reader);
   }
   reader.finish();
 }
@@ -174,13 +200,14 @@ void append_classes(Bytes& payload, const ledger::PutClasses& classes) {
 }
 
 Bytes encode_object(const ObjectId& id, std::span<const uint8_t> data, const std::optional<WritePrincipal>& principal, Bytes into,
-                    const ledger::PutClasses& classes, const std::optional<contract::PutClaim>&) {
+                    const ledger::PutClasses& classes, const std::optional<contract::PutClaim>& claim) {
   // The writer's bytes, laid out in one allocation of the exact size: an extent
   // written through a growing buffer is copied and its pages zeroed again.
   if (data.size() > 0xffffffffull) throw std::length_error("encoded blob too large");
   Writer tail;
   if (principal) encode_principal(tail, *principal);
   encode_classes(tail, classes);
+  if (claim) encode_claim(tail, *claim);
   const auto& trailer = tail.data();
   Bytes out = std::move(into);
   out.clear();
