@@ -11,10 +11,15 @@ State at 2026-12-27, 04:30Z. Detail and rulings: "Decisions", and "Working notes
 same list (`build/scratch/scrub/list.txt`; the ids come out the same), so that commits made since are in it; move every local branch, tag and clean worktree; keep `build/wt-bounded` (an unfinished merge) and
 `build/wt-heal085` (an uncommitted test edit) until their work is safe; two worktrees are another session's, told through the coordinator; the hashes quoted in these notes from after 0.4.0 are the old ones, to be
 mended from the commit map. **Nothing goes to the forge** until the coordinator says so, and that forced push needs a yes of its own.
-**Second: two findings of the bounded-calls run** (counts in `COMPLETED.md`):
-- `StoreRepair.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses` fails every time (20 of 20), on bounded-calls and on cluster-merges: after a loader read and `wait_local_copies_settled()` the joiner holds no copy
-  (`held()` 0, not 1). Class work of 5c, first run now. Find the mechanism before mending: the test's or the product's.
-- `StoreCallBound.AWriteCancelledWhileItWaitsForAWorkerNeverBegins` PASSED where it should have failed (`redcancel`, 17 of 17), so it does not prove `7a8bb481c`. Force the case, red first.
+The fresh rewrite is `build/scratch/scrub/final.git` (`final.log`; `final-old.git` is its source; it also carries `refs/keep/owedprobe` and `refs/keep/stackred`, two detached tips no branch holds). Its
+branches must equal `trial.git`'s wherever the source did not move. Commits made on feature/upgrade-check after `beb808072` are not in it: cherry-pick them onto the moved branch.
+**Second: two findings of the bounded-calls run, both faults of the tests, causes read in the code 2026-12-27, to be mended on the moved history** (counts in `COMPLETED.md`):
+- `StoreRepair.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses` reads as `loader`. Only a foreground or read-ahead read asks for a copy to be kept (`read_stages`, `interactive`; the store map's cache table, row 13), so
+  nothing is held and the case never reached what it tests. Mend: read as `foreground`; everything it expects stays. On feature/cluster-merges, then every branch holding it. Run it: the classes of a kept copy are
+  unproven until it passes.
+- `StoreCallBound.AWriteCancelledWhileItWaitsForAWorkerNeverBegins` passed before `7a8bb481c` because a write begun with its flag already set hands the flag to its device admission and cancels its peers' calls at its
+  first look, so it too answers cancelled and mostly lands nowhere. The case must tell "never began" from "began and stopped": look for what only a begun write leaves (who was asked or refused in its evidence, a
+  put call at the peer when the peer is the owner), red at `d91c57cd1`, green after. If nothing can tell them apart, the mend has no fault behind it and that is said.
 
 **In hand: stage 1 of the collection rule, the renewals, on feature/space-references (B1, B2 and A1 are written: seam `1aacbefa4`, red tests `14f3d0650`, code `eb8f6f18d`; nothing compiled).** The code is read; the design, with its
 places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-collection-rule.md`. Next: A2 and A3 (same file, the last two sections). The first half of their seam is `ac0e4e348`: `LocalStore::renew`, `StoragePool::renew`,
