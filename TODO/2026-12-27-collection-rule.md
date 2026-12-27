@@ -365,6 +365,20 @@ owed copy sent while the hold is open carries it. `grace_only` carries none.
 
 Cost, to be stated in the docs: up to 24 bytes in the record for each author that has put objects. One long hold keeps later numbers of its author open: more is kept, never less, and it is shown.
 
+**The ledger's form (2026-12-27, from reading `ledger/retention.cpp` and `ledger/object_trie.h`; replaces point 1's "a record is a list of (space, today's state)").** A trie value is at most 16 KiB
+(`ObjectTrie::value_max`). A record of every space naming one object would fill at about 200 spaces, and the next space's commit would fail: forks of one repository, or an object all of them hold, reach that. So a
+claim that names its space is a record of its own, one for each (object, space, kind, author), in a trie of its own for each class (`retention/ledger-data-named`, `retention/ledger-control-named`):
+- key: the first 16 bytes of the object's id, then the first 16 of sha256(space, kind, author). An object's claims are next to each other, so "is it claimed" reads its prefix and a walk in id order meets every space's.
+- value: the rest of the id, the space, the kind (commit or put), the author, the highest claim standing (0 for none), the highest release seen. Two claims whose keys are equal share a value as a list, so no collision loses one.
+- today's tries stay as they are and hold the claims of the zero space: an older ledger needs no conversion. Nothing in a named claim has a bound on spaces or authors; the old records keep theirs (682 origins).
+- journal operations 5 (claim: class, space, kind, author, sequence, ids) and 6 (release: class, space, the commit clock, the closed puts, ids). Prune and put again keep theirs and cover both tries.
+- `ClaimStore` gains `retain_named` (many claims under one sync; answers the ids refused because their number was already released), `release_named` (ids, one space's two marks) and `named_claims` (one object's).
+  `retained`, `next_retained`, `retained_ids`, `claim_objects` and `prune_unclaimed` see both. `put_again` also records for an object that only named claims know.
+- the `ledger` marker file says "2" once the named tries exist; a store so marked whose named directory is missing is refused, never read as having no claims. The state layout's v20 marker, which refuses the older
+  reader, lands in the same release as the first writer of a named claim.
+- the release walk over the named claims comes with the rule: it needs each space's own live set, not one for all.
+- **To settle before the code:** the width of the space's id in the record. `TODO/2026-12-06-layout-v20.md` gives v20 a 48-byte space id (`space_id_v20`), and may widen object ids too: read it first.
+
 **Still to read before the code:** how the claims journal is made durable beside a
 deferred put's barrier; the put handler and the write path's evidence in `store/distributed_store.cpp`. **To settle with step 6:** a holder that still has claims of an author R17 dropped: no entry must not read as "never closed" for ever.
 Its red test is named now, by the coordinator's order: `LedgerPutClaims.ADroppedAuthorsPutClaimsStillGo`.
