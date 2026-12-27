@@ -83,6 +83,8 @@ class DAGDA_EXPORT SharedBytes {
 
 /// The highest sequence a head has incorporated, per author.
 using HeadClock = std::map<NodeId, uint64_t>;
+/// The most authors a clock, or a record's closed puts, may name.
+inline constexpr uint32_t clock_authors_max = 65536;
 
 /// A commit: immutable, and named by the hash of its generation, its primary
 /// parent, its payload and the puts it closes.
@@ -168,12 +170,14 @@ DAGDA_EXPORT Hash256 record_hash(uint64_t generation, const Hash256& previous, s
 DAGDA_EXPORT HeadClock closed_puts_change(const HeadClock& before, const HeadClock& now);
 /// `before` with a closed_puts_change() made to it.
 DAGDA_EXPORT HeadClock closed_puts_after(HeadClock before, const HeadClock& change);
-/// Whether the record's hash holds over its fields.
+/// Whether the record's hash holds over its fields, and its closed puts are such as a record may
+/// hold: at most clock_authors_max, none of them 0.
 DAGDA_EXPORT bool valid_record(const Record& record);
 /// generation 1, no parent: what a space begins at, given the owner's constant.
 DAGDA_EXPORT Record genesis_record(std::span<const uint8_t> payload);
 
-/// The record's wire and disk form.
+/// The record's wire and disk form: its closed puts follow the payload only when there are any.
+/// Throws std::runtime_error for closed puts of 0, or more than clock_authors_max.
 DAGDA_EXPORT Bytes encode_record(const Record& record);
 /// Reads that form. Throws DecodeError for anything else, a record whose hash does not hold included.
 DAGDA_EXPORT Record decode_record(std::span<const uint8_t> bytes);
@@ -188,7 +192,9 @@ DAGDA_EXPORT Bytes encode_acceptance_set(const std::vector<Acceptance>& values);
 /// Reads that form. Throws DecodeError for anything else.
 DAGDA_EXPORT std::vector<Acceptance> decode_acceptance_set(std::span<const uint8_t> bytes);
 
-/// The entry's wire and journal form.
+/// The entry's wire and journal form: its closed puts follow the payload only when there are any.
+/// Throws std::runtime_error past merge_parents_limit or clock_authors_max, and for closed puts of 0
+/// beside a whole body; beside a delta 0 is an author the record has not and its primary parent had.
 DAGDA_EXPORT Bytes encode_history_entry(const HistoryEntry& entry);
 /// Reads that form. Throws DecodeError for anything else, past merge_parents_limit included.
 DAGDA_EXPORT HistoryEntry decode_history_entry(std::span<const uint8_t> bytes);

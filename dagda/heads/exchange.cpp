@@ -647,7 +647,7 @@ std::optional<Record> Exchange::fetch_record(const Hash256& hash, FrameType fram
       const auto reply = reply_of(wait_call(pending));
       if (reply.type != _options.types.history_entry_reply) continue;
       auto entry = decode_history_entry(reply.payload);
-      Record record{entry.generation, entry.previous, entry.hash, std::move(entry.payload)};
+      Record record{entry.generation, entry.previous, entry.hash, std::move(entry.payload), std::move(entry.closed_puts)};
       if (entry.body == HistoryEntry::Body::full && record.hash == hash && valid_record(record)) return record;
       _logger.warn("metadata record: " + owner.host + " returned another than the one asked for, hash=" + dannan::encoding::hex(hash.bytes));
     } catch (const std::exception& error) {
@@ -837,12 +837,17 @@ HistoryEntry Exchange::commit_history_entry(const Record& record, std::span<cons
   entry.hash = record.hash;
   entry.previous_known = record.generation > 1 && record.previous != Hash256{};
   entry.merge_parents = _space->codec()->head_fields(_space->codec()->decode_full(record.payload)).merge_parents;
-  if (!delta.empty()) {
+  // A delta's closed puts are told from the primary parent's: without it here, or past what an entry
+  // may name, the body goes whole.
+  const auto parent = delta.empty() ? nullptr : _space->replica().materialized(record.previous);
+  if (parent) entry.closed_puts = closed_puts_change(parent->record.closed_puts, record.closed_puts);
+  if (parent && entry.closed_puts.size() <= clock_authors_max) {
     entry.body = HistoryEntry::Body::delta;
     entry.payload.assign(delta.begin(), delta.end());
   } else {
     entry.body = HistoryEntry::Body::full;
     entry.payload.assign(record.payload.begin(), record.payload.end());
+    entry.closed_puts = record.closed_puts;
   }
   return entry;
 }
@@ -1403,7 +1408,13 @@ void Exchange::reconcile(const std::vector<Peer>& nodes, const Record& left, con
   reconciliation.generation = std::max(left.generation, right.generation) + 1;
   reconciliation.previous = left.hash;
   reconciliation.payload = codec.encode_full(result.state);
-  reconciliation.hash = record_hash(reconciliation.generation, reconciliation.previous, reconciliation.payload);
+  // A put closed on either side is closed: the greater of each author's.
+  reconciliation.closed_puts = left.closed_puts;
+  for (const auto& [author, number] : right.closed_puts) {
+    auto& closed = reconciliation.closed_puts[author];
+    closed = std::max(closed, number);
+  }
+  reconciliation.hash = record_hash(reconciliation.generation, reconciliation.previous, reconciliation.payload, reconciliation.closed_puts);
   if (auto* costs = _space->_costs) {
     costs->record_bytes_encoded.fetch_add(reconciliation.payload.size(), std::memory_order_relaxed);
     costs->record_bytes_hashed.fetch_add(reconciliation.payload.size(), std::memory_order_relaxed);

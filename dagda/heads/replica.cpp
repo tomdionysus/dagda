@@ -389,6 +389,8 @@ std::shared_ptr<const Materialization> Replica::make_materialization(Record reco
   uint64_t bytes = sizeof(Materialization) + sizeof(Bytes) + 64;
   bytes += record.payload.size();
   bytes += _codec->resident_bytes(state);
+  // A map's entry and its links.
+  bytes += record.closed_puts.size() * (sizeof(HeadClock::value_type) + 40);
   auto fields = _codec->head_fields(state);
   return std::make_shared<const Materialization>(Materialization{std::move(record), std::move(state), std::move(fields), bytes});
 }
@@ -933,6 +935,7 @@ void Replica::load_history() {
         record.previous = entry.previous;
         record.hash = entry.hash;
         record.payload = entry.payload;
+        record.closed_puts = entry.closed_puts;
         if (!valid_record_counted(record)) throw DecodeError("invalid full metadata history record");
         // Not decoded: the frame and the hash bind the identity, and a head is
         // decoded and cross-checked when materialised.
@@ -1326,6 +1329,7 @@ void Replica::ensure_history_root(const Record& record) {
   root.merge_parents = _codec->head_fields(decode_counted(record.payload)).merge_parents;
   root.body = HistoryEntry::Body::full;
   root.payload.assign(record.payload.begin(), record.payload.end());
+  root.closed_puts = record.closed_puts;
   append_history(root);
   (void)cache_materialization_locked(record);
 }
@@ -1344,6 +1348,7 @@ HistoryEntry Replica::history_for_current(std::span<const uint8_t> delta) {
   } else {
     entry.body = HistoryEntry::Body::full;
     entry.payload.assign(_current.payload.begin(), _current.payload.end());
+    entry.closed_puts = _current.closed_puts;
   }
   return entry;
 }
@@ -1431,6 +1436,7 @@ std::shared_ptr<const Materialization> Replica::materialized_locked(const Hash25
       working_record.previous = anchor.previous;
       working_record.hash = anchor.hash;
       working_record.payload = std::move(anchor.payload);
+      working_record.closed_puts = std::move(anchor.closed_puts);
       if (!valid_record_counted(working_record)) return {};
       working_state = decode_counted(working_record.payload);
       if (_codec->head_fields(working_state).merge_parents != anchor.merge_parents) return {};
@@ -1447,6 +1453,7 @@ std::shared_ptr<const Materialization> Replica::materialized_locked(const Hash25
       next.previous = child.previous;
       next.hash = child.hash;
       next.payload = encode_after_counted(child.payload, working_state);
+      next.closed_puts = closed_puts_after(std::move(working_record.closed_puts), child.closed_puts);
       if (!valid_record_counted(next) || _codec->head_fields(working_state).merge_parents != child.merge_parents) return {};
       working_record = std::move(next);
     }
@@ -1612,6 +1619,7 @@ std::optional<HistoryEntry> Replica::full_history_record(const Hash256& hash) co
   entry.merge_parents = value->fields.merge_parents;
   entry.body = HistoryEntry::Body::full;
   entry.payload.assign(value->record.payload.begin(), value->record.payload.end());
+  entry.closed_puts = value->record.closed_puts;
   return entry;
 }
 
@@ -1683,6 +1691,7 @@ bool Replica::reanchor_history(const HistoryEntry& input) {
   record.previous = input.previous;
   record.hash = input.hash;
   record.payload = input.payload;
+  record.closed_puts = input.closed_puts;
   if (!valid_record_counted(record)) return false;
   State state;
   try {
@@ -1770,10 +1779,12 @@ bool Replica::import_history(const HistoryEntry& input) {
     State state;
     if (entry.body == HistoryEntry::Body::full) {
       record.payload = entry.payload;
+      record.closed_puts = entry.closed_puts;
       state = decode_counted(record.payload);
     } else {
       state = apply_delta(parent->state, entry.payload);
       record.payload = encode_after_counted(entry.payload, state);
+      record.closed_puts = closed_puts_after(parent->record.closed_puts, entry.closed_puts);
     }
     if (!valid_record_counted(record) || _codec->head_fields(state).merge_parents != entry.merge_parents) return false;
     candidate = make_materialization(std::move(record), std::move(state));
@@ -1833,12 +1844,16 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
     return false;
   }
 
-  if (!encoded_delta.empty() && entry.previous_known && materialized(entry.previous)) {
+  const auto base = !encoded_delta.empty() && entry.previous_known ? materialized(entry.previous) : nullptr;
+  if (base) entry.closed_puts = closed_puts_change(base->record.closed_puts, record.closed_puts);
+  // A change of more authors than an entry may name goes as a whole body.
+  if (base && entry.closed_puts.size() <= clock_authors_max) {
     entry.body = HistoryEntry::Body::delta;
     entry.payload.assign(encoded_delta.begin(), encoded_delta.end());
   } else {
     entry.body = HistoryEntry::Body::full;
     entry.payload.assign(record.payload.begin(), record.payload.end());
+    entry.closed_puts = record.closed_puts;
   }
 
   std::shared_ptr<const Materialization> reconstructed;
@@ -1858,6 +1873,7 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
       value.previous = entry.previous;
       value.hash = entry.hash;
       value.payload = encode_after_counted(entry.payload, state);
+      value.closed_puts = closed_puts_after(parent->record.closed_puts, entry.closed_puts);
       reconstructed = make_materialization(std::move(value), std::move(state));
     }
   } catch (const MaintenanceStopping&) {
@@ -1866,7 +1882,7 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
     return false;
   }
   if (!reconstructed || reconstructed->record.generation != record.generation || reconstructed->record.previous != record.previous ||
-      reconstructed->record.hash != record.hash || reconstructed->record.payload != record.payload) {
+      reconstructed->record.hash != record.hash || reconstructed->record.payload != record.payload || reconstructed->record.closed_puts != record.closed_puts) {
     // The caller falls back to a whole body; this log is the delta's only trace.
     if (entry.body == HistoryEntry::Body::delta)
       _logger.debug("metadata delta body rejected generation=" + std::to_string(record.generation) + " reason=" +
@@ -2211,6 +2227,7 @@ std::shared_ptr<const Materialization> Replica::materialized(const Hash256& hash
       working_record.previous = anchor.previous;
       working_record.hash = anchor.hash;
       working_record.payload = std::move(anchor.payload);
+      working_record.closed_puts = std::move(anchor.closed_puts);
       if (!valid_record_counted(working_record)) return {};
       working_state = decode_counted(working_record.payload);
       if (_codec->head_fields(working_state).merge_parents != anchor.merge_parents) return {};
@@ -2227,6 +2244,7 @@ std::shared_ptr<const Materialization> Replica::materialized(const Hash256& hash
       record.previous = child.previous;
       record.hash = child.hash;
       record.payload = encode_after_counted(child.payload, working_state);
+      record.closed_puts = closed_puts_after(std::move(working_record.closed_puts), child.closed_puts);
       if (!valid_record_counted(record) || _codec->head_fields(working_state).merge_parents != child.merge_parents) return {};
       working_record = std::move(record);
     }
@@ -2331,6 +2349,7 @@ bool Replica::compact_history_if_safe(size_t record_threshold, uint64_t byte_thr
   root.merge_parents = _codec->head_fields(decode_counted(_committed.payload)).merge_parents;
   root.body = HistoryEntry::Body::full;
   root.payload.assign(_committed.payload.begin(), _committed.payload.end());
+  root.closed_puts = _committed.closed_puts;
 
   auto file = encode_history_frame(root);
   std::map<Hash256, HistoryIndexEntry> history;
@@ -2344,6 +2363,7 @@ bool Replica::compact_history_if_safe(size_t record_threshold, uint64_t byte_thr
     entry.merge_parents = old.merge_parents;
     entry.body = HistoryEntry::Body::full;
     entry.payload.assign(value->record.payload.begin(), value->record.payload.end());
+    entry.closed_puts = value->record.closed_puts;
     const auto frame = encode_history_frame(entry);
     auto index = index_history_entry(entry, file.size(), frame.size());
     index.stored_at = old.stored_at;

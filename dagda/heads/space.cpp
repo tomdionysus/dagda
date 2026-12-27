@@ -340,7 +340,8 @@ Record Space::maybe_reconfigure(const Record& initial) {
   proposed.generation = initial.generation + 1;
   proposed.previous = initial.hash;
   proposed.payload = _spec.codec->encode_full(changed);
-  proposed.hash = record_hash(proposed.generation, proposed.previous, proposed.payload);
+  proposed.closed_puts = initial.closed_puts;
+  proposed.hash = record_hash(proposed.generation, proposed.previous, proposed.payload, proposed.closed_puts);
   if (_services.publish_policy) {
     _services.publish_policy(proposed);
   } else {
@@ -756,7 +757,8 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
     Record proposed;
     proposed.generation = current.generation + 1;
     proposed.previous = current.hash;
-    proposed.hash = record_hash(proposed.generation, proposed.previous, payload);
+    proposed.closed_puts = current.closed_puts;
+    proposed.hash = record_hash(proposed.generation, proposed.previous, payload, proposed.closed_puts);
     if (_costs) _costs->record_bytes_hashed.fetch_add(payload.size(), std::memory_order_relaxed);
     proposed.payload = std::move(payload);
 
