@@ -24,7 +24,8 @@ build hosts deleted; GitHub's own two merged pull request refs, which only GitHu
 
 **Written in that slice:** the numbers (`heads/put_numbers.{h,cpp}`, `Replica::open_put`), the record's half (`closed_puts_after`), the hold's (`OperationHold::number()` takes one at the first put, `given()` says it, the last share closes it, and a commit that has the
 only share left closes it in its own head: `heads::PutClosing`, the last argument of `Space::mutate` and `mutate_delta`), and `--reverse`'s refusal of a state that holds put numbers or closed puts (`HeadsPass::plan()`), with the manifest reader's hash check, which had left closed puts out.
-**Next, in order:** (1) the wire, the put calling `number()`: designed ("The wire slice" in the collection-rule file, with its list of tests), in hand on feature/space-references: the message's trailer (`StoreMessages`, three cases, red before code), then the holder's claim; (2) the holder's question; (3) layout v20; then stage 3, the rule. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
+**Next, in order:** (1) the wire, the put calling `number()`: designed ("The wire slice" in the collection-rule file, with its list of tests), in hand on feature/space-references. The message's trailer is written (`7e2e4238` red, three `StoreMessages` cases; `ac71866c` the code), neither compiled nor run. Next the holder's claim: one function, `store/put_claim.{h,cpp}`, for this node's own copy and a peer's,
+with `ClaimLocks`' bounded wait for a delete and the named claim on `WriteOptions`; its tests in `store_put_claim_test.cpp`, red first. Then the pool's claims sync, the barrier's probe, a CONTROL object's put claim, and owed copies; (2) the holder's question; (3) layout v20; then stage 3, the rule. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
 
 **The class placement run has ended** (counts in `COMPLETED.md`); three of its 1043 suite cases failed. `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is a known red. Two are to be looked at:
 `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s; an object dropped stays on `a`; likely the same fault, not shown) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
@@ -38,8 +39,7 @@ Both designs are at the end of `TODO/2026-12-27-collection-rule.md`: "Stage 1, a
 **A fault found on reading, in step 7's declaration:** `TreeShape`'s `first_unsaid` gave a leaf record to the shape reader from its key, so the key was read as the value: a declaration would be refused, or
 name the wrong key. Mended in `53f51fd9` (feature/space-references), not compiled. `HeadsDeclaration.*` forces it. Every queued tree on build-host-3 from run7c on
 has the mend; run7b keeps one without it, so **run7b ends "red7b 1; green7b 1; mended7b 0;"**: its green step is this fault's red. run5cd and run7a predate the function.
-**On build-host-3, two cores:** run7a did not compile its red tree (17:46Z): my mend for the spine calls had been put on it too, where the store is still a reference. The original red tree is shipped again; it waits in the queue
-for its cores. Then run7b to run7g, run5cd. run7h is not run.
+**On build-host-3, two cores:** run7a did not compile its red tree (17:46Z): my mend for the spine calls had been put on it too, where the store is still a reference. The original red tree is shipped again and runs since 17:53Z. Then run7b to run7g, run5cd. run7h is not run.
 **The push of 02:26Z is done** (Decisions). Six branches never go to GitHub.
 Dannan's `no_space_named` is on its develop, `130851d2`, last of cluster::Reason.
 
@@ -1875,6 +1875,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **A put's claim is first made durable by its own sync, then by the pool's** (27 December). The holder's claim lands first with `retain_named`, durable before the bytes, for a deferred put too: right from the start, at a state-device sync a put. The slice after it moves the deferred put's sync into the pool's flush
+  (one a flush), red tests first. Both are in 0.9.0; the first is not released without the second.
 - **A holder writes a put's claim before the put's bytes, and the claims are synced with the DATA flush (2026-12-27, Dagda's; designed, not built).** Claim first: once it stands no delete can pass its check, where bytes first would leave
   a gap. The claims guard is never held across the DATA device; a put that meets a delete in progress waits for its mark to go, within the call's own end. A deferred put's claim is appended unsynced and synced before any DATA generation
   is made durable, not in the barrier's handler: another caller's flush can cover the generation first. Reason for not syncing each: one state-device sync an extent.
