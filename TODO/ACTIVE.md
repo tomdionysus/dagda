@@ -16,8 +16,8 @@ run7a to run7g and run5cd do the same now.
 needs a yes of its own. Left: clones on the build hosts deleted.
 **First: two findings of the bounded-calls run, causes read in the code** (counts in `COMPLETED.md`):
 - `StoreRepair.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`: a fault of the test, mended in `b28e3b26`: its suite ran 6 and passed 6, this case among them. It reads as `loader`; only a foreground or read-ahead read asks for a copy to be kept (`read_stages`, `interactive`; the store
-  map's cache table, row 13), so nothing is held and the case never reached what it tests. Mend: read as `foreground`; everything it expects stays. On feature/cluster-merges; still to be carried to
-  feature/bounded-calls, class-placement, object-classes and space-references.
+  map's cache table, row 13), so nothing is held and the case never reached what it tests. Mend: read as `foreground`; everything it expects stays. Carried to feature/bounded-calls,
+  class-placement, object-classes and space-references, and pushed.
 - `StoreCallBound.AWriteCancelledWhileItWaitsForAWorkerNeverBegins` passed before the mend `8970dd2ec`: at `replicated` this node's own admission sees the flag and refuses, so no peer is asked. The fault is real at
   `durable`, where every member is asked at once before the flag is looked at: a write its caller had ended is sent to its owner. A second case forces that, and both say that no node was tried
   (added in `11383ca2`, running): red with the test on `d101892ae`, green on feature/bounded-calls.
@@ -1868,9 +1868,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
-- **A put's claim is an ordinary claim, and its frontier an entry of the head's clock (2026-12-27, Dagda's; the way to do what draft 2's D asks).** One number for each hold, under a chain derived from the author. Reason: a clock already
-  joins by the greater value, merges, travels in deltas and releases claims, so no head form, ledger kind or release path is added. Its price is a second clock entry for a writer that puts, and one more duty for an owner's `advance_clock`.
-
+- **The put numbers an author has closed are a field of Dagda's own record, `closed_puts` (2026-12-27; the coordinator refused a second clock entry).** One number for each hold. Reason: the clock keeps one meaning and all its 65,536
+  writers, and Dagda writes and joins the field itself, so no host's codec or `advance_clock` changes.
 - **A put names its space by the hold (2026-12-27, Dagda's, under LDC's ruling that a put naming no space is refused).** `heads::OperationHold` is already one space's,
   is taken before the put and goes to the commit, so a second handle for each object, and a space id that could disagree with the hold, are not needed. One hold serves every put of a commit.
 
