@@ -236,5 +236,32 @@ the hold starts at the first open by 0.9.0 whichever way the node came there; a 
 moves the fact, so commits it makes after a way back leave S not caught up at the next open. Tests
 14 and 15. It ends by itself: each space's list runs in ordinary running.
 
+**Condition 1, how the origin is reserved (design, 2026-12-27; the audits of 0.7.0 and 0.8.6 may add
+to it).** An origin is 16 random bytes: authors are drawn by Dannan's `NodeId::random()` at
+`heads/replica.cpp:473` and `:493` and `heads/own_files.cpp:213`, and a node's own id is another. No
+bit pattern is outside what a released build can draw, so the reservation has three parts:
+
+- In 0.9.0 the draw is one function that takes its entropy and draws again on the shadow's origin; a
+  node whose id is that origin refuses to start by name; a head whose clock lists it, and a claim
+  given under it by a host or a peer, are refused by name. Test 16.
+- The shadow's sequence starts at 2^63 and only rises (a record refuses an add at or below what a
+  release has seen, so each new shadow of an object takes the next). A released build's release
+  takes an add only when a clock lists its origin at or past its sequence: a clock would need an
+  author with the reserved id that had made 2^63 commits. Chance alone (one draw in 2^128, the same
+  odds two authors' ids already rest on) is then not enough.
+- The instant delete of the released builds (`store/remove.cpp`, `release_observed` with the
+  caller's clock, then "kept by claim" where an add stands) keeps a shadowed object unless the
+  caller's clock lists the shadow; where that clock comes from is in the audits' list.
+
+**A shadow with no named claim is released only when the named ledgers are whole.** A state whose
+old ledger holds shadows and whose named ledgers are missing is refused by name, never read as "no
+named claim" (the case `AStoreWhoseNamedClaimsAreMissingIsRefused` stays, restated).
+
+**How the tests read the shadow.** `claims()` reads the old ledger alone, so the ledger cases need no
+new name: after a named claim, `claims(class, object).adds` holds one origin, the same for every
+object, class and store, and no author's. Test 1's real proof is the released test binary over a
+state 0.9.0 wrote: one test file, kept in this repository and compiled into a scratch copy of the
+released tree by the run script, opens the directory an environment variable names.
+
 Its answers to the questions: (1) the way back is offered; the preserved copy holds its own claims
 and ends by itself after the grace, and a revert after that is refused by name. (2) Accepted.
