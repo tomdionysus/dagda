@@ -165,6 +165,8 @@ struct DAGDA_EXPORT ObjectPayload {
   std::optional<WritePrincipal> principal;
   /// The classes said; nothing when it is of its stored kind's alone.
   std::optional<ledger::PutClasses> classes = std::nullopt;
+  /// The claim it is put under; nothing for bytes no space's head will name.
+  std::optional<contract::PutClaim> claim = std::nullopt;
 };
 /// The most append_classes adds: the mark, the flags, the count and as many of the longest names as a record keeps.
 inline constexpr size_t classes_overhead = 1 + 1 + 4 + ledger::HeldLedger::max_classes * (4 + ledger::HeldLedger::max_class_name);
@@ -175,7 +177,7 @@ inline constexpr size_t object_overhead = 32 + 4 + 1 + (4 + 4096) + (4 + 4096) +
 /// Written into `into` (its bytes replaced, its capacity kept): a buffer taken from the node's
 /// transfer pool (Context::buffers), which Dannan gives back once the message is written.
 DAGDA_EXPORT Bytes encode_object(const ObjectId& id, std::span<const uint8_t> data, const std::optional<WritePrincipal>& principal = std::nullopt,
-                                 Bytes into = {}, const ledger::PutClasses& classes = {});
+                                 Bytes into = {}, const ledger::PutClasses& classes = {}, const std::optional<contract::PutClaim>& claim = std::nullopt);
 /// Throws dannan::net::DecodeError past max_object_bytes.
 DAGDA_EXPORT ObjectPayload decode_object(std::span<const uint8_t> payload);
 /// The same, the bytes borrowed from `payload` rather than copied: an extent received is
@@ -189,6 +191,8 @@ struct DAGDA_EXPORT ObjectView {
   std::optional<WritePrincipal> principal;
   /// The classes said; nothing when it is of its stored kind's alone.
   std::optional<ledger::PutClasses> classes = std::nullopt;
+  /// The claim it is put under; nothing for bytes no space's head will name.
+  std::optional<contract::PutClaim> claim = std::nullopt;
 };
 DAGDA_EXPORT ObjectView decode_object_view(std::span<const uint8_t> payload);
 /// object_reply laid out for its bytes to be read straight into it: `payload` is

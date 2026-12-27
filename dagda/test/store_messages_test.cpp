@@ -427,6 +427,83 @@ TEST(StoreMessages, APutOrAClaimCarriesItsPrincipalAfterMachasFields) {
   EXPECT_THROW(decode_retain(short_claim), dannan::net::DecodeError);
 }
 
+contract::PutClaim claim_of(uint8_t space, uint8_t author, uint64_t number) {
+  contract::PutClaim out;
+  out.space.bytes.fill(space);
+  out.author.bytes.fill(author);
+  out.number = number;
+  return out;
+}
+
+// The collection rule, stage 2: a put says which hold of which writer for which space it is under, after
+// what it said before. One that says none is the payload it always was.
+TEST(StoreMessages, APutCarriesTheClaimItIsMadeUnder) {
+  const auto claim = claim_of(0x22, 0x33, 0x0102030405060708);
+  const auto said = "fe" + std::string(64, '2') + std::string(32, '3') + "0102030405060708";
+  const WritePrincipal alice{{dannan::contract::Principal::Kind::directory, "alice"}, "lugh/secrets"};
+  ledger::PutClasses classes;
+  classes.said = ledger::PutClasses::Said::writer;
+  classes.classes.names = {"packs"};
+
+  for (const bool with_principal : {false, true})
+    for (const bool with_classes : {false, true}) {
+      SCOPED_TRACE(std::string(with_principal ? "a principal" : "no principal") + (with_classes ? ", classes" : ", no classes"));
+      const auto principal = with_principal ? std::optional(alice) : std::nullopt;
+      const auto given = with_classes ? classes : ledger::PutClasses{};
+      const auto plain = encode_object(id_a, dagda_bytes, principal, {}, given);
+      EXPECT_FALSE(decode_object(plain).claim.has_value());
+      const auto with = encode_object(id_a, dagda_bytes, principal, {}, given, claim);
+      EXPECT_EQ(hex(with), hex(plain) + said);
+      EXPECT_EQ(with.capacity(), with.size());
+
+      const auto wire = unhex(hex(plain) + said);
+      ObjectPayload owned;
+      ASSERT_NO_THROW(owned = decode_object(wire));
+      EXPECT_EQ(owned.claim, std::optional(claim));
+      EXPECT_EQ(owned.data, dagda_bytes);
+      EXPECT_EQ(owned.principal, principal);
+      EXPECT_EQ(owned.classes.has_value(), with_classes);
+      const auto view = decode_object_view(wire);
+      EXPECT_EQ(view.claim, std::optional(claim));
+      EXPECT_EQ(view.principal, principal);
+      EXPECT_EQ(view.classes.has_value(), with_classes);
+    }
+}
+
+// A claim that names no space, no author or no number would keep the object for nobody or for ever: the
+// writer cannot say one and a holder does not read one, nor one cut short, said twice or out of its place.
+TEST(StoreMessages, APutsClaimIsWholeOrRefused) {
+  const auto plain = hex(encode_object(id_a, dagda_bytes));
+  const auto wire = [&](const contract::PutClaim& claim) { return plain + "fe" + hex(claim.space.bytes) + hex(claim.author.bytes) + "0000000000000007"; };
+  const auto whole = wire(claim_of(1, 2, 7));
+  ASSERT_NO_THROW((void)decode_object(unhex(whole)));
+
+  for (const auto& claim : {claim_of(0, 2, 7), claim_of(1, 0, 7), claim_of(1, 2, 0)})
+    EXPECT_THROW((void)encode_object(id_a, dagda_bytes, std::nullopt, {}, {}, claim), std::invalid_argument);
+  EXPECT_THROW((void)decode_object(unhex(wire(claim_of(0, 2, 7)))), dannan::net::DecodeError);
+  EXPECT_THROW((void)decode_object(unhex(wire(claim_of(1, 0, 7)))), dannan::net::DecodeError);
+  EXPECT_THROW((void)decode_object(unhex(whole.substr(0, whole.size() - 16) + "0000000000000000")), dannan::net::DecodeError);
+  EXPECT_THROW((void)decode_object(unhex(whole.substr(0, whole.size() - 2))), dannan::net::DecodeError);
+  EXPECT_THROW((void)decode_object(unhex(whole + whole.substr(plain.size()))), dannan::net::DecodeError);
+  // The principal comes before it.
+  EXPECT_THROW((void)decode_object(unhex(whole + "01" + "00000005616c696365" + "00000000")), dannan::net::DecodeError);
+}
+
+// A buffer taken for an object and object_overhead more never grows, whatever the put says.
+TEST(StoreMessages, ThePutThatSaysTheMostFitsTheOverhead) {
+  const WritePrincipal longest{{dannan::contract::Principal::Kind::directory, std::string(4096, 'i')}, std::string(4096, 'p')};
+  ledger::PutClasses classes;
+  classes.said = ledger::PutClasses::Said::holder;
+  for (size_t i = 0; i < ledger::HeldLedger::max_classes; ++i) {
+    auto name = std::to_string(100000 + i);
+    name.resize(ledger::HeldLedger::max_class_name, 'c');
+    classes.classes.names.insert(name);
+  }
+  const auto payload = encode_object(id_a, dagda_bytes, longest, {}, classes, claim_of(1, 2, 7));
+  EXPECT_EQ(payload.size(), dagda_bytes.size() + object_overhead);
+  EXPECT_TRUE(decode_object(payload).claim.has_value());
+}
+
 // Step 7b, the instant delete, Dagda's own types from 768: the request is the
 // observed clock as the claims' release frame carries it, the ids and the
 // writer; the reply a replica's refusal (its generation and reason) or each

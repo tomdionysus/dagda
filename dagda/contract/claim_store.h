@@ -71,6 +71,21 @@ struct DAGDA_EXPORT NamedClaim {
   auto operator<=>(const NamedClaim&) const = default;
 };
 
+/// What a put says of itself to every holder: the space it is for, whose hold it is under and that
+/// hold's number. The claim it makes keeps the object there until the number is closed.
+struct DAGDA_EXPORT PutClaim {
+  /// The space whose head may come to name the object; never zero.
+  SpaceId space{};
+  /// The writer whose hold it is; never zero.
+  NodeId author{};
+  /// The hold's number; never zero.
+  uint64_t number = 0;
+  /// The claim a holder makes of it.
+  NamedClaim claim() const { return {space, ClaimKind::put, author, number}; }
+  /// Equal when every part is.
+  bool operator==(const PutClaim&) const = default;
+};
+
 /// How far one space's head has seen each author. A release takes the claims at or below these, of
 /// this space alone.
 struct DAGDA_EXPORT SpaceMark {

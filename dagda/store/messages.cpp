@@ -174,7 +174,7 @@ void append_classes(Bytes& payload, const ledger::PutClasses& classes) {
 }
 
 Bytes encode_object(const ObjectId& id, std::span<const uint8_t> data, const std::optional<WritePrincipal>& principal, Bytes into,
-                    const ledger::PutClasses& classes) {
+                    const ledger::PutClasses& classes, const std::optional<contract::PutClaim>&) {
   // The writer's bytes, laid out in one allocation of the exact size: an extent
   // written through a growing buffer is copied and its pages zeroed again.
   if (data.size() > 0xffffffffull) throw std::length_error("encoded blob too large");
