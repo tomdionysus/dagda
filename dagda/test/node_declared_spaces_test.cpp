@@ -121,7 +121,7 @@ store::ObjectId control_object(ClusterNode& node, uint64_t n) {
 std::vector<store::ObjectId> tree_nodes(ClusterNode& node, const heads::SpaceId& id) {
   std::vector<store::ObjectId> out;
   auto* space = node.dagda_node().spaces()->find(id);
-  const auto view = space ? space->current() : nullptr;
+  const auto view = space ? space->current() : std::nullopt;
   if (!view) {
     ADD_FAILURE() << "no view";
     return out;
@@ -165,7 +165,7 @@ void collect_beside_a_commit(ClusterNode& node, dannan::test::SteppedWall& wall)
   due.gc_due = true;
   for (int step = 0; step < 5; ++step) {
     if (step) wall.advance(24h * 11);
-    for (int pass = 0; pass < 2; ++pass) (void)node.dagda_node().collector().pass(due);
+    for (int pass = 0; pass < 2; ++pass) (void)node.dagda_node().collector()->pass(due);
   }
 }
 
@@ -779,7 +779,7 @@ class HeldAtClaim final : public heads::ClaimBarrier {
   bool retain_control_here(const std::vector<store::ObjectId>& ids, const heads::Dot&) override {
     for (const auto& id : ids) {
       claimed_ids.fetch_add(1);
-      if (!holds || !holds->held(id)) unheld.fetch_add(1);
+      if (!holds || !holds.load()->held(id)) unheld.fetch_add(1);
     }
     return true;
   }
@@ -1228,7 +1228,7 @@ TEST(NodeDeclaredSpaces, SoonerWhatIsLostOrNotHereYetIsNotCalledGone) {
   ASSERT_TRUE(put(at.a, at.space, "k", {}));
   auto ahead = head_now(at.a, at.space);
   ahead.generation += 10;
-  ahead.hash[0] ^= 1;
+  ahead.hash.bytes[0] ^= 1;
   const auto unheard = looked_up(at.a, at.space, ahead, "k");
   EXPECT_FALSE(unheard.finished);
   EXPECT_FALSE(unheard.read_again) << unheard.why;
