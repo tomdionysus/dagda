@@ -16,9 +16,14 @@ fails, Dannan takes the reason text at once. Then release that claim, delete the
 - **`LocalStore::put_sealed` of an object already held answers true and renews nothing: a gap draft 2 does not list.** `StoragePool::put_sealed` calls it; that one's callers are still to be
   found. Its own red test is B2. Tell LDC with stage 1's report.
 - `ControlTreeNodeStore::put` returns at a node already held (`_found`) without renewing it: A1. The packed branch of a re-put renews and is right.
-- A2 (a member taking a head walks the difference and renews before it answers) and A3 (a key written again with the same object): the code paths are not read yet.
+- A2 (a member taking a head walks the difference and renews before it answers): traced through `Exchange::store_commit_on` and `accept_commit_on` to `Replica::store_commit` and `Replica::accept`;
+  neither looks at the tree or renews. The walk's likely place is `Space::admit`. Still to read: the handlers in heads/spaces.cpp, and how a member learns it lacks a tree node.
+- A3 (a key written again with the same object) goes beside `Space::claim`, where a mutation claims what it introduces.
 **Then, in order:** runplace (class placement 5 (e), written, not compiled), run7a to run7g, run5cd. run7h is not run.
 **The push of 02:26Z is done** (Decisions). Commits of this branch since `83f922528` are local. Six branches never go to GitHub.
+**A lapse, found after that push:** plan files on the public remote name build machines and one live node (about 440 times, since at least 2026-12-02, in main too), and older history
+holds private addresses. The current text is scrubbed (`1360bdbf5`). With LDC for the maintainer: (a) push the scrubbed text and leave the history (recommended), or (b) rewrite the
+history, which needs a forced push. **No push until that is answered**; a push of this branch was also refused here by the permission check, and is not to be made another way.
 Dannan's `no_space_named` is on its develop, `13fc7162`, last of cluster::Reason.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
