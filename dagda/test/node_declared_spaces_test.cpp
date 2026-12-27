@@ -595,7 +595,7 @@ TEST(NodeDeclaredSpaces, WhatAWriterHoldsIsThereForItsCommit) {
     item.refs = held.refs();
     editing.delta.upsert_keys["again"] = item;
   });
-  EXPECT_TRUE(a.api().heads().mutate_delta(space, change, call_deadline, {}, heads::Space::default_retries, {}, hold).finished);
+  EXPECT_TRUE(a.api().heads().mutate_delta(space, change, call_deadline, {}, heads::Space::default_retries, dannan::sched::WorkContext{}, hold).finished);
   hold.reset();
   collect(a, bed.wall);
   EXPECT_TRUE(held.here(a)) << "a value names both";
@@ -665,7 +665,10 @@ bool commit_under(ClusterNode& node, const heads::SpaceId& space, const std::str
     item.refs = refs;
     editing.delta.upsert_keys[key] = item;
   });
-  return node.api().heads().mutate_delta(space, change, call_deadline, {}, heads::Space::default_retries, {}, std::move(hold)).finished;
+  return node.api()
+      .heads()
+      .mutate_delta(space, change, call_deadline, {}, heads::Space::default_retries, dannan::sched::WorkContext{}, std::move(hold))
+      .finished;
 }
 
 // A caller that moves its only share into the commit puts no more under it: the commit's own head says so.
@@ -763,7 +766,7 @@ TEST(NodeDeclaredSpaces, ACommitPastItsDeadlineKeepsItsCallersHold) {
         });
     a.api().heads().mutate_delta(
         space, change, 2000ms, a.context().time().executor(), [&answered](MutationEvidence evidence) { answered.set_value(std::move(evidence)); }, {},
-        heads::Space::default_retries, {}, hold);
+        heads::Space::default_retries, dannan::sched::WorkContext{}, hold);
   }
   ASSERT_EQ(begun.get_future().wait_for(call_deadline), std::future_status::ready);
   auto answer = answered.get_future();

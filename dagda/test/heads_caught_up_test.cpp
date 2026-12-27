@@ -1036,8 +1036,8 @@ TEST(HeadsCaughtUp, ARegisterRemovedAfterAReformDoesNotReturnFromAMemberThatWasS
     node->interpose(
         [](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
           const auto& n = types();
-          for (const auto cut : {n.put_history_entry, n.put_commit, n.accept_commit, n.get_history_entry, n.has_history_entry, n.get_heads,
-                                 n.get_history_record, n.get_committed, n.get_current, n.notice})
+          for (const auto& cut : {n.put_history_entry, n.put_commit, n.accept_commit, n.get_history_entry, n.has_history_entry, n.get_heads,
+                                  n.get_history_record, n.get_committed, n.get_current, n.notice})
             if (type == cut) return dannan::net::Handled::failed(503, "cut", "cut off by the test");
           return std::nullopt;
         });

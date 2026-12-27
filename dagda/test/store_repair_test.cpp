@@ -4717,7 +4717,7 @@ TEST(StoreRepair, CopiesRepairMakesKeepTheirClasses) {
   {
     SCOPED_TRACE("pushed");
     ClassedElsewhere c(5, 153);
-    const RepairLists push{inventory_of(c.live), {}, lacks_of({{c.joiner.id(), c.live}})};
+    const RepairLists push{inventory_of(c.live), {}, lacks_of({{c.joiner.id(), c.live}}), {}};
     for (int step = 0; step < 10 && c.held() < c.live.size(); ++step) (void)landed_step(c.holder.store(), push, extent);
     ASSERT_EQ(c.held(), c.live.size());
     EXPECT_EQ(c.classed(), c.live.size());
