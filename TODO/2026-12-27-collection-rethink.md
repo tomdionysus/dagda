@@ -190,6 +190,10 @@ collected as usual (condition 3). Whether to offer this at all is question 1.
 20. A claim or release that would take a record past what a read accepts is refused by name before the
     journal is written; the ledger opens after a checkpoint.
 
+21. Back and forward with facts missing: a released build commits on a 0.9.0 state, 0.9.0 opens it, and
+    the space's garbage goes within the grace with no operator act.
+22. A remove answered "kept by claim" on an object held by named claims lists those and no shadow.
+
 ## Verified in the code
 
 Verified: an origin is 16 bytes; the released release rule never takes an add from an origin the
@@ -310,10 +314,12 @@ What follows from it:
 5. **The loose replace:** any failure to read the old copy back, a device error too, removes it, and
    the put may then be refused for room. The caller holds the bytes and is told no. Test 19: the old
    copy goes only once the new one is written.
-6. **The record's limit:** neither release checks 16 KiB when it adds or releases, only when it reads
-   back after a checkpoint, and then the whole leaf is unreadable. An entry is 24 bytes, so about 682
-   entries. The shadow adds one. A release adds one per origin its clock lists. Not caused by the
-   shadow, but growth under a hard limit: Test 20, refused by name before the journal is written.
+6. **The record's limit (0.7.0 read; 0.8.6 by the audit):** 16 KiB is not checked on a claim or a
+   release, only when the record is read back; the frame is journalled first, so the node then refuses
+   to open. An entry is 24 bytes, so about 682; a release adds one per author its clock lists.
+   **Mended in our line since 10 December** (`b54d1725`): refused before the journal, and a record keeps
+   only origins whose claim was taken. Test 20 pins it and should pass at once. How many authors the
+   live spaces' clocks hold is asked of the live host.
 
 **Condition 3, for the upgrade guide.** A head record has no version field: fields a build does not
 know are an error, never ignored. A new record in a space's sealed checkpoint **refuses the whole node,
@@ -321,7 +327,11 @@ naming the space**, not the space alone, unless a valid cache seed lets it recov
 aside). In the head journal it is worse: the journal is cut at that record, the tail set aside, and the
 space opens at its **older head**. So an older build over a 0.9.0 state does not meet "refuse by name and
 still serve the rest", and could serve and extend an old head. No claimed object is freed either way.
-**Open, for the coordinator:** what 0.9.0 writes that an older build must read. Recommendation: keep
-the head record in the released form and put `closed_puts` and the declaration in a file of the
-space's own, bound to the head it speaks of; missing or for another head, it reads as "not known", which
-only holds removal back. Then an older build opens every space at its true head. To design and test.
+
+**Decided (the coordinator, 27 December):** the head record stays in the released form; `closed_puts`
+and the declaration go in a file of the space's own, bound to the head it speaks of. Missing or for
+another head it reads as "not known", which only holds removal back, **and the new build rebuilds it for
+that head by itself**, by the arrival walk or the first complete list, so the hold ends with no
+operator act (test 21). Then an older build opens every space at its true head. **Product code for this
+part may start once its red tests are written.** And "kept by claim" names the named claims, never the
+shadow (test 22); older builds still list it, so hosts are asked whether they copy that list.
