@@ -1948,6 +1948,11 @@ It runs and never creates the folder; it shows the operator an error with since-
 a disk that left; and it takes the folder up without a restart when it appears. Reason: a missing folder may be an unmounted disk,
 so making it would write to the wrong device, and a node that refused to start would lose its other disks and its CONTROL store.
 
+**How it is built (Dagda's own, `99967a9e`; the names are with the coordinator for a yes):** since-when is the time this process first
+saw the disk in its state; a new reason does not move it, for the operator asks how long the disk has been away. It is not kept over a
+restart. Any offline disk is an ERROR in the log, not only a missing folder. A put is `503 storage_unavailable` only with no disk online;
+with one offline and the others full it stays `507 storage_full`. Disks are numbered by their place in the configuration.
+
 ### Copies are counted at the move, and the facts-file design stands (the maintainer and LDC, 2026-12-27, about 21:50Z)
 
 The count of copies happens at the 0.9.0 move, before anything changes (the maintainer): the logs show no loss, and are no

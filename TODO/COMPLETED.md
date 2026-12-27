@@ -4,6 +4,14 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 2026-12-27: step 7, the members' answer (run7d.sh)
+
+Ended before 23:26Z on build-host-2, exit `red7d 1; green7d 1`. Red 4 failed of 5 ran (`AnAuthorAnsweredForAsANodesIdFreesNothing`
+passes by its nature). Green 1024 ran, 1022 passed, `NodeDeclaredSpaces` 13 of 13, 2 failed:
+`NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` (the known red, waits on "two lists agree" and test 12) and
+`NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (the case's own fault, mended `4dff3e17`). Counted green only once
+that mend's red and green have run (`runfacts2.sh`).
+
 ## 2026-12-27: step 7, the reachability provider (run7c.sh)
 
 Ended before 22:10Z on build-host-2, exit `red7c 1; part7c 1; broken7c 1; green7c 1`. Red 9 failed of 10 ran; the part-built
