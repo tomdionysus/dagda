@@ -382,6 +382,8 @@ struct DAGDA_EXPORT NodeOptions {
   /// How a file is asked for its inode and birth time, by which a node opened on a state put back
   /// from a backup knows it. Nothing: it cannot tell.
   heads::FileIdentityReader file_identity = heads::host_file_identity;
+  /// How the claims' journal is made durable: fsync(2) on the state device. Called under the claims' lock.
+  ledger::JournalSync claims_sync = ledger::sync_journal_file;
   /// In front of the storage server: a request it answers is not passed on
   /// (an owner's fault injection or accounting). Nothing: the server answers.
   /// It sees the head spaces' requests too, on the threads handling requests.

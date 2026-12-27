@@ -8,6 +8,7 @@
 #include "dagda/store/put_claim.h"
 
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <span>
 #include <vector>
@@ -15,7 +16,7 @@
 namespace dagda::store {
 
 PutClaimed claim_put(ClaimLocks& locks, contract::ClaimStore& claims, contract::RetentionClass object_class, std::span<const ObjectId> ids,
-                     const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end) {
+                     const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end, bool deferred) {
   for (;;) {
     std::optional<ObjectId> deleting;
     const bool stands = locks.in_batches(ids, [&](std::span<const ObjectId> part) {
@@ -24,7 +25,8 @@ PutClaimed claim_put(ClaimLocks& locks, contract::ClaimStore& claims, contract::
         deleting = *marked;
         return false;
       }
-      return claims.retain_named(object_class, {{claim.claim(), std::vector<ObjectId>(part.begin(), part.end())}}).empty();
+      const std::map<contract::NamedClaim, std::vector<ObjectId>> asked{{claim.claim(), {part.begin(), part.end()}}};
+      return (deferred ? claims.retain_named_deferred(object_class, asked) : claims.retain_named(object_class, asked)).empty();
     });
     if (stands) return PutClaimed::stands;
     if (!deleting) return PutClaimed::closed;
@@ -35,8 +37,8 @@ PutClaimed claim_put(ClaimLocks& locks, contract::ClaimStore& claims, contract::
 }
 
 PutClaimed claim_put(ClaimLocks& locks, contract::ClaimStore& claims, contract::RetentionClass object_class, const ObjectId& id,
-                     const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end) {
-  return claim_put(locks, claims, object_class, std::span<const ObjectId>(&id, 1), claim, time, end);
+                     const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end, bool deferred) {
+  return claim_put(locks, claims, object_class, std::span<const ObjectId>(&id, 1), claim, time, end, deferred);
 }
 
 }  // namespace dagda::store

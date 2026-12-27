@@ -21,7 +21,7 @@ namespace dagda::store {
 
 /// What became of a put's claim on one holder.
 enum class PutClaimed : uint8_t {
-  stands,    ///< Made, durably, or there already: the bytes may follow.
+  stands,    ///< Made, or there already: the bytes may follow. Durable, unless the put is deferred.
   closed,    ///< The number was closed and its claims released here: put again under a new one.
   deleting,  ///< A delete had the object until the end: try again later.
 };
@@ -32,13 +32,14 @@ enum class PutClaimed : uint8_t {
 /// ids may have been claimed, which does no harm either. Waits for a delete that has the
 /// object marked, at most until `end`, then on the claims' journal; the object's claim guard is let go
 /// before it returns, so it is never held across the DATA device. A holder's one way to claim for a
-/// put, its own copy's and a peer's. Thread-safe.
+/// put, its own copy's and a peer's. A `deferred` put's claims are durable once its barrier has called
+/// ClaimStore::sync_claims(). Thread-safe.
 DAGDA_EXPORT PutClaimed claim_put(ClaimLocks& locks, contract::ClaimStore& claims, contract::RetentionClass object_class, std::span<const ObjectId> ids,
-                                  const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end)
-    DANNAN_EXCLUDES(dannan::contract::no_io);
+                                  const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end,
+                                  bool deferred = false) DANNAN_EXCLUDES(dannan::contract::no_io);
 /// The same for one object.
 DAGDA_EXPORT PutClaimed claim_put(ClaimLocks& locks, contract::ClaimStore& claims, contract::RetentionClass object_class, const ObjectId& id,
-                                  const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end)
-    DANNAN_EXCLUDES(dannan::contract::no_io);
+                                  const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end,
+                                  bool deferred = false) DANNAN_EXCLUDES(dannan::contract::no_io);
 
 }  // namespace dagda::store

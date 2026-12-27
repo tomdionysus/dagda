@@ -136,6 +136,14 @@ class DAGDA_EXPORT ClaimStore {
   /// object are bounded. Throws std::invalid_argument for a claim with no space, author or sequence;
   /// then none was made.
   virtual std::vector<ObjectId> retain_named(RetentionClass, const std::map<NamedClaim, std::vector<ObjectId>>&) = 0;
+  /// As retain_named, but what it writes is durable only once sync_claims() has returned: for a deferred
+  /// put, whose barrier answers for the claim and the bytes together. The claims stand at once.
+  virtual std::vector<ObjectId> retain_named_deferred(RetentionClass, const std::map<NamedClaim, std::vector<ObjectId>>&) = 0;
+  /// Makes every claim made so far durable, one a failed write dropped from the journal included.
+  /// Throws std::runtime_error if it cannot, and goes on throwing until it can.
+  virtual void sync_claims() = 0;
+  /// Whether every claim made so far is durable. Waits for the lock, never the device.
+  virtual bool claims_synced() const = 0;
 
   // Claim reads, from the class's ledger; `retained_ids` and `claim_objects`
   // are linear in the class's claims.

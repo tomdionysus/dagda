@@ -10,6 +10,8 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <future>
 #include <optional>
@@ -241,6 +243,64 @@ TEST(StorePutClaim, AnOfferUnderAClaimSendsNothingToAPeerThatDoesNotAnswer) {
   EXPECT_EQ(offered->objects_sent, 0u);
   EXPECT_FALSE(offered->put_closed);
   EXPECT_FALSE(b.control().has(id));
+}
+
+// The bytes are here and durable already, so the barrier has nothing to wait for but the claim.
+TEST(StorePutClaim, ADeferredPutsBarrierMakesItsClaimDurable) {
+  Cluster cluster;
+  auto& a = cluster.add("a", copies(2));
+  auto& b = cluster.add("b", copies(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(4096, 21);
+  WriteOptions plain;
+  plain.ack_level = Durability::durable;
+  ASSERT_TRUE(a.store().write(object_id(data), data, plain).met);
+  auto options = under(claim_of(7));
+  options.deferred = true;
+  const auto wrote = a.store().write(object_id(data), data, options);
+  ASSERT_EQ(wrote.holders(), 2u);
+  for (auto* node : {&a, &b}) EXPECT_FALSE(node->claims().claims_synced()) << node->name();
+  const auto evidence = a.store().wait(wrote.ticket, 10s);
+  ASSERT_TRUE(evidence);
+  EXPECT_TRUE(evidence->met);
+  for (auto* node : {&a, &b}) EXPECT_TRUE(node->claims().claims_synced()) << node->name();
+}
+
+// Its state device fails: neither the writer's own copy nor the peer's counts, each is asked again, and
+// no DATA disk is taken offline for it.
+TEST(StorePutClaim, AClaimThatCannotBeMadeDurableLeavesTheCopyPending) {
+  std::atomic<bool> failing{false};
+  auto failable = copies(2);
+  failable.claims_sync = [&failing](int fd) {
+    if (!failing) return ledger::sync_journal_file(fd);
+    errno = EIO;
+    return -1;
+  };
+  Cluster cluster;
+  auto& a = cluster.add("a", failable);
+  auto& b = cluster.add("b", failable);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(4096, 22);
+  auto options = under(claim_of(7));
+  options.deferred = true;
+  const auto wrote = a.store().write(object_id(data), data, options);
+  ASSERT_EQ(wrote.holders(), 2u);
+  failing = true;
+  const auto unmet = a.store().wait(wrote.ticket, 10s);
+  failing = false;
+  ASSERT_TRUE(unmet);
+  EXPECT_FALSE(unmet->met);
+  for (auto* node : {&a, &b}) {
+    ASSERT_NE(unmet->on(node->id()), nullptr);
+    EXPECT_EQ(unmet->on(node->id())->state, ReplicaState::pending) << node->name();
+    EXPECT_NE(unmet->on(node->id())->why.find("the claims cannot be made durable"), std::string::npos) << unmet->on(node->id())->why;
+    EXPECT_EQ(node->data().online_backends(), 1u) << node->name();
+  }
+  const auto met = a.store().wait(wrote.ticket, 10s);
+  ASSERT_TRUE(met);
+  EXPECT_TRUE(met->met);
 }
 
 }  // namespace

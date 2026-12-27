@@ -171,9 +171,10 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   /// trie missing or a marker unknown, or if the tries cannot be opened; SealedJournal::Refused, changing
   /// nothing, for a log frame that opens but this version cannot read (a newer
   /// writer's operation or bound). Waits on the state device. `files` makes its
-  /// journals and markers durable; its owner keeps it alive.
+  /// journals and markers durable; its owner keeps it alive. `sync` makes the log durable.
   RetentionStore(const std::filesystem::path& state, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger,
-                 dannan::storage::FileSystem& files, size_t cache_bytes = 8ULL * 1024 * 1024, JournalRead read = read_journal_file);
+                 dannan::storage::FileSystem& files, size_t cache_bytes = 8ULL * 1024 * 1024, JournalRead read = read_journal_file,
+                 JournalSync sync = sync_journal_file);
 
   /// Claims one object; on the log, synced, when it returns.
   void retain(RetentionClass, const ObjectId&, const RetentionDot&) override;
@@ -186,6 +187,12 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   void retain_dots(RetentionClass, const std::map<RetentionDot, std::vector<ObjectId>>& by_dot) override;
   /// Claims each claim's objects for its space, all under one sync; the objects refused.
   std::vector<ObjectId> retain_named(RetentionClass, const std::map<contract::NamedClaim, std::vector<ObjectId>>&) override;
+  /// The same, durable once sync_claims() has returned.
+  std::vector<ObjectId> retain_named_deferred(RetentionClass, const std::map<contract::NamedClaim, std::vector<ObjectId>>&) override;
+  /// Syncs the log, or saves the tries when a failed write dropped a claim from it.
+  void sync_claims() override;
+  /// Whether every claim made so far is durable.
+  bool claims_synced() const override;
   /// Whether any claim on the object stands.
   bool retained(RetentionClass, const ObjectId&) const override;
   /// The object's adds and removes, each origin with its sequence; empty without a record.
@@ -247,6 +254,8 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   // Drops each named object's entries that hold no claim; an entry that holds one stays.
   std::vector<ObjectTrie::Change> prune_named_changes_locked(RetentionClass, std::span<const ObjectId>) const DANNAN_REQUIRES(_mutex);
   bool retained_locked(RetentionClass, const ObjectId&) const DANNAN_REQUIRES(_mutex);
+  std::vector<ObjectId> retain_named_locked(RetentionClass, const std::map<contract::NamedClaim, std::vector<ObjectId>>&, bool deferred)
+      DANNAN_REQUIRES(_mutex);
   void install_named_locked(RetentionClass, const std::vector<ObjectTrie::Change>&) DANNAN_REQUIRES(_mutex);
   // Applies them to the trie in memory; how many there were.
   size_t install_locked(RetentionClass, const std::vector<ObjectTrie::Change>&) DANNAN_REQUIRES(_mutex);

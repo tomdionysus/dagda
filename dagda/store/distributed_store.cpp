@@ -1396,7 +1396,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
           busy = true;
           why = own_deadline ? "503 storage_busy: DATA resource admission busy or stopping" : "503 stopping: DATA resource admission stopping";
         } else if (const auto claimed = options.claim ? claim_put(_data.claim_locks(), _claims, contract::RetentionClass::data, id, *options.claim, _time,
-                                                                  own_deadline ? deadline : _time.now() + _options.call_no_progress)
+                                                                  own_deadline ? deadline : _time.now() + _options.call_no_progress, deferred)
                                                       : PutClaimed::stands;
                    claimed != PutClaimed::stands) {
           busy = claimed == PutClaimed::deleting;

@@ -404,12 +404,12 @@ std::vector<contract::SpaceMark> mark_parts(const contract::SpaceMark& mark) {
 }  // namespace
 
 RetentionStore::RetentionStore(const std::filesystem::path& state, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger,
-                               dannan::storage::FileSystem& files, size_t cache_bytes, JournalRead read)
+                               dannan::storage::FileSystem& files, size_t cache_bytes, JournalRead read, JournalSync sync)
     : _root(state / "retention"),
       _key(std::move(key)),
       _logger(std::move(logger)),
       _files(files),
-      _journal(_root / "claims.log", _key, retention_format::journal_aad, retention_format::max_journal_frame, _logger, _files, read) {
+      _journal(_root / "claims.log", _key, retention_format::journal_aad, retention_format::max_journal_frame, _logger, _files, read, std::move(sync)) {
   if (!_key) throw std::invalid_argument("a retention store needs a key");
   std::filesystem::create_directories(_root);
   load(cache_bytes, read);
@@ -938,6 +938,24 @@ size_t RetentionStore::release_observed(RetentionClass type, const std::vector<O
 }
 
 std::vector<ObjectId> RetentionStore::retain_named(RetentionClass type, const std::map<contract::NamedClaim, std::vector<ObjectId>>& by_claim) {
+  Lock lock(_mutex);
+  return retain_named_locked(type, by_claim, false);
+}
+
+std::vector<ObjectId> RetentionStore::retain_named_deferred(RetentionClass type, const std::map<contract::NamedClaim, std::vector<ObjectId>>& by_claim) {
+  Lock lock(_mutex);
+  return retain_named_locked(type, by_claim, true);
+}
+
+void RetentionStore::sync_claims() {}
+
+bool RetentionStore::claims_synced() const {
+  Lock lock(_mutex);
+  return !_journal.unsynced();
+}
+
+std::vector<ObjectId> RetentionStore::retain_named_locked(RetentionClass type, const std::map<contract::NamedClaim, std::vector<ObjectId>>& by_claim,
+                                                          bool deferred) {
   for (const auto& [claim, ids] : by_claim)
     if (claim.space == contract::SpaceId{} || claim.author == NodeId{} || !claim.sequence || !valid_kind(static_cast<uint8_t>(claim.kind)))
       throw std::invalid_argument("a claim that names its space needs a space, a kind, an author and a sequence");
@@ -945,7 +963,6 @@ std::vector<ObjectId> RetentionStore::retain_named(RetentionClass type, const st
     std::vector<NamedEntry> entries;
     bool changed = false;
   };
-  Lock lock(_mutex);
   const auto& named = *class_for(type).named;
   std::map<ObjectId, Touched> touched;
   std::vector<Bytes> frames;
@@ -983,7 +1000,7 @@ std::vector<ObjectId> RetentionStore::retain_named(RetentionClass type, const st
   for (const auto& [key, record] : touched)
     if (record.changed) changes.push_back(change_to(key, record.entries));
   for (const auto& frame : frames) (void)_journal.append_unsynced(frame);
-  _journal.sync();
+  if (!deferred) _journal.sync();
   install_named_locked(type, changes);
   checkpoint_if_due_locked();
   return refused;

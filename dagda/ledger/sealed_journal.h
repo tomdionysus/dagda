@@ -183,6 +183,11 @@ class DAGDA_EXPORT SealedJournal {
   // Frames replayed or appended since open; bytes() is the file's length.
   uint64_t frames() const noexcept { return _frames; }
   uint64_t bytes() const noexcept { return _bytes; }
+  /// Whether a frame appended since the last good sync() still waits for one.
+  bool unsynced() const noexcept { return _frames != _durable_frames; }
+  /// How often frames appended and not yet synced were given up since open. An owner that applied a
+  /// frame before its sync compares it to know whether that frame may be among them.
+  uint64_t losses() const noexcept { return _losses; }
   const std::filesystem::path& path() const noexcept { return _path; }
 
  private:
@@ -209,6 +214,7 @@ class DAGDA_EXPORT SealedJournal {
   // What the last good sync covered.
   uint64_t _durable_frames = 0;
   uint64_t _durable_bytes = 0;
+  uint64_t _losses = 0;
   // The file may hold more than that: cut back before the next append.
   bool _cut_due = false;
   // A reset that failed, which may or may not have taken effect: done again before the next append.

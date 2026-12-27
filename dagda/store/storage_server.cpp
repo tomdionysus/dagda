@@ -579,7 +579,8 @@ Handled StorageServer::handle_put(const dannan::membership::NodeRecord& peer, Fr
     // Claimed before the bytes, so no delete takes them between the two.
     if (object.claim) {
       const auto& source = _context.time().source();
-      switch (claim_put(_data.claim_locks(), _claims, contract::RetentionClass::data, object.id, *object.claim, source, asked + _options.data_wait)) {
+      switch (claim_put(_data.claim_locks(), _claims, contract::RetentionClass::data, object.id, *object.claim, source, asked + _options.data_wait,
+                        type == message::put_object_deferred)) {
         case PutClaimed::stands:
           break;
         case PutClaimed::closed:

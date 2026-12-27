@@ -128,6 +128,8 @@ struct ClusterNodeOptions {
   std::chrono::milliseconds durability_window{20};
   std::string failure_domain;
   store::CacheOptions cache;
+  // NodeOptions::claims_sync, for a case whose state device fails.
+  ledger::JournalSync claims_sync = ledger::sync_journal_file;
   store::DistributedStoreOptions store;
   // StorageServerOptions::serve_timing, for the harness's trace.
   std::function<void(std::string_view event)> serve_timing;
@@ -535,6 +537,7 @@ inline dagda::NodeOptions ClusterNode::node_options() {
     out.pool.pack_target_size = _options.pack_target_size;
   }
   out.cache = _options.cache;
+  out.claims_sync = _options.claims_sync;
   if (_options.ledger_cache_bytes) out.ledger_cache_bytes = *_options.ledger_cache_bytes;
   if (_options.admission) {
     dagda::AdmissionOptions admission;

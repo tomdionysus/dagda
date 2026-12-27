@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -68,6 +69,15 @@ using Ids = std::vector<ObjectId>;
 class LedgerNamedClaims : public ::testing::Test {
  protected:
   RetentionStore open() { return RetentionStore(_dir.path(), test::known_answer_key(), test::quiet_logger(), _ports.files()); }
+  // A store whose log fails to sync while `_failing`.
+  RetentionStore open_failing() {
+    return RetentionStore(_dir.path(), test::known_answer_key(), test::quiet_logger(), _ports.files(), 8ULL * 1024 * 1024, read_journal_file, [this](int fd) {
+      if (!_failing) return sync_journal_file(fd);
+      errno = EIO;
+      return -1;
+    });
+  }
+  bool _failing = false;
   std::filesystem::path root() const { return _dir.path() / "retention"; }
 
  private:
@@ -306,6 +316,59 @@ TEST_F(LedgerNamedClaims, ReplayOverASavedTrieLosesNoClaim) {
   EXPECT_EQ(store.named_claims(data, object(1)), (std::vector<NamedClaimState>{{space(1), ClaimKind::put, author(1), 7, 0}}));
   EXPECT_EQ(store.named_claims(data, object(2)),
             (std::vector<NamedClaimState>{{space(1), ClaimKind::put, author(1), 0, 9}, {space(2), ClaimKind::commit, author(1), 1, 0}}));
+}
+
+// A deferred put's claim stands at once and is durable when its barrier has synced it.
+TEST_F(LedgerNamedClaims, ADeferredClaimIsDurableOnceSynced) {
+  auto store = open();
+  EXPECT_TRUE(store.claims_synced());
+  EXPECT_TRUE(store.retain_named_deferred(data, {{put(1, 1, 1), {object(1)}}}).empty());
+  EXPECT_TRUE(store.retained(data, object(1)));
+  EXPECT_FALSE(store.claims_synced());
+  store.sync_claims();
+  EXPECT_TRUE(store.claims_synced());
+}
+
+// A put at once answers for a claim a deferred one left in memory.
+TEST_F(LedgerNamedClaims, AClaimHeldOnlyInMemoryIsMadeDurableByAPutAtOnce) {
+  auto store = open();
+  (void)store.retain_named_deferred(data, {{put(1, 1, 1), {object(1)}}});
+  EXPECT_TRUE(store.retain_named(data, {{put(1, 1, 1), {object(1)}}}).empty());
+  EXPECT_TRUE(store.claims_synced());
+}
+
+// The failed sync drops the claim's frame from the log, and a later sync would succeed without it.
+TEST_F(LedgerNamedClaims, AClaimWhoseSyncFailedIsNeverCalledDurableUntilItIs) {
+  {
+    auto store = open_failing();
+    (void)store.retain_named_deferred(data, {{put(1, 1, 1), {object(1)}}});
+    _failing = true;
+    EXPECT_THROW(store.sync_claims(), std::runtime_error);
+    EXPECT_THROW(store.sync_claims(), std::runtime_error);
+    EXPECT_FALSE(store.claims_synced());
+    _failing = false;
+    store.sync_claims();
+    EXPECT_TRUE(store.claims_synced());
+  }
+  EXPECT_TRUE(open().retained(data, object(1)));
+}
+
+// Another claim's failed write takes the unsynced one with it, and a deferred claim after it hides nothing.
+TEST_F(LedgerNamedClaims, AClaimDroppedByAnothersFailedWriteIsStillOwed) {
+  {
+    auto store = open_failing();
+    (void)store.retain_named_deferred(data, {{put(1, 1, 1), {object(1)}}});
+    _failing = true;
+    EXPECT_THROW(store.retain(data, object(2), {author(1), 1}), std::runtime_error);
+    _failing = false;
+    EXPECT_FALSE(store.claims_synced());
+    (void)store.retain_named_deferred(data, {{put(1, 1, 1), {object(3)}}});
+    store.sync_claims();
+    EXPECT_TRUE(store.claims_synced());
+  }
+  auto store = open();
+  EXPECT_TRUE(store.retained(data, object(1)));
+  EXPECT_TRUE(store.retained(data, object(3)));
 }
 
 }  // namespace

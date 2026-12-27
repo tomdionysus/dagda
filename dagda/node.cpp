@@ -524,7 +524,7 @@ void Node::open() {
     step("open claims");
     startup_stage("retention");
     _claims = std::make_unique<ledger::RetentionStore>(_options.state, _node_local, _context.logger("dagda.claims"), *_options.files,
-                                                       ledger_cache_share(cache_bytes, LedgerShare::claims));
+                                                       ledger_cache_share(cache_bytes, LedgerShare::claims), ledger::read_journal_file, _options.claims_sync);
 
     step("open reference-counts");
     _references = std::make_unique<ledger::ReferenceCounts>(_options.state / "ledger" / "referenced", _node_local,
