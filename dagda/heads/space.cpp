@@ -46,6 +46,22 @@ dannan::status::ScopedLogger required_logger(const std::optional<dannan::status:
   return *given;
 }
 
+// Makes young here what a head's changed keys hold, before this node says it has the head. False when a
+// node of its tree is not here; what a value names and is not here is for the claim that follows to say.
+// Throws when a CONTROL object here cannot be made young.
+bool renew_changes(ClaimBarrier* claims, const TreeChanges& changes) {
+  if (!claims) return true;
+  auto control = changes.nodes;
+  control.insert(control.end(), changes.control.begin(), changes.control.end());
+  std::sort(control.begin(), control.end());
+  control.erase(std::unique(control.begin(), control.end()), control.end());
+  const auto absent = claims->renew_control_here(control);
+  if (std::any_of(changes.nodes.begin(), changes.nodes.end(), [&](const ObjectId& id) { return std::binary_search(absent.begin(), absent.end(), id); }))
+    return false;
+  (void)claims->renew_data_here(changes.data);
+  return true;
+}
+
 }  // namespace
 
 std::optional<std::string> policy_refusal(const Policy& policy) {
@@ -976,10 +992,10 @@ bool Space::hold_introduced(const Hash256& hash) const {
     if (held->record.generation > 1 && held->record.previous != Hash256{})
       if (const auto parent = _replica->materialized(held->record.previous)) before = _spec.codec->head_fields(parent->state).root;
     const auto reader = _services.read_nodes();
-    std::vector<ObjectId> introduced;
-    _spec.tree->collect_changes(before, *root, *reader, introduced);
+    const auto introduced = _spec.tree->changes(before, *root, *reader);
     // The walk reads what it descends through; a node it names without reading is asked for too.
-    return std::all_of(introduced.begin(), introduced.end(), [&](const ObjectId& id) { return reader->get(id).has_value(); });
+    return std::all_of(introduced.nodes.begin(), introduced.nodes.end(), [&](const ObjectId& id) { return reader->get(id).has_value(); }) &&
+           renew_changes(_services.claims, introduced);
   } catch (const contract::MaintenanceStopping&) {
     throw;
   } catch (const std::exception& error) {
@@ -1003,12 +1019,13 @@ bool Space::hold_beyond_own(const Hash256& hash, const std::function<std::chrono
     std::optional<ObjectId> before;
     if (const auto mine = _replica->materialized(own.hash)) before = _spec.codec->head_fields(mine->state).root;
     const auto reader = _services.read_nodes_within ? _services.read_nodes_within(left) : _services.read_nodes();
-    std::vector<ObjectId> beyond;
-    _spec.tree->collect_changes(before, *root, *reader, beyond, pause);
-    return std::all_of(beyond.begin(), beyond.end(), [&](const ObjectId& id) {
-      if (pause) pause();
-      return reader->get(id).has_value();
-    });
+    const auto beyond = _spec.tree->changes(before, *root, *reader, pause);
+    return std::all_of(beyond.nodes.begin(), beyond.nodes.end(),
+                       [&](const ObjectId& id) {
+                         if (pause) pause();
+                         return reader->get(id).has_value();
+                       }) &&
+           renew_changes(_services.claims, beyond);
   } catch (const contract::MaintenanceStopping&) {
     throw;
   } catch (const std::exception& error) {

@@ -1102,19 +1102,50 @@ bool DistributedStore::hydrate(const ObjectId& id, ReadOptions options) {
   return admitted && _cache.put(id, read.object->bytes, message::says_classes(read.object->classes));
 }
 
+namespace {
+
+// Under the stripes of `part`: makes young what of it is here and no delete has marked, and returns the rest, sorted and unique.
+template <typename Renew>
+std::vector<ObjectId> renew_unless_deleting(const ClaimLocks& locks, std::span<const ObjectId> part, Renew&& renew) {
+  std::vector<ObjectId> staying;
+  std::vector<ObjectId> absent;
+  for (const auto& id : part) (locks.deleting(id) ? absent : staying).push_back(id);
+  const auto missing = renew(std::span<const ObjectId>(staying));
+  absent.insert(absent.end(), missing.begin(), missing.end());
+  std::sort(absent.begin(), absent.end());
+  absent.erase(std::unique(absent.begin(), absent.end()), absent.end());
+  return absent;
+}
+
+// The same over a list of any length, a sub-batch of stripes at a time.
+template <typename Renew>
+std::vector<ObjectId> renew_here(ClaimLocks& locks, const std::vector<ObjectId>& ids, Renew&& renew) {
+  std::vector<ObjectId> absent;
+  (void)locks.in_batches(ids, [&](std::span<const ObjectId> part) {
+    const auto missing = renew_unless_deleting(locks, part, renew);
+    absent.insert(absent.end(), missing.begin(), missing.end());
+    return true;
+  });
+  std::sort(absent.begin(), absent.end());
+  absent.erase(std::unique(absent.begin(), absent.end()), absent.end());
+  return absent;
+}
+
+}  // namespace
+
 std::vector<ObjectId> DistributedStore::retain_data_here(const std::vector<ObjectId>& input, const contract::RetentionDot& dot) {
   auto ids = input;
   std::sort(ids.begin(), ids.end());
   ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
   std::vector<ObjectId> elsewhere;
   (void)_data.claim_locks().in_batches(ids, [&](std::span<const ObjectId> part) {
+    // Renewed before it is claimed: a key written again with the same object put nothing, so
+    // the copy here may be as old as its first put.
+    const auto absent = renew_unless_deleting(_data.claim_locks(), part, [&](std::span<const ObjectId> ids) { return _data.renew(ids); });
     std::vector<ObjectId> held;
-    for (const auto& id : part) {
-      if (!_data.claim_locks().deleting(id) && _data.has(id))
-        held.push_back(id);
-      else
-        elsewhere.push_back(id);
-    }
+    for (const auto& id : part)
+      if (!std::binary_search(absent.begin(), absent.end(), id)) held.push_back(id);
+    elsewhere.insert(elsewhere.end(), absent.begin(), absent.end());
     if (!held.empty()) _claims.retain_batch(contract::RetentionClass::data, held, dot);
     return true;
   });
@@ -1123,21 +1154,12 @@ std::vector<ObjectId> DistributedStore::retain_data_here(const std::vector<Objec
 }
 
 std::vector<ObjectId> DistributedStore::renew_data_here(const std::vector<ObjectId>& ids) {
-  std::vector<ObjectId> absent;
-  for (const auto& id : ids)
-    if (!_data.has(id)) absent.push_back(id);
-  std::sort(absent.begin(), absent.end());
-  absent.erase(std::unique(absent.begin(), absent.end()), absent.end());
-  return absent;
+  return renew_here(_data.claim_locks(), ids, [&](std::span<const ObjectId> part) { return _data.renew(part); });
 }
 
 std::vector<ObjectId> DistributedStore::renew_control_here(const std::vector<ObjectId>& ids) {
-  std::vector<ObjectId> absent;
-  for (const auto& id : ids)
-    if (!_control.has(id)) absent.push_back(id);
-  std::sort(absent.begin(), absent.end());
-  absent.erase(std::unique(absent.begin(), absent.end()), absent.end());
-  return absent;
+  // One guard serves both classes.
+  return renew_here(_data.claim_locks(), ids, [&](std::span<const ObjectId> part) { return _control.renew(part); });
 }
 
 uint64_t DistributedStore::reachability_epoch() const noexcept {

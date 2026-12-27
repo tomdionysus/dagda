@@ -476,9 +476,9 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
     if (type == message::retain_objects) {
       const auto retain = message::decode_retain(request.payload);
       if (auto refused = scope_refusal(peer, retain.principal)) return std::move(*refused);
-      // A claim says "this node holds the object": index presence, not a
-      // read. The bytes were verified when put and on every read; scrub
-      // finds later corruption. The claim's journal is control work. Under
+      // A claim says "this node holds the object, young": its time is renewed,
+      // its bytes not read. They were verified when put and on every read;
+      // scrub finds later corruption. One that cannot be renewed is not present. The claim's journal is control work. Under
       // the objects' claim guard, either class, a sub-batch at a time, so no
       // delete removes a copy between this check and the claim and a large
       // publication does not stop every delete behind it. One a delete has
@@ -487,7 +487,13 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
       if (!slot) return busy();
       const auto claim = [&](std::span<const ObjectId> part) {
         for (const auto& id : part)
-          if (_data.claim_locks().deleting(id) || !(retain.object_class == contract::RetentionClass::data ? _data.has(id) : _control.has(id))) return false;
+          if (_data.claim_locks().deleting(id)) return false;
+        try {
+          if (!(retain.object_class == contract::RetentionClass::data ? _data.renew(part) : _control.renew(part)).empty()) return false;
+        } catch (const std::exception& error) {
+          _logger.warn("claim refused, an object here could not be renewed: " + std::string(error.what()));
+          return false;
+        }
         _claims.retain_batch(retain.object_class, std::vector<ObjectId>(part.begin(), part.end()), retain.dot);
         return true;
       };

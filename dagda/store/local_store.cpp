@@ -1535,10 +1535,23 @@ bool LocalStore::touch(const ObjectId& id) {
 }
 
 std::vector<ObjectId> LocalStore::renew(std::span<const ObjectId> ids) {
+  std::vector<ObjectId> wanted(ids.begin(), ids.end());
+  std::sort(wanted.begin(), wanted.end());
+  wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
+  await_accounting();
   std::vector<ObjectId> absent;
-  for (const auto& id : ids)
-    if (!has(id)) absent.push_back(id);
-  std::sort(absent.begin(), absent.end());
+  uint64_t generation = 0;
+  for (const auto& id : wanted) {
+    ObjectLock object_guard(_object_locks.mutex(id));
+    Lock lock(_mutex);
+    wait_for_accounting(lock);
+    if (here_locked(id, lock))
+      generation = std::max(generation, renew_locked(id, lock));
+    else
+      absent.push_back(id);
+  }
+  // One wait for them all: the highest generation covers the rest.
+  if (generation) _durability_domain->await_durable(generation, DurabilityUrgency::immediate);
   return absent;
 }
 

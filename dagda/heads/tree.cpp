@@ -776,8 +776,74 @@ std::optional<std::string> TreeShape::first_unsaid(const std::optional<ObjectId>
 TreeChanges TreeShape::changes(const std::optional<ObjectId>& before, const ObjectId& after, const TreeNodeStore& store, const TreePause& pause) const {
   TreeChanges out;
   collect_changes(before, after, store, out.nodes, pause);
-  std::sort(out.nodes.begin(), out.nodes.end());
-  out.nodes.erase(std::unique(out.nodes.begin(), out.nodes.end()), out.nodes.end());
+
+  // The leaves that differ, and what the old ones held, each record by its hash. Where the old side
+  // cannot be read nothing of it is counted as standing, and the leaves are those among the nodes.
+  std::vector<ObjectId> leaves;
+  std::map<std::string, ObjectId> stood;
+  bool compared = false;
+  if (before) {
+    try {
+      std::vector<ObjectId> removed;
+      diff_nodes(*before, after, store, leaves, removed, pause);
+      for (const auto& id : removed) {
+        if (pause) pause();
+        if (read_spine_node(id, store).level != 0) continue;
+        std::deque<Bytes> backing;
+        std::vector<LeafRecord> records;
+        read_leaf_records(id, store, backing, records);
+        for (auto& record : records) stood.emplace(std::move(record.key), store::object_id(record.raw));
+      }
+      compared = true;
+    } catch (const contract::MaintenanceStopping&) {
+      throw;
+    } catch (const std::exception&) {
+      stood.clear();
+    }
+  }
+  if (!compared) leaves = out.nodes;
+
+  std::set<ObjectId> walked;
+  std::vector<ObjectId> sequences;
+  for (const auto& id : leaves) {
+    if (pause) pause();
+    {
+      const auto encoded = store.get(id);
+      if (!encoded) throw TreeNodeUnavailable("tree node unavailable: " + store::to_string(id));
+      Reader reader(*encoded);
+      if (reader.fixed<4>() != _form.leaf_magic) continue;
+    }
+    std::deque<Bytes> backing;
+    std::vector<LeafRecord> records;
+    read_leaf_records(id, store, backing, records);
+    for (const auto& record : records) {
+      const auto found = stood.find(record.key);
+      if (found != stood.end() && found->second == store::object_id(record.raw)) continue;
+      Reader reader(record.raw);
+      (void)reader.string(_form.limits.key_max_bytes);  // The record begins at its key.
+      const auto shape = _records.shape(reader);
+      out.data.insert(out.data.end(), shape.data.begin(), shape.data.end());
+      out.control.insert(out.control.end(), shape.control.begin(), shape.control.end());
+      for (const auto& root : {shape.child_root, shape.spill})
+        if (root && walked.insert(*root).second) collect_child_sequence(*root, store, sequences, tree_any_level);
+    }
+  }
+  for (const auto& id : sequences) {
+    if (pause) pause();
+    const auto encoded = store.get(id);
+    if (!encoded) throw TreeNodeUnavailable("tree child node unavailable: " + store::to_string(id));
+    for (const auto& child : node_children(*encoded)) {
+      if (child.data)
+        out.data.push_back(child.id);
+      else if (child.named)
+        out.control.push_back(child.id);
+    }
+  }
+  out.nodes.insert(out.nodes.end(), sequences.begin(), sequences.end());
+  for (auto* ids : {&out.nodes, &out.data, &out.control}) {
+    std::sort(ids->begin(), ids->end());
+    ids->erase(std::unique(ids->begin(), ids->end()), ids->end());
+  }
   return out;
 }
 

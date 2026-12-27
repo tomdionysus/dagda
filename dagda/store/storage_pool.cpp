@@ -767,11 +767,35 @@ bool StoragePool::put_sealed(const ObjectId& id, const LocalStore::SealedObject&
 }
 
 std::vector<ObjectId> StoragePool::renew(std::span<const ObjectId> ids) {
-  std::vector<ObjectId> absent;
-  for (const auto& id : ids)
-    if (!has(id)) absent.push_back(id);
-  std::sort(absent.begin(), absent.end());
-  return absent;
+  std::vector<ObjectId> left(ids.begin(), ids.end());
+  std::sort(left.begin(), left.end());
+  left.erase(std::unique(left.begin(), left.end()), left.end());
+  // Each backend is asked once for all of these it holds, so a batch waits once on each disk.
+  for (const auto& backend : snapshot()) {
+    if (left.empty()) break;
+    std::shared_ptr<LocalStore> store;
+    uint64_t generation = 0;
+    {
+      Lock lock(backend->mutex);
+      if (!backend->online || !backend->store) continue;
+      store = backend->store;
+      generation = backend->generation;
+    }
+    std::vector<ObjectId> held;
+    std::vector<ObjectId> rest;
+    for (const auto& id : left) (store->has(id) ? held : rest).push_back(id);
+    if (held.empty()) continue;
+    try {
+      const auto gone = store->renew(held);
+      rest.insert(rest.end(), gone.begin(), gone.end());
+      std::sort(rest.begin(), rest.end());
+      left = std::move(rest);
+    } catch (const std::exception& error) {
+      // None of the batch is counted here: another backend may hold a copy of any of it.
+      deactivate(backend, store, error.what(), generation);
+    }
+  }
+  return left;
 }
 
 std::optional<LocalStore::SealedObject> StoragePool::get_sealed(const ObjectId& id) const {
