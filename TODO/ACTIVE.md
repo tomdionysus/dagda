@@ -13,7 +13,7 @@ never GitHub; apart from them the two are equal, the forge's `github-pull/1` and
 `build/wt-bounded` (detached, an unresolved conflict of 8 files), `build/wt-050`, `build/wt-070`, two worktrees of another session, `refs/backup`. `build/wt-heal085` keeps its uncommitted test edit. Left: my old clones on the
 build hosts deleted; GitHub's own two merged pull request refs, which only GitHub can remove, are with the coordinator.
 
-**Stage 1 (renewals) is green** (`COMPLETED.md`), reported to the coordinator and accepted. One condition to hold to: a renewed loose object's time has no barrier of its own, so **stage 1 never reaches a live node without stage 2's put claim**.
+**Stage 1 (renewals): its named cases pass** (`COMPLETED.md`), reported to the coordinator. It counts as green only once the 46 fixture cases and the restamp case have run (`runput.sh`'s suites; the coordinator). One condition to hold to: a renewed loose object's time has no barrier of its own, so **stage 1 never reaches a live node without stage 2's put claim**.
 
 **In hand: stage 2 on feature/space-references** (pushed). Its runs are on build-host-4 in `/root/dagda-stage1`, two cores, one after the other as they share one tree:
 - `runled.sh`, running since 17:40Z: the ledger's named claims and their migration. Expected `led.exit`: `redledger 1` (14 of 14 at `d45d86d1`), `redmig 1` (6 of 6 at `ef1bc7cd`), `greenledger 0; greenmig 0;` (`d88a2680`), then the ledger and migration suites.
