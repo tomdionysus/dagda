@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 20:30Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 20:33Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
 never GitHub; apart from them the two are equal, the forge's `github-pull/1` and `/2` having been deleted on the maintainer's word (16:57Z). Ordinary pushes go to both, never forced. Kept on the old history on purpose:
@@ -15,7 +15,7 @@ build hosts deleted; GitHub's own two merged pull request refs, which only GitHu
 
 **Stage 1 (renewals): its named cases pass** (`COMPLETED.md`), reported to the coordinator. The 46 fixture cases and the restamp case the coordinator asked for have now run and passed (`runput2.sh`'s head suites, none skipped). One condition to hold to: a renewed loose object's time has no barrier of its own, so **stage 1 never reaches a live node without stage 2's put claim**.
 
-**In hand: stage 2 on feature/space-references** (pushed, tip `445882b4`). Done: the ledger's named claims and their migration (`COMPLETED.md`). Written and not yet green: everything in the table, run one after the other
+**In hand: stage 2 on feature/space-references** (pushed, tip `1620d677`). Done: the ledger's named claims and their migration (`COMPLETED.md`). Written and not yet green: everything in the table, run one after the other
 on build-host-4 in `/root/dagda-stage1` (one tree, two cores), scripts and trees there. `runtip.sh` ended at 19:54Z: the whole branch at `4ed8423d` builds, 191 of 191, no error; its warnings are mended (`1955f3f8`, `445882b4`), and the fuzz targets compiled in it. `runput2.sh` runs since 19:55Z. The table's other scripts follow it, in order.
 
 The holder's question is written (red `338491d4`, `b1d2ea12`; code `b8c8fe0c`), never compiled: `Exchange::closed_puts` and `Exchange::authors_answer`, `NodeClosedPuts` 9 cases, all of which fail on the red tree.
@@ -28,24 +28,15 @@ The holder's question is written (red `338491d4`, `b1d2ea12`; code `b8c8fe0c`), 
 | `runowed.sh` | what is owed under a claim is paid under it, and plainly once its number is closed (`655e6d90`, `6bfd0323` red; `63a93135`, `07d4f767` code) | `owed.exit`: redowed 1 (9 of 10); looseowed 1; greenowed 0 (10); suite 0 |
 | `runheld.sh` (trees `1955f3f8` and `772f2f98`) | what is put under a writer's hold is claimed for it everywhere it is counted | `held.exit`: redheld 1 (7 of 7 of `NodeHeldPuts` without the threads case); redthreads 1 (`SeveralThreadsAddToOneHold` alone: a race, it may crash); greenheld 0 (8, and `ContextAfterStop.*`); suite 0 |
 | `runclosed.sh` (trees `b1d2ea12` and `b8c8fe0c`) | which puts a holder may take as closed | `closedq.exit`: redclosedq 1 (9 of 9 of `NodeClosedPuts`); greenclosedq 0 (9, and the messages' cases); suite 0 |
-| `runmark.sh` (trees `94a921e4` and `445882b4`) | the state's marker: v20 before a claim names its space | `mark.exit`: redmark 1 (8 of 8); greenmark 0; suite 0 |
+| `runmark.sh` (trees `94a921e4` and `445882b4`) | the state's marker: v20 before a claim names its space | `mark.exit`: redmark 1 (8 of 8); greenmark 0 |
+| `runnamed.sh` (trees `df832a1c` and `1620d677`) | a claim that names its space counts wherever claims are asked | `named.exit`: rednamed 1 (5 of 5); greennamed 0; suite 0: the whole suite, all targets, once and at the tip |
 
 `runput2.sh` ended at 20:17Z: every named step as designed (`COMPLETED.md`); `runwire.sh` runs since. **Its head suites have 10 failures, all `NodeDeclaredSpaces.Sooner*`** (step 7's cases, run there for the first time): nothing goes sooner, so each
-"is gone" check fails and the two readers' cases have nothing to tell. It errs on the safe side. Cause not found. That tree is from before a holder makes a put's claim, so the finding below does not explain it; a first suspect is stage 1's renewals (what was put again waits the whole grace).
-**A fault found on reading, on the tip, being mended: `ClaimStore::claims()` gives plain claims alone, and these judge by it** (`retained` and `put_again` count named claims already):
-- **unsafe:** `unkept_here` (store/unkept.cpp): a member holding a CONTROL object only by a claim that names its space can answer "nothing here keeps it"; `remove_here` (store/remove.cpp): an instant delete can remove DATA that a put under an open hold claims by name.
-- never frees: `control_sooner` and `released_here` (node.cpp), and `unreferenced_here` with no owner (store/unreferenced.cpp).
-- not a removal, for stage 3: the claims reply and repair's use of it (store/storage_server.cpp, store/distributed_store.cpp) carry plain claims only, so a copy repair makes has no named claim. The inventory keeps it once a head names it.
-Mend: `ClaimStore::released(class, id)`, "claimed here once and wholly released, over both kinds, read at once", for the three that never free; `retained` for the two unsafe. An instant delete lets no named claim go: the caller's clock names no space. Red first: store_unkept_test, store_remove_test, store_unreferenced_test, ledger_named_claims_test, and a node's sooner case.
-The mend's shape (settled on reading, no code yet):
-- `RetentionStore::released(type, id)` under one lock: false when `retained_locked`; else true for a plain `removed` or a named entry with `released` (walk as `put_again`'s "known" does, with `visit_named`).
-- `unkept_here`: `!retained(control, id)` for `adds.empty()`, keeping the put-again, hold and inventory tests.
-- `remove_here`: a claim that stands, of either kind, gives `kept_by_claim`; its by-claims branch asks "never claimed" as neither retained nor `released`.
-- `unreferenced_here` with no owner, `control_sooner` and `released_here`: `released`.
-- **Decision:** the delete's evidence goes on listing plain claims only, so `kept_by_claim` with none listed means a claim that names its space keeps it, and remove.h says so. Reason: a put's number given as a plain dot would be read by a caller as a sequence for its clock, which releases nothing. The wire is unchanged (its decoder takes `kept_by_claim` with no claims).
-- The red commit declares `released` judging by plain claims alone, as the callers do today, so that the tests fail on behaviour and not on a missing name.
+"is gone" check fails and the two readers' cases have nothing to tell. It errs on the safe side. Cause not proven. The cases wait 18 minutes past a 5 minute window under a 30 day grace. Read so far: stage 1's renewal touches the bytes' own age and records no put-again time.
+**The named-claims fault is mended in code** (red `df832a1c`, code `1620d677`; not compiled, `runnamed.sh`): `unkept_here` and `remove_here` could let go of an object kept only by a claim that names its space; three more never freed what such claims had released. New question `ClaimStore::released`. In the CONTROL checks the claims are read before the put-again time, so a put that claims in between is seen by its time. A node's own sooner case with named claims is not written: it needs the `Sooner*` cause first.
+- Left, not a removal, for stage 3: the claims reply and repair's use of it (store/storage_server.cpp, store/distributed_store.cpp) carry plain claims only, so a copy repair makes has no named claim. The inventory keeps it once a head names it.
 No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are `990be292`, `989c6b5e`, `4ed8423d` and in every shipped tree.
-**Next, in order:** (0) the named-claims fault above, red first, and the cause of the 10 `Sooner*` failures; (1) stage 3, the rule: its tests first; the state's v20 marker is written (red `94a921e4`, code `30a00a01`), never compiled, its run last in the table; (2) the runs' counts to `COMPLETED.md` and the coordinator. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
+**Next, in order:** (0) the cause of the 10 `Sooner*` failures; (1) stage 3, the rule: its tests first; the state's v20 marker is written (red `94a921e4`, code `30a00a01`), never compiled, its run last in the table; (2) the runs' counts to `COMPLETED.md` and the coordinator. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
 
 **The class placement run has ended** (counts in `COMPLETED.md`); three of its 1043 suite cases failed. `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is a known red. Two are to be looked at:
 `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s; an object dropped stays on `a`; likely the same fault, not shown) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
@@ -1894,6 +1885,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+### What an instant delete says of a claim that names its space (Dagda, 2026-12-27)
+
+The delete's evidence goes on listing plain claims only, so `kept_by_claim` with none listed means a claim that names its space keeps it, and remove.h says so. Reason: a put's number given as a plain dot would be read by a caller as a sequence for its clock, which releases nothing. The wire is unchanged (its decoder takes `kept_by_claim` with no claims).
 
 - **An owed copy keeps its put's claim, one debt for each claim** (27 December). Why: a member brought the bytes alone would hold an object that nothing there keeps, while the put is still open. The form, and what ends such a debt when
   its number is closed, are in the collection-rule file. Not merged into the newest number for an object: an older put can still be open when a newer one is given up.
