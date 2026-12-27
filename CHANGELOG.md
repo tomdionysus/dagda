@@ -44,6 +44,14 @@ Changed:
   waits on the state device on the caller's thread, inside the deadline. A write that names both a hold and
   `WriteOptions::claim` throws. One hold now serves several threads (`heads::OperationHold::add`). The forms without a
   hold are as they were.
+- **A put's claim is as durable as its ticket, and is made again wherever the put is.** A ticket is given only once the
+  claim is on the state device, and a barrier whose claims cannot be made durable acknowledges nothing. A barrier's probe
+  carries the claim, so a holder that restarted makes it again before it says it has the object. A copy owed to a member
+  that did not answer is owed under the claim, over a restart of the writer too, and goes out as a plain copy once the
+  number is closed.
+- **A holder learns which puts are closed.** A head carries it. For a hold dropped with no commit, the author's answer
+  to `dagda/heads/get_authors` does: it now carries the closed put numbers and the heads they were read beside, and
+  counts only where every one of those heads is known. Nothing is released by it yet.
 - **The count of disks online is the count now.** A disk that failed stayed in `StoragePool::online_backends()` until the
   pool's next look at its disks, so the readiness report and what a node tells its peers of its store said it was still
   there. The count now moves with the disk.
