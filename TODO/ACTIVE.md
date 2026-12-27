@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 13:45Z. Detail and rulings: "Decisions", and "Working notes" below. On build-host-3: the two mended tests (`/root/dagda-mends/runmends.sh`, ends in `mends.exit`, one core), then the class placement run
+State at 2026-12-27, 13:55Z. Detail and rulings: "Decisions", and "Working notes" below. On build-host-3: the two mended tests (`/root/dagda-mends/runmends.sh`, ends in `mends.exit`, one core), then the class placement run
 (`runplace.sh`, ends in `runplace.exit`, two cores), both running; its first step, `redsurvey`, ran 2 and failed 2, as expected.
 On build-host-4: stage 1 of the collection rule (`/root/dagda-stage1/runstage1.sh`, ends in `stage1.exit`, two cores), started again: its first build failed on two lines of step 7's `TreeChildWriter` (the store's pointer passed for the store),
 mended in `ae4ec57f`. Every tree queued on build-host-3 from red7a on had the same two lines and is mended in its tar. The stage's builds now go past an error (`-k 0`), so one build names every compile fault;
@@ -27,7 +27,11 @@ places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-col
 and their code `81ae67a6`. A pair of its own: a commit answered `unchanged` renews what its mutation names (red `b97c188a`, `HeadsCommit.AnUnchangedAnswerMakesYoungWhatItsMutationNames`; code `a8ecb9b9`).
 All first compiled by the stage's run. Expected: `red1` at `dabad5884`, 9 of its 10 new cases fail; `red2` at `89626e42`, 14 ran, all fail; `red3` at `b97c188a`, 15 ran, 1 fails; `named` at `a8ecb9b9`, 15 pass; `green`, the store and heads files whole.
 Its documents are written (`b7d80747`, `60418c2e`: a loose file's renewed time has no barrier until stage 2's put claim). Then stage 1's report to LDC, and stage 2 (claims naming their space, layout v20):
-designed on 2026-12-27, no test or code written: "Stage 2, as designed", with what is still to read before the code, at the end of `TODO/2026-12-27-collection-rule.md`.
+designed on 2026-12-27 and accepted by LDC (one put number for each hold; the closed numbers in a field of Dagda's own record): "Stage 2, as designed", at the end of `TODO/2026-12-27-collection-rule.md`.
+**Stage 2 is begun, its first slice the field itself.** Seam `9c4affca` (not compiled): `Record::closed_puts`, `HistoryEntry::closed_puts`, and `record_hash`'s fourth argument, which nothing yet hashes or carries. Next, its red tests, in `heads_record_test.cpp`
+(the record's form keeps the field; the hash binds it; a whole and a delta entry carry it; more than a clock may hold is refused writing), `heads_replica_test.cpp` (a restart, from the journal and from history, keeps it; a delta entry holds
+only what was raised) and `heads_reconcile_test.cpp` (a commit carries its parent's; a merge takes the greater of each author), for an owner whose codec knows nothing of it. Then the code: the section is written only when it is not empty, and one written
+empty is refused. Then the ledger's space and put claims (ops 5 and 6), the hold and its number, the wire, and the holder's question.
 Their seam is whole at `de4c2327` (first half `fa278d90d`): every new call is declared and renews nothing yet; `ClusterNodeOptions::store_files` and `AuthorAlone`'s wall and files let a case refuse a node's files.
 **A fault found on reading, in step 7's declaration:** `TreeShape`'s `first_unsaid` gave a leaf record to the shape reader from its key, so the key was read as the value: a declaration would be refused, or
 name the wrong key. Mended in `53f51fd9` (feature/space-references), not compiled. `HeadsDeclaration.*` forces it. Every queued tree on build-host-3 from run7c on
