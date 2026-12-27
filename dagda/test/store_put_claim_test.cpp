@@ -44,6 +44,13 @@ ClusterNodeOptions copies(size_t count) {
   return out;
 }
 
+// As copies(), with what is owed tried again soon.
+ClusterNodeOptions owing(size_t count) {
+  auto out = copies(count);
+  out.store.owed_retry = 200ms;
+  return out;
+}
+
 contract::PutClaim claim_of(uint64_t number) {
   contract::PutClaim out;
   out.space.bytes.fill(0x51);
@@ -62,11 +69,17 @@ WriteOptions under(const contract::PutClaim& claim) {
 std::vector<contract::NamedClaimState> standing(const contract::PutClaim& claim) { return {{claim.space, ClaimKind::put, claim.author, claim.number, 0}}; }
 
 // The put's number is closed and its claim released there, as a head that covers it does.
-void close(contract::ClaimStore& claims, const ObjectId& id, const contract::PutClaim& claim) {
+void close(contract::ClaimStore& claims, const ObjectId& id, const contract::PutClaim& claim, RetentionClass object_class = RetentionClass::data) {
   contract::SpaceMark mark;
   mark.space = claim.space;
   mark.closed_puts[claim.author] = claim.number;
-  ASSERT_EQ(claims.release_named(RetentionClass::data, {id}, mark), 1u);
+  ASSERT_EQ(claims.release_named(object_class, {id}, mark), 1u);
+}
+
+// Whether an open number holds the object there.
+bool claimed(contract::ClaimStore& claims, RetentionClass object_class, const ObjectId& id) {
+  const auto states = claims.named_claims(object_class, id);
+  return std::any_of(states.begin(), states.end(), [](const contract::NamedClaimState& state) { return state.claimed > state.released; });
 }
 
 TEST(StorePutClaim, StandsOnEveryHolderTheWriteCounts) {
@@ -432,6 +445,211 @@ TEST(StorePutClaim, AMemberCaughtUpHoldsTheClaimBeforeItCounts) {
       },
       30s));
   EXPECT_EQ(dead.claims().named_claims(RetentionClass::data, object_id(data)), standing(claim));
+}
+
+// The writer restarted, so no ticket is left and only the record of what it owes brings a member the put.
+TEST(StorePutClaim, AnOwedCopyMakesTheClaimOnTheMembersReturn) {
+  Cluster cluster;
+  auto& a = cluster.add("a", owing(3));
+  cluster.add("b", owing(3));
+  auto& away = cluster.add("c", owing(3));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto away_id = away.id();
+  away.stop();
+  ASSERT_TRUE(cluster.dead_to(a, away_id));
+  const auto data = pattern(4096, 31);
+  const auto id = object_id(data);
+  const auto claim = claim_of(7);
+  ASSERT_EQ(a.store().write(id, data, under(claim)).holders(), 2u);
+  ASSERT_EQ(a.store().owed_count(), 1u);
+  a.restart();
+  EXPECT_EQ(a.store().owed_count(), 1u);
+
+  away.start();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(test::wait_until([&] { return a.store().owed_count() == 0; }, 30s));
+  EXPECT_TRUE(away.data().has(id));
+  EXPECT_EQ(away.claims().named_claims(RetentionClass::data, id), standing(claim));
+}
+
+// It holds the bytes from another put: what it is owed is the claim alone.
+TEST(StorePutClaim, AMemberWithTheBytesIsOwedTheClaimAndSentNoBytes) {
+  Cluster cluster;
+  auto& a = cluster.add("a", owing(3));
+  cluster.add("b", owing(3));
+  auto& away = cluster.add("c", owing(3));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(4096, 32);
+  const auto id = object_id(data);
+  WriteOptions plain;
+  plain.ack_level = Durability::durable;
+  ASSERT_EQ(a.store().write(id, data, plain).holders(), 3u);
+  const auto away_id = away.id();
+  away.stop();
+  ASSERT_TRUE(cluster.dead_to(a, away_id));
+  const auto claim = claim_of(7);
+  ASSERT_EQ(a.store().write(id, data, under(claim)).holders(), 2u);
+  ASSERT_EQ(a.store().owed_count(), 1u);
+  a.restart();
+  const auto puts = [&] { return away.calls_of(message::put_object) + away.calls_of(message::put_object_deferred); };
+  const auto before = puts();
+
+  away.start();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(test::wait_until([&] { return a.store().owed_count() == 0; }, 30s));
+  EXPECT_EQ(away.claims().named_claims(RetentionClass::data, id), standing(claim));
+  EXPECT_EQ(puts(), before);
+}
+
+// The ticket's own catch-up is made once, on the member's return. When it fails, the copy paid later is
+// one under the same claim, so the ticket hears of it.
+TEST(StorePutClaim, ACopyPaidUnderTheClaimSettlesATicketWhoseCatchUpFailed) {
+  Cluster cluster;
+  auto& a = cluster.add("a", owing(3));
+  cluster.add("b", owing(3));
+  auto& away = cluster.add("c", owing(3));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto away_id = away.id();
+  away.stop();
+  ASSERT_TRUE(cluster.dead_to(a, away_id));
+  const auto data = pattern(4096, 33);
+  const auto id = object_id(data);
+  const auto claim = claim_of(7);
+  const auto wrote = a.store().write(id, data, under(claim));
+  ASSERT_EQ(wrote.on(away_id)->state, ReplicaState::pending);
+  std::atomic<int> refused{0};
+  away.interpose([&](dannan::net::MessageType type, const auto&, const dannan::net::Message& request) -> std::optional<dannan::net::Handled> {
+    if (type != message::put_object || !message::decode_object_view(request.payload).claim || refused.fetch_add(1) >= 2) return std::nullopt;
+    return dannan::net::Handled::failed(500, "put_failed", "refused by the test");
+  });
+
+  away.start();
+  std::optional<WriteEvidence> back;
+  EXPECT_TRUE(test::wait_until(
+      [&] {
+        back = a.store().status(wrote.ticket);
+        return back && back->on(away_id)->state == ReplicaState::acknowledged;
+      },
+      30s));
+  EXPECT_GT(refused.load(), 0);
+  EXPECT_EQ(away.claims().named_claims(RetentionClass::data, id), standing(claim));
+  away.interpose({});
+}
+
+// The member saw the number closed: the put can never count there, and its ticket says why. The object may
+// be in a head all the same, so the copy is still owed, with no claim.
+TEST(StorePutClaim, ANumberClosedAtTheMemberRefusesTheTicketAndTheCopyStillGoes) {
+  Cluster cluster;
+  auto& a = cluster.add("a", owing(3));
+  cluster.add("b", owing(3));
+  auto& away = cluster.add("c", owing(3));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(4096, 34);
+  const auto id = object_id(data);
+  const auto claim = claim_of(7);
+  ASSERT_TRUE(away.claims().retain_named(RetentionClass::data, {{claim.claim(), {id}}}).empty());
+  close(away.claims(), id, claim);
+  const auto away_id = away.id();
+  away.stop();
+  ASSERT_TRUE(cluster.dead_to(a, away_id));
+  const auto wrote = a.store().write(id, data, under(claim));
+  ASSERT_EQ(wrote.on(away_id)->state, ReplicaState::pending);
+
+  away.start();
+  std::optional<WriteEvidence> back;
+  EXPECT_TRUE(test::wait_until(
+      [&] {
+        back = a.store().status(wrote.ticket);
+        return back && back->on(away_id)->state == ReplicaState::refused;
+      },
+      30s));
+  EXPECT_NE(back->on(away_id)->why.find("put_closed"), std::string::npos) << back->on(away_id)->why;
+  EXPECT_TRUE(test::wait_until([&] { return a.store().owed_count() == 0; }, 30s));
+  EXPECT_TRUE(away.data().has(id));
+  EXPECT_FALSE(claimed(away.claims(), RetentionClass::data, id));
+}
+
+// A head closed the put while the member was away: a claim made there now would outlive every release, the
+// head that covers it having passed.
+TEST(StorePutClaim, ANumberReleasedHereMakesNoClaimOnTheMembersReturn) {
+  Cluster cluster;
+  auto& a = cluster.add("a", owing(3));
+  cluster.add("b", owing(3));
+  auto& away = cluster.add("c", owing(3));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto away_id = away.id();
+  away.stop();
+  ASSERT_TRUE(cluster.dead_to(a, away_id));
+  const auto data = pattern(4096, 35);
+  const auto id = object_id(data);
+  const auto claim = claim_of(7);
+  const auto wrote = a.store().write(id, data, under(claim));
+  ASSERT_EQ(wrote.on(away_id)->state, ReplicaState::pending);
+  close(a.claims(), id, claim);
+
+  away.start();
+  EXPECT_TRUE(test::wait_until([&] { return a.store().owed_count() == 0 && away.data().has(id); }, 30s));
+  EXPECT_FALSE(claimed(away.claims(), RetentionClass::data, id));
+  const auto back = a.store().status(wrote.ticket);
+  ASSERT_TRUE(back);
+  EXPECT_EQ(back->on(away_id)->state, ReplicaState::refused) << back->on(away_id)->why;
+}
+
+TEST(StorePutClaim, AnOffersDebtMakesTheClaimOnTheMembersReturn) {
+  Cluster cluster;
+  auto& a = cluster.add("a", owing(1));
+  auto& away = cluster.add("b", owing(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto held = pattern(2048, 36);
+  const auto lacking = pattern(2048, 37);
+  const std::vector<ObjectId> ids{object_id(held), object_id(lacking)};
+  ASSERT_TRUE(a.control().put(ids[0], held));
+  ASSERT_TRUE(a.control().put(ids[1], lacking));
+  ASSERT_TRUE(away.control().put(ids[0], held));
+  const auto away_id = away.id();
+  away.stop();
+  ASSERT_TRUE(cluster.dead_to(a, away_id));
+  const auto claim = claim_of(7);
+  ASSERT_EQ(a.store().offer_control(ids, 10s, claim).held_by, 1u);
+  ASSERT_EQ(a.store().control_owed_count(), 2u);
+
+  away.start();
+  ASSERT_TRUE(test::wait_until([&] { return a.store().control_owed_count() == 0; }, 30s));
+  for (const auto& id : ids) {
+    EXPECT_TRUE(away.control().has(id));
+    EXPECT_EQ(away.claims().named_claims(RetentionClass::control, id), standing(claim));
+  }
+}
+
+// As for DATA: the put is over there, and the object may be one a head names.
+TEST(StorePutClaim, AnOffersDebtWhoseNumberClosedAtTheMemberIsStillPaid) {
+  Cluster cluster;
+  auto& a = cluster.add("a", owing(1));
+  auto& away = cluster.add("b", owing(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(2048, 38);
+  const auto id = object_id(data);
+  ASSERT_TRUE(a.control().put(id, data));
+  const auto claim = claim_of(7);
+  ASSERT_TRUE(away.claims().retain_named(RetentionClass::control, {{claim.claim(), {id}}}).empty());
+  close(away.claims(), id, claim, RetentionClass::control);
+  const auto away_id = away.id();
+  away.stop();
+  ASSERT_TRUE(cluster.dead_to(a, away_id));
+  ASSERT_EQ(a.store().offer_control({id}, 10s, claim).held_by, 1u);
+  ASSERT_EQ(a.store().control_owed_count(), 1u);
+
+  away.start();
+  EXPECT_TRUE(test::wait_until([&] { return a.store().control_owed_count() == 0; }, 30s));
+  EXPECT_TRUE(away.control().has(id));
+  EXPECT_FALSE(claimed(away.claims(), RetentionClass::control, id));
 }
 
 }  // namespace
