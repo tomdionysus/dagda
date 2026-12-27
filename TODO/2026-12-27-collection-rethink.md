@@ -410,7 +410,8 @@ heads_fuzz.cpp 234-300; fixtures/heads.h `record_closing`. The model for the fil
   the head set: when every old `beside` head is accepted, or is by history an ancestor of an accepted one, it is restated;
   otherwise the facts are forgotten and learnt again. The file is judged the same way once, at the end of opening.
 - **The file** has its own magic and AAD, is sealed under the node-local key, and has a mutex of its own taken before
-  `_mutex`. It is not written when nothing changed. A failed write warns, forgets the facts and drops the file.
+  `_mutex`. It is not written when nothing changed. A failed write warns and leaves the
+  file that was there, which stays a true lower bound beside its own heads.
   `settle_own_files` drops it wherever it drops the author proofs.
 - **Numbers waiting for their commit** are held by the commit's hash in a small bounded table, the oldest let go; a lost one is
   asked for. They are folded in `accept()` when the hash is an accepted head or an ancestor by history, never by clock.
