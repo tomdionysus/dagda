@@ -6,8 +6,9 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 13:30Z. Detail and rulings: "Decisions", and "Working notes" below. On build-host-3: the two mended tests (`/root/dagda-mends/runmends.sh`, ends in `mends.exit`, one core), then the class placement run
-(`runplace.sh`, ends in `runplace.exit`, two cores), both running.
+State at 2026-12-27, 13:40Z. Detail and rulings: "Decisions", and "Working notes" below. On build-host-3: the two mended tests (`/root/dagda-mends/runmends.sh`, ends in `mends.exit`, one core), then the class placement run
+(`runplace.sh`, ends in `runplace.exit`, two cores), both running; its first step, `redsurvey`, ran 2 and failed 2, as expected.
+On build-host-4: stage 1 of the collection rule (`/root/dagda-stage1/runstage1.sh`, ends in `stage1.exit`, two cores).
 **The history is rewritten here too** (`COMPLETED.md`). Never push a ref from before it. Kept on the old history on purpose: `build/wt-bounded` (detached, an unresolved conflict of 8 files; its branch has moved),
 `build/wt-050`, `build/wt-070`, two worktrees of another session, `refs/backup`. `build/wt-heal085` keeps its uncommitted test edit. **Nothing goes to the forge** until the coordinator says so, and that forced push
 needs a yes of its own. Left: clones on the build hosts deleted.
@@ -21,9 +22,9 @@ needs a yes of its own. Left: clones on the build hosts deleted.
 
 **In hand: stage 1 of the collection rule, the renewals, on feature/space-references (B1, B2 and A1 are written: seam `72410119c`, red tests `dabad5884`, code `8d0c4fac4`; nothing compiled).** The code is read; the design, with its
 places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-collection-rule.md`. A2 and A3: red tests `89626e42` (14 cases: `StoreLocalStore.ABatch*` 3, `StoreStoragePool.ARenewal*` 2, `StoreDistributedStore` 3, `HeadsTree` 3, `HeadsTreeControl` 1, `HeadsExchange` 2),
-not compiled; next their code (same file, the last two sections), then the stage's red and green run.
+and their code `81ae67a6`, first compiled by the stage's run: `red1` at `dabad5884` (9 of 10 new cases fail), `red2` at `89626e42` (14 cases, all expected to fail), `named` and `green` at `81ae67a6`.
+Next, a pair of its own, red first: a commit answered `unchanged` renews what its mutation names (`space.cpp`, the branch before `cache_record`; its case beside `HeadsCommit.ThePayloadComparisonStandsForAnOwnerWithNoClockInIt`).
 Their seam is whole at `de4c2327` (first half `fa278d90d`): every new call is declared and renews nothing yet; `ClusterNodeOptions::store_files` and `AuthorAlone`'s wall and files let a case refuse a node's files.
-Then one commit of red tests, then the code, then the script of stage 1's red and green runs.
 **A fault found on reading, in step 7's declaration:** `TreeShape`'s `first_unsaid` gave a leaf record to the shape reader from its key, so the key was read as the value: a declaration would be refused, or
 name the wrong key. Mended in `53f51fd9` (feature/space-references), not compiled. `HeadsDeclaration.*` forces it. Every queued tree on build-host-3 from run7c on
 has the mend; run7b keeps one without it, so **run7b ends "red7b 1; green7b 1; mended7b 0;"**: its green step is this fault's red. run5cd and run7a predate the function.

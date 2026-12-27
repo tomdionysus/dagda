@@ -266,7 +266,7 @@ used by `put` (packed), `put_sealed` and `touch`; a loose `put` sets the time th
 backend offline and asks the next. Decided while writing: a cache (an ephemeral store) keeps what it is given though its time cannot be set, since its
 ages only order what it drops. A loose object's renewal is not made durable by itself; stage 2's put claim, durable in the ledger, covers a power loss.
 
-## A2 and A3, as designed (2026-12-27, no code yet)
+## A2 and A3, as designed (2026-12-27; written in `81ae67a6`)
 
 **One batched renewal.** `LocalStore::renew(ids)` runs `renew_locked` on each object that is here and waits once, for the highest generation; `StoragePool::renew(ids)`
 answers, sorted, those no online backend made young, and takes a backend that throws offline as every put does. `touch` stays for one object. Not one wait an object: a commit may name thousands.
@@ -300,4 +300,5 @@ yes to an offered head finds its tree nodes, DATA and CONTROL young; b answers n
 - A tree node not here after the renewal, or a CONTROL renewal that throws, refuses the head. A DATA renewal that fails takes its backend offline, so its objects are no longer here: the same as
   not placed here, and the claim that follows is told `not_present`. (This corrects "a failed renewal: no" for DATA.)
 - When this node's own head is the offered head's parent both differences are one: `hold_beyond_own(..., introduced_held = true)` then renews nothing a second time. Only the accept handler passes it.
+- `StoragePool::renew` asks each backend once, for all it holds of the batch, so a batch waits once on each disk; one that throws is taken offline and its share is asked of the next.
 - `renew` waits for the touch records to be durable before it answers, as a put does; `touch` still does not wait.
