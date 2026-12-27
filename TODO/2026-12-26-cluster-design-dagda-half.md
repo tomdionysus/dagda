@@ -279,6 +279,9 @@ Notes to Table C:
 
 ## The delete rule: the cases (asked for by Epona and Manannan)
 
+**Owed here from the collection rule (named so it is not lost):** `LedgerPutClaims.ADroppedAuthorsPutClaimsStillGo`, red first. R17 drops a finished author from the clock and from `closed_puts`; a holder that
+still has put claims of it must release them, not read the missing entry as "never closed".
+
 A node returns holding a write W to a key. The cluster removed that key while it was away.
 
 | Case | Keep-both space | Later-write-wins space |
