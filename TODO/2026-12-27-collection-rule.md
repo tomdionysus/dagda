@@ -350,7 +350,7 @@ the same commit, or the naming one is its ancestor. So a holder that learns the 
 D's "ordinary claim first, then the put's goes" then needs no step of its own: a put claim on a named object simply stays until the object is not named.
 
 **4. Numbers are never used twice.** They are reserved in the author's file in blocks, so one durable write serves many holds; a restart begins past the reserved block and closes all below it.
-A new number is above what the standing head's `closed_puts` shows for the author. The tests that make a mutation leave its author (a head lacking an accepted mutation, a restored store) are asked before a number is given too. An author left has its puts closed for ever, by the
+A new number is above what the standing head's `closed_puts` shows for the author. What shows a restored store (the broken-chain mark, a head past what this file reserved, a head that closed the author for ever) is asked before a number is given; a head lacking an accepted mutation is left to the next mutation, for the file alone keeps the numbers apart. An author left has its puts closed for ever, by the
 greatest number, once its last hold here has ended. A holder whose own head already covers the number of a put refuses the put by name, and the writer leaves the author and puts again. What is left: a restored
 store, cut off, putting to a holder that has not seen its earlier life. Those copies have the grace, being young, and the writer leaves the author when it meets the head.
 

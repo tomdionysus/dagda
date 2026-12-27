@@ -23,7 +23,9 @@ build hosts deleted; GitHub's own two merged pull request refs, which only GitHu
 Stage 1's rerun so far (27 December, build-host-4): the 17 named cases pass; the 13 closed-puts cases all fail on the red tree, as they must; the head and store suites on that tree have one failure,
 `HeadsOfflineRestamp.TheToolsUsageVersionAndRefusal`, which runs the `dagda-restamp` tool that the trimmed build leaves out (not a fault: run it in the whole suite). The green tree is building: `both.exit` is therefore expected to end
 with stage1suite 1 and suite 1, that one case each time.
-**The slice after it: the hold and its put number** (nothing written). The number belongs to the replica, beside the author it is given under: `Replica::reserve_mutation_dot`'s tests that make a mutation leave its author are asked
+**The slice after it: the hold and its put number.** The numbers themselves are written, neither compiled nor run: 13 cases in `heads_put_numbers_test.cpp`, all to be red at `db4f520f` over a seam that gives none, code after it at the
+branch's tip (`heads/put_numbers.{h,cpp}`; `Replica::open_put`, `own_closed_puts`, `closed_puts_after`); run `HeadsPutNumbers.*`, then the heads suites. Next in it: `heads::OperationHold` takes the number at its first put and a share keeps it;
+`Space`'s commit writes `closed_puts_after` into its record, closing the hold handed to it alone. Owed with it: `--reverse` must refuse, by name and before the first write, a state with put numbers in an author's file or closed puts in a record. The number belongs to the replica, beside the author it is given under: `Replica::reserve_mutation_dot`'s tests that make a mutation leave its author are asked
 first; the author's file gains the reserved block's end (a file without it reads as none); the open numbers and the frontier are in memory; a restart closes all below the block. `heads::OperationHold` takes one at its first put and ends it when the
 last share goes; a commit handed the hold itself closes it in its own record through `closed_puts`. Red first: a number not given twice after a restart or a restored store; a shared hold open past its first commit; a dropped
 or `unchanged` hold closed by the author's next head; the frontier read before the head.
@@ -1883,6 +1885,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+- **Put numbers (27 December, stage 2):** a put number is unique by the author's file alone, so giving one does not ask whether the standing head lacks an accepted mutation (the next mutation still does, and leaves the author): a hold opened beside a
+  commit would else leave its author for nothing. It does ask for the broken-chain mark, for a restore shown by a head, and for an author a head shows left for ever. This narrows point 4 of the design. Numbers are reserved 1,024 at a time. The author's
+  file gains its tail only once a number was given.
 
 - **`--reverse` is refused where a named claim stands or is remembered (2026-12-27, Dagda's; no code yet).** Layout v18 and Macha's binary have no place for a claim naming its space: taken back, those claims would be hidden or lost and
   their objects collected. The refusal comes before the first write and says so by name; a store with no named trie goes back as today. A manifest's named claims are a section kind of their own, so a manifest already written stays readable
