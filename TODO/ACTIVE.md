@@ -25,9 +25,12 @@ Stage 1's rerun so far (27 December, build-host-4): the 17 named cases pass; the
 with stage1suite 1 and suite 1, that one case each time.
 **The slice after it: the hold and its put number.** The numbers themselves are written, neither compiled nor run: 13 cases in `heads_put_numbers_test.cpp`, all to be red at `db4f520f` over a seam that gives none, code after it at the
 branch's tip (`heads/put_numbers.{h,cpp}`; `Replica::open_put`, `own_closed_puts`, `closed_puts_after`); run `HeadsPutNumbers.*`, then the heads suites. Next in it: `heads::OperationHold` takes the number at its first put and a share keeps it;
-`Space`'s commit writes `closed_puts_after` into its record, closing the hold handed to it alone. The way found (27 December): `heads::Introduced` gains `closes` (the put number of a hold this commit alone
-has), read before the record is built (`Space::commit_attempts`, where `proposed.closed_puts` is set; it calls `introduced` once, later, today); `Space::open_put()` gives a number against the committed head's clock and closed puts; the
-`unchanged` answer writes nothing and the hold's end closes it in memory. Red cases in `heads_space_test.cpp` first: a commit closes its own hold; a share stays open past it; the next head says what a dropped or `unchanged` hold closed. Owed with it: `--reverse` must refuse, by name and before the first write, a state with put numbers in an author's file or closed puts in a record. The number belongs to the replica, beside the author it is given under: `Replica::reserve_mutation_dot`'s tests that make a mutation leave its author are asked
+`Space`'s commit writes `closed_puts_after` into its record, closing the hold handed to it alone. **The commit's half is written, not run** (`d1c1adc5` tests, `64e7a4f4` code): `HeadsCommitClosesPuts.*`, 5 cases, of which 3 must be red with the record's `closed_puts` line put back to the parent's
+(`ACommitClosesTheHoldThatIsItsAlone`, `ASharedHoldStaysOpenPastItsFirstCommit`, `ACommitCarriesEveryAuthorsClosedPuts`) and 2 guard what holds. A merge needs no code: it takes the greater of each side.
+**In hand, nothing written: rework how the number reaches the commit.** `Mutation::closes()` goes (with its field in the test fixture's `NeutralEditing`); `Space::mutate` and `mutate_delta` take a last argument, a function asked as each record is built
+for the number to close. `Context::Heads::commit`'s job answers it from its own share of the `OperationHold`: the number when `use_count()` is 1, else none (its wrapper must keep one share only, copies of the job included). Then `OperationHold` takes
+its number at its first put, under a lock of its own, from a function its constructor is handed (`Space::open_put()`: the greatest clock and closed puts over the usable heads), and `Context::Heads::hold` hands it; `hold`'s Doxygen says a caller that
+means its commit to close the hold moves its last share in. Red tests in `node_declared_spaces_test.cpp`: a moved hold closes in its commit's head, a shared one does not, a hold with no put takes no number. Owed with it: `--reverse` must refuse, by name and before the first write, a state with put numbers in an author's file or closed puts in a record. The number belongs to the replica, beside the author it is given under: `Replica::reserve_mutation_dot`'s tests that make a mutation leave its author are asked
 first; the author's file gains the reserved block's end (a file without it reads as none); the open numbers and the frontier are in memory; a restart closes all below the block. `heads::OperationHold` takes one at its first put and ends it when the
 last share goes; a commit handed the hold itself closes it in its own record through `closed_puts`. Red first: a number not given twice after a restart or a restored store; a shared hold open past its first commit; a dropped
 or `unchanged` hold closed by the author's next head; the frontier read before the head.
@@ -1887,6 +1890,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+- **A commit is told what it closes by its caller, not by the owner's mutation (27 December):** the hold is the caller's, and an owner's mutation knows nothing of it. A hold is the commit's alone when the commit's own share is the only one left.
+  A merge never raises its own author's closed puts: two nodes merging the same heads must make the same commit.
 
 - **Put numbers (27 December, stage 2):** a put number is unique by the author's file alone, so giving one does not ask whether the standing head lacks an accepted mutation (the next mutation still does, and leaves the author): a hold opened beside a
   commit would else leave its author for nothing. It does ask for the broken-chain mark, for a restore shown by a head, and for an author a head shows left for ever. This narrows point 4 of the design. Numbers are reserved 1,024 at a time. The author's
