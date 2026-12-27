@@ -407,6 +407,17 @@ claim that names its space is a record of its own, one for each (object, space, 
   a put under a closed number is refused by name and stores nothing; a put meeting a delete in progress keeps its bytes, and past its end is busy; a deferred put's claim is durable once its barrier answered, for a loose
   object already here and durable too; no covered hint while a claim is unsynced; a failed claims sync fails the barrier by name until a checkpoint is saved, and takes no DATA disk offline; the same for frames another call's failed append dropped; a barrier's probe after a restart makes the claim again, or does not count the object; a put with no hold writes no claim.
 
+**Owed copies under a claim (2026-12-27, from reading `ledger/owed_copies.*` and the store's drain; nothing built).**
+- **The debt.** A DATA debt is an object and, where its put had one, the put's claim (space, author, number); an object can have a plain debt and one for each claim, each paid by itself. A claimed debt has two frame ops of its own
+  beside the plain ones, which stay as they are, so an existing journal reads as plain debts. A CONTROL offer's debt carries the claim the same way, in its key. An older reader refuses the new ops, as v20 already is one way.
+- **Settling.** Each member of the set is first asked under the claim (the barrier's probe; the CONTROL question for an offer), which claims before it looks, so a member that has the bytes already is given the claim and no bytes. One that lacks them is sent them
+  under the claim. Only then is the ticket told (`note_acknowledged` with the claim). A member that does not answer is sent nothing and stays owed, as today.
+- **A number closed at the member** (`put_closed`): the member's head already covers that put. If a commit named the object, the commit's claim keeps it and the copy is still wanted; if none did, a copy goes with the grace. So the debt is
+  rewritten without its claim, the plain one recorded before the claimed one is paid, and the ticket's replica is refused by name. The same is done when this node's own claim for that number has been released, so a member that
+  stays away does not gather a debt for every put that has ended.
+- **Tests, red first:** claimed and plain debts of one object are kept, paid and replayed apart, through a compaction; a journal of plain frames reads as before; a member back after the write holds the claim before the debt is paid; one that has the bytes already gets the claim and
+  no bytes; a closed number turns the debt plain and the copy still goes; a debt whose number this node has released turns plain while the member is away; a CONTROL offer's debt makes the claim on the member's return; a ticket whose catch-up failed is settled by the drain.
+
 **To settle with step 6:** a holder that still has claims of an author R17 dropped: no entry must not read as "never closed" for ever.
 Its red test is named now, by the coordinator's order: `LedgerPutClaims.ADroppedAuthorsPutClaimsStillGo`.
 
