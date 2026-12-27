@@ -4,6 +4,13 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 2026-12-27: a put's claim travels in its message (runwire.sh)
+
+Ended about 21:20Z on build-host-4, exit `redwire 1; redclaim 1; redctl 1; green 0; suite 1`. Reds as designed: 3 of 3,
+4 of 5, 4 of 4. Green 12 of 12. Store suite: 499 ran, 497 passed, 1 skipped (`StoreRepair.ARootQuestionWhileHoldingsSeedIsRefused`),
+1 failed (`StoreUnkept.AMoreThanOneBatchIsAskedInBatches`): the case assumed which peer is asked first, and node ids are
+random. Mended in the case, `8e94086e`, its count unchanged; it has still to run.
+
 ## The rewritten history on the forge (2026-12-27)
 
 One atomic push, 16:34:48Z to 16:35:01Z, each ref leased on the forge's own value, on the maintainer's yes for this push: 188 forced (175 branches, 13 tags), 19 already equal, none new, none deleted. Read back: every ref as sent, and

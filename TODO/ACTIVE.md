@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 21:30Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 21:50Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **In hand first, by the coordinator's order (about 21:15Z): the forge's 300 s waits for memory.** Read only on the live line. (1) which background reads they are, whether one can never be granted, and whether copies are missing (missing copies are reported at once); (2) in the line being built: a read that can never fit is refused at once, by name, and counted; a wait is woken when memory is freed, not polled; every background read has its own deadline; (3) whether a refusal for memory reaches a foreground read as "unavailable".
 Read so far (0.7.0 on Dannan 0.14.1):
@@ -15,7 +15,8 @@ Read so far (0.7.0 on Dannan 0.14.1):
 - The charge is one extent (16 MiB by default) whatever the object's size. On Dannan's default reserves (64 control, 192 foreground, 64 loader) a 384 MiB budget leaves 64 MiB for speculative work, so it would fit; the forge's own reserves are not known here. Queued local copies share that room.
 - "Unavailable" is also the answer when an admission or the memory is refused before the deadline, but more often when a peer did not answer.
 - **The line being built has none of the three rules yet, and no red test for them.** A ceiling per class and a cancel that wakes the wait are Dannan's to offer.
-Answered to the coordinator in part (27 December, 21:25Z). Waiting on Ilmarinen for the forge's reserves, extent and owed and repair figures per node: whether copies are missing is NOT known. Then the three red tests, and the two asks to Dannan (a ceiling per class; a cancel that wakes).
+Answered to the coordinator (27 December, 21:45Z): whether that node is short of copies is **unknown**, and only a new build on the nodes or a store read offline could show it; both are the maintainer's to allow. Asked of Dannan: idle pool buffers give way to a request that needs the memory.
+**Next here:** whether 0.7.0's repair fetches without the wait; whether a refusal for memory can reach a foreground read; then the three red tests (never fits, refused by name and counted; the wait ends on the wake; each background read has its own deadline).
 The two asks went to Dannan; the size of the live heads' clocks is asked of Ilmarinen too (note, condition 2, point 6).
 **Condition 3 is decided:** the head record stays in the released form, the new facts go in a file of the space's own, rebuilt by the new build itself when missing (note, tests 21 and 22). Its product code may start once those tests are written red. **one live node's memory waits, probable cause (the host's figures, and the code read in both projects):** Dannan's transfer `BufferPool` charges each idle buffer as speculative and not reclaimable, up to 256 MiB. That node's speculative share is 64 MiB (402653184 in all), so 52 MiB or more idle leaves no room for a 16 MiB read, and an idle pool gives nothing back. Every minute with a rising count had at least 52 MiB so held; the holder itself is not named by any counter. The three larger nodes have 448 MiB and no waits. The owed pass and the catch-up of such a node stall. Repair fetches without that wait in our line (`distributed_store.cpp:5594`); 0.7.0's not checked. Whether that node lacks copies cannot be read on 0.1.3: it shows no store status.
 **The record's limit, live:** the host has no reachability provider in 0.1.3, so it releases by no clock and the fault has no way to happen there now; the clocks' author count is not published.
@@ -34,14 +35,13 @@ build hosts deleted; GitHub's own two merged pull request refs, which only GitHu
 
 **Stage 1 (renewals): its named cases pass** (`COMPLETED.md`), reported to the coordinator. The 46 fixture cases and the restamp case the coordinator asked for have now run and passed (`runput2.sh`'s head suites, none skipped). One condition to hold to: a renewed loose object's time has no barrier of its own, so **stage 1 never reaches a live node without stage 2's put claim**.
 
-**In hand: stage 2 on feature/space-references** (pushed, tip `07fe0ff2`). Done: the ledger's named claims and their migration (`COMPLETED.md`). Written and not yet green: everything in the table, run one after the other
+**In hand: stage 2 on feature/space-references** (pushed, tip `8e94086e`). Done: the ledger's named claims and their migration (`COMPLETED.md`). Written and not yet green: everything in the table, run one after the other
 on build-host-4 in `/root/dagda-stage1` (one tree, two cores), scripts and trees there. `runtip.sh` ended at 19:54Z: the whole branch at `4ed8423d` builds, 191 of 191, no error; its warnings are mended (`1955f3f8`, `445882b4`), and the fuzz targets compiled in it. `runput2.sh` runs since 19:55Z. The table's other scripts follow it, in order.
 
 The holder's question is written (red `338491d4`, `b1d2ea12`; code `b8c8fe0c`), never compiled: `Exchange::closed_puts` and `Exchange::authors_answer`, `NodeClosedPuts` 9 cases, all of which fail on the red tree.
 
 | Script | What it proves | Expected exit file |
 |---|---|---|
-| `runwire.sh` | the put and the CONTROL question carry the claim, the holder makes it | `wire.exit`: redwire 1 (3 of 3); redclaim 1 (4 of 5); redctl 1 (4 of 4); green 0 (12); suite 0 |
 | `runsync.sh` | a put's claim is durable before its ticket is; the mended moved checkpoint (`9f9aec09`) | `sync.exit`: redsync 1 (8 of 10); greensync 0; suite 0 |
 | `runprobe.sh` | a barrier's probe makes the claim again | `probe.exit`: redprobe 1 (4 of 4); greenprobe 0; suite 0 |
 | `runowed.sh` | what is owed under a claim is paid under it, and plainly once its number is closed (`655e6d90`, `6bfd0323` red; `63a93135`, `07d4f767` code) | `owed.exit`: redowed 1 (9 of 10); looseowed 1; greenowed 0 (10); suite 0 |
@@ -50,7 +50,7 @@ The holder's question is written (red `338491d4`, `b1d2ea12`; code `b8c8fe0c`), 
 | `runmark.sh` (trees `94a921e4` and `445882b4`) | the state's marker: v20 before a claim names its space | `mark.exit`: redmark 1 (8 of 8); greenmark 0 |
 | `runnamed.sh` (trees `df832a1c` and the tip, both with the tip's declared-spaces cases) | a claim that names its space counts wherever claims are asked | `named.exit`: rednamed 1 (6 of 6); greennamed 0; suite 0: the whole suite, all targets, once and at the tip |
 
-`runput2.sh` ended at 20:17Z: every named step as designed (`COMPLETED.md`); `runwire.sh` runs since. **Its head suites have 10 failures, all `NodeDeclaredSpaces.Sooner*`: the cause is found on reading, in the tests and not in Dagda, and mended (`07fe0ff2`, not compiled).**
+`runput2.sh` ended at 20:17Z: every named step as designed (`COMPLETED.md`); `runwire.sh` after it (`COMPLETED.md`); `runshadow.sh` runs, to be run again on the mended tree. **Its head suites have 10 failures, all `NodeDeclaredSpaces.Sooner*`: the cause is found on reading, in the tests and not in Dagda, and mended (`07fe0ff2`, not compiled).**
 The spaces' CONTROL epoch stands one `retry_window` of the passes' own (steady) time, and a removal needs a later epoch than the first sighting. These cases set a window of 5 minutes and stepped the wall alone, so the epoch never moved; every other case of the file has a window of 0. They now step both clocks (`MaintenanceOptions::time`). Behind it stood a second fault: `SoonerWhatWasPutAgainOnOneMemberStaysOnBoth` put straight into the local store, which records no put again; it now makes the host's own call.
 Proof still owed: the 10 green in `runnamed.sh`'s suite. The trees shipped for `runnamed.sh` (green) and `run7g.sh` (red7g5, red7g6, green7g) carry the mend; the suites of the scripts between them do not, and will show the same 10.
 **The named-claims fault is mended in code** (red `df832a1c`, code `1620d677`; not compiled, `runnamed.sh`): `unkept_here` and `remove_here` could let go of an object kept only by a claim that names its space; three more never freed what such claims had released. New question `ClaimStore::released`. In the CONTROL checks the claims are read before the put-again time, so a put that claims in between is seen by its time. The node's own case is `NodeDeclaredSpaces.SoonerAClaimThatNamesItsSpaceOnOneMemberKeepsItOnBoth`, in the same run.
