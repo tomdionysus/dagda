@@ -233,7 +233,40 @@ TEST_F(StoreCallBound, AWriteCancelledWhileItWaitsForAWorkerNeverBegins) {
   EXPECT_TRUE(evidence.cancelled);
   EXPECT_TRUE(evidence.lost);
   EXPECT_TRUE(evidence.settled);
+  EXPECT_TRUE(evidence.replicas.empty()) << "a node was tried: it began";
   EXPECT_FALSE(asker->data().has(id));
+  EXPECT_FALSE(silent->data().has(id));
+  EXPECT_EQ(told->answers.load(), 1);
+}
+
+// A durable write asks every member at once, before it first looks at its flag: begun, it is sent
+// to a peer though its caller had ended it.
+TEST_F(StoreCallBound, ADurableWriteCancelledWhileItWaitsForAWorkerIsSentToNobody) {
+  std::vector<uint8_t> bytes;
+  ObjectId id{};
+  for (int seed = 14; seed < 200 && bytes.empty(); ++seed) {
+    const auto tried = pattern(4096, seed);
+    const auto set = asker->store().replication_set(object_id(tried));
+    if (set.size() != 1 || set.front().id != silent->id()) continue;
+    bytes = tried;
+    id = object_id(tried);
+  }
+  ASSERT_FALSE(bytes.empty()) << "no object is the other node's to keep";
+  auto told = std::make_shared<Told<WriteEvidence>>();
+  WriteOptions options;
+  options.ack_level = Durability::durable;
+  options.deadline = held_for;
+  options.cancelled = std::make_shared<std::atomic_bool>(false);
+  asker->store().write(id, bytes, options, executor(), tell(told));
+  options.cancelled->store(true);
+  drain();
+  ASSERT_EQ(told->answer.wait_for(patience), std::future_status::ready);
+  const auto evidence = told->answer.get();
+  EXPECT_TRUE(evidence.cancelled);
+  EXPECT_TRUE(evidence.lost);
+  EXPECT_TRUE(evidence.settled);
+  EXPECT_TRUE(evidence.replicas.empty()) << "a node was tried: it began";
+  EXPECT_EQ(silent->calls_of(message::put_object), 0u) << "sent after its caller ended it";
   EXPECT_FALSE(silent->data().has(id));
   EXPECT_EQ(told->answers.load(), 1);
 }
