@@ -77,9 +77,16 @@ build node C, to start when `run45b.exit` is there (red 3 of 3, then green with 
 headers: `control` last in `TreeReferences` and `TreeRecordShape`, `TreeNodeChild::named`, the census counting both. A codec whose two
 answers differ on CONTROL is refused by `Tree::encode_record`, naming the key; a difference in DATA is not, as hosts may have one.
 Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
-**NEXT local work: test 12 and the sweep ruling, red first, on feature/space-references. The two-list rule is written: red `9bdf17d1f`, code `130444f82`, neither compiled nor run. Its run is
+**STOPPED 2026-12-27, about 00:15Z: the collection rule is designed again before anything more is written.** The maintainer through LDC, on
+"Two lists agree": "discuss with it before it writes something crap". Nothing more goes on feature/space-references for the rule, test 12's
+collection is not built on `130444f82`, and `run7h.sh` is NOT run, until LDC and Dagda agree the design and the maintainer has it in plain words.
+Owed to LDC, as text: (a) answers to its five points and to its proposal that a write which finds its bytes held freshens them; (b) a design note (each guard and
+the race it closes; which are per object, per space, node-wide; what a write protects; what is asked again at the removal; a restart, a
+founding again, a roster change; one set of guards with continuous collection; forced tests for safety and for liveness, a head moving during every
+pass among them); (c) what changes from `130444f82`. Other work goes on: bounded calls, the header, build node C's runs up to `run7g.sh`.
+**Held by that stop: test 12 and the sweep ruling, on feature/space-references. The two-list rule is written: red `9bdf17d1f`, code `130444f82`, neither compiled nor run. Its run is
 `run7h.sh` on build node C (after `run7g`; its trees are there: red7h, broken7ha to c, green7h), expected 13 of 13 red; broken-a 4, broken-b 3, broken-c 2 failed; green and its suites pass but for the lone-genesis case.
-Test 12 is next.** What the code does today (that branch's lines):
+Test 12 waits for the design.** What the code does today (that branch's lines):
 - `Node::maintenance_loop` (`node.cpp:1725`): after a pass `next_gc` is `interval` on if it has not settled, else `gc_interval` (5 min). "Settled" (`gc_pass_locked`,
   `:1199`) looks at the DATA sweep alone, so CONTROL work left over waits the whole rest (case a). Only a rebuilt inventory pulls `next_gc` in (`:1773`); a hold dropped, a window
   that has run, a member's answer or a claim released do not. A sweep that put something off is run again every interval until its grace has run (case e: it polls).
