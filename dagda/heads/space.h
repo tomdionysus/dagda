@@ -266,6 +266,9 @@ class DAGDA_EXPORT Mutation {
   virtual Bytes delta() const = 0;
   /// The objects the change brings in, for the commit's claims.
   virtual Introduced introduced(const MutationContext& context) const = 0;
+  /// The put number of the hold this commit alone has: the head it makes says that number closed. None for a
+  /// hold shared past the commit, which stays open, and for a change with no hold.
+  virtual std::optional<PutNumber> closes() const { return std::nullopt; }
 };
 
 /// Makes one attempt's Mutation on the parent's state; called once per attempt.

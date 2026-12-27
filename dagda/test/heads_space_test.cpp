@@ -442,6 +442,122 @@ TEST(HeadsCommit, ThePayloadComparisonStandsForAnOwnerWithNoClockInIt) {
   EXPECT_EQ(space->owed_commits(), 0U);
 }
 
+// ---- The put numbers a commit closes (stage 2 of the collection rule, points 2 and 3) ----
+
+// A number of this node's, open against the head that stands.
+std::unique_ptr<heads::OpenPut> open_put(SpaceBed& bed, Space& space, const HeadClock& standing) {
+  return space.replica().open_put(bed.self, standing, space.replica().committed().closed_puts);
+}
+
+// A commit handed the hold itself closes it in the head it makes: a holder that sees that head knows no more
+// is put under the number.
+TEST(HeadsCommitClosesPuts, ACommitClosesTheHoldThatIsItsAlone) {
+  SpaceBed bed;
+  auto space = bed.open();
+  const auto founded = bed.found(*space);
+  const auto hold = open_put(bed, *space, founded.clock);
+  ASSERT_TRUE(hold);
+  const auto put = hold->put();
+  const auto outcome = space->mutate_delta(neutral_mutation([&](NeutralEditing& edit) {
+    edit.set_note("k", "v");
+    edit.closes = put;
+  }));
+  ASSERT_EQ(outcome.kind, CommitOutcome::Kind::committed);
+  EXPECT_EQ(dot_of(outcome).author, put.author);
+  EXPECT_EQ(outcome.record.closed_puts, (HeadClock{{put.author, put.number}}));
+  EXPECT_EQ(space->replica().committed().hash, outcome.record.hash);
+}
+
+// A share of the hold is still putting: the commit says nothing of its number, and the author's first head
+// after the last share goes says it closed.
+TEST(HeadsCommitClosesPuts, ASharedHoldStaysOpenPastItsFirstCommit) {
+  SpaceBed bed;
+  auto space = bed.open();
+  const auto founded = bed.found(*space);
+  auto hold = open_put(bed, *space, founded.clock);
+  ASSERT_TRUE(hold);
+  const auto put = hold->put();
+  const auto first = space->mutate_delta(neutral_mutation([](NeutralEditing& edit) { edit.set_note("k", "1"); }));
+  EXPECT_FALSE(first.record.closed_puts.contains(put.author));
+  hold.reset();
+  const auto second = space->mutate_delta(neutral_mutation([](NeutralEditing& edit) { edit.set_note("k", "2"); }));
+  EXPECT_EQ(second.record.closed_puts, (HeadClock{{put.author, put.number}}));
+}
+
+// An answer of `unchanged` makes no head, so it closes nothing on the disk or in memory: the hold's end does.
+TEST(HeadsCommitClosesPuts, AnUnchangedAnswerLeavesTheHoldToItsEnd) {
+  class Closing final : public Mutation {
+   public:
+    Closing(const State& parent, const heads::PutNumber& put) : _state(parent), _put(put) {}
+    void edit(const MutationContext&) override {}
+    void stamp(const MutationContext&) override {}
+    void advance_clock(const MutationContext&) override {}
+    void apply(const MutationContext&) override {}
+    State state() const override { return _state; }
+    Bytes delta() const override { return {}; }
+    Introduced introduced(const MutationContext&) const override { return {}; }
+    std::optional<heads::PutNumber> closes() const override { return _put; }
+
+   private:
+    State _state;
+    heads::PutNumber _put;
+  };
+  SpaceBed bed;
+  auto space = bed.open();
+  const auto founded = bed.found(*space);
+  auto hold = open_put(bed, *space, founded.clock);
+  ASSERT_TRUE(hold);
+  const auto put = hold->put();
+  const auto before = space->replica().committed();
+  const auto outcome = space->mutate_delta([&](const State& parent) { return std::make_unique<Closing>(parent, put); });
+  EXPECT_EQ(outcome.kind, CommitOutcome::Kind::unchanged);
+  EXPECT_EQ(space->replica().committed().hash, before.hash);
+  EXPECT_FALSE(space->replica().own_closed_puts().contains(put.author));
+  hold.reset();
+  EXPECT_EQ(space->replica().own_closed_puts(), (HeadClock{{put.author, put.number}}));
+}
+
+// A commit that was refused published nothing: its hold is open still, for the writer to commit with again.
+TEST(HeadsCommitClosesPuts, ARefusedCommitLeavesItsHoldOpen) {
+  SpaceBed bed;
+  auto space = bed.open();
+  const auto founded = bed.found(*space);
+  const auto hold = open_put(bed, *space, founded.clock);
+  ASSERT_TRUE(hold);
+  const auto put = hold->put();
+  const auto closing = neutral_mutation([&](NeutralEditing& edit) {
+    edit.set_note("k", "v");
+    edit.closes = put;
+    throw std::runtime_error("the owner's edit failed");
+  });
+  EXPECT_THROW(space->mutate_delta(closing), std::runtime_error);
+  EXPECT_FALSE(space->replica().own_closed_puts().contains(put.author));
+  const auto other = space->mutate_delta(neutral_mutation([](NeutralEditing& edit) { edit.set_note("k", "2"); }));
+  EXPECT_FALSE(other.record.closed_puts.contains(put.author));
+}
+
+// The owner's codec knows nothing of them: what every other author closed goes from parent to child, this
+// author's beside it.
+TEST(HeadsCommitClosesPuts, ACommitCarriesEveryAuthorsClosedPuts) {
+  SpaceBed bed;
+  auto space = bed.open();
+  auto head = bed.found(*space);
+  const auto standing = space->replica().committed();
+  head.clock[author(50)] = 3;
+  auto record = record_of(3, standing.hash, head);
+  record.closed_puts = {{author(50), 7}};
+  record.hash = heads::record_hash(record.generation, record.previous, record.payload, record.closed_puts);
+  commit_record(space->replica(), record);
+  const auto hold = open_put(bed, *space, head.clock);
+  ASSERT_TRUE(hold);
+  const auto put = hold->put();
+  const auto outcome = space->mutate_delta(neutral_mutation([&](NeutralEditing& edit) {
+    edit.set_note("k", "v");
+    edit.closes = put;
+  }));
+  EXPECT_EQ(outcome.record.closed_puts, (HeadClock{{author(50), 7}, {put.author, put.number}}));
+}
+
 // A key written again with the same object renews it (invariant A), and an answer of `unchanged` is a yes
 // too: what the mutation names is made young before it, and nothing is claimed, for the head that stands
 // holds its claims. A CONTROL object that cannot be made young is no yes.
