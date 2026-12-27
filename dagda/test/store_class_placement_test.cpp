@@ -91,6 +91,35 @@ ObjectId marker(ClusterNode& holder, uint8_t salt) {
   return id;
 }
 
+// Bytes whose object the default count of two places on `nodes[0]` and `nodes[wanted]`, in either order.
+Bytes placed_by_default_on(const std::vector<ClusterNode*>& nodes, size_t wanted) {
+  const ObjectWants plain{.sets = {{.copies = 2, .capability = {}}}, .surplus_goes = true};
+  const std::set<NodeId> pair{nodes[0]->id(), nodes[wanted]->id()};
+  for (uint8_t salt = 0; salt < 250; ++salt) {
+    const auto bytes = pattern(4096, salt);
+    std::set<NodeId> owners;
+    for (const auto& owner : owners_of(place_sets(object_id(bytes).bytes, plain, nodes[0]->context().nodes().active(), {}))) owners.insert(owner.id);
+    if (owners == pair) return bytes;
+  }
+  ADD_FAILURE() << "no object of 250 is placed on the first node and " << nodes[wanted]->name();
+  return pattern(4096, 0);
+}
+
+// Three nodes keeping two copies, the first two of them "large", which the class "heavy" asks for.
+std::vector<ClusterNode*> two_large_of_three(Cluster& cluster, const std::string& stored_kind = {}) {
+  const auto capabilities = std::make_shared<Capabilities>();
+  std::vector<ClusterNode*> nodes;
+  for (const auto* name : {"a", "b", "c"}) {
+    auto options = classed(2, {{.name = "heavy", .copies = 2, .capability = "large"}}, capabilities);
+    options.store.stored_kind_class = stored_kind;
+    options.store.control_call = 1s;
+    options.store.owed_retry = 200ms;
+    nodes.push_back(&cluster.add(name, options));
+  }
+  (*capabilities)["large"] = {nodes[0]->founding_id(), nodes[1]->founding_id()};
+  return nodes;
+}
+
 TEST(StoreClassPlacement, AClassOfOneCopyIsWrittenOnceAndRepairAddsNone) {
   Cluster cluster;
   std::vector<ClusterNode*> nodes;
@@ -279,6 +308,106 @@ TEST(StoreClassPlacement, TheCopyCountIsByTheClassAndSaysWhenItIsNotKnown) {
   const auto elsewhere = nodes[1]->store().copies(id, 10s);
   EXPECT_FALSE(elsewhere.classes_known);
   EXPECT_EQ(elsewhere.held, 1u);
+}
+
+TEST(StoreClassPlacement, AnOwedCopyGoesToTheMemberItsClassPlacesItOn) {
+  Cluster cluster;
+  const auto nodes = two_large_of_three(cluster);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  // By the default count its second copy would be c's.
+  const auto bytes = placed_by_default_on(nodes, 2);
+  const auto id = object_id(bytes);
+  const auto away = nodes[1]->id();
+  nodes[1]->stop();
+  ASSERT_TRUE(cluster.dead_to(*nodes[0], away));
+  auto write = under("heavy");
+  write.ack_level = Durability::durable;
+  write.deadline = 10s;
+  const auto evidence = nodes[0]->store().write(id, bytes, write);
+  EXPECT_FALSE(evidence.settled);
+  // The write's ticket goes with the restart: only the owed record is left to bring the copy.
+  nodes[0]->restart();
+  EXPECT_EQ(nodes[0]->store().owed_count(), 1u);
+  nodes[1]->start();
+  ASSERT_TRUE(wait_until([&] { return nodes[0]->store().owed_count() == 0; }, 60s));
+  EXPECT_EQ(holders(nodes, id), (std::set<std::string>{"a", "b"}));
+}
+
+TEST(StoreClassPlacement, APromptCopyGoesOnlyWhereTheClassMayBeHeld) {
+  Cluster cluster;
+  const auto nodes = two_large_of_three(cluster, "heavy");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto bytes = placed_by_default_on(nodes, 2);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(nodes[0]->store().put_here(id, bytes));
+  ASSERT_TRUE(wait_until([&] { return nodes[0]->store().prompt_replication_stats().copies == 1; }, 30s));
+  EXPECT_EQ(holders(nodes, id), (std::set<std::string>{"a", "b"}));
+}
+
+TEST(StoreClassPlacement, AClaimOnAClassOfOneCopyMakesNoSecond) {
+  Cluster cluster;
+  std::vector<ClusterNode*> nodes;
+  for (const auto* name : {"a", "b"}) {
+    auto options = classed(2, {{.name = "once", .copies = 1, .capability = {}}});
+    options.store.write_copies = 2;
+    nodes.push_back(&cluster.add(name, options));
+  }
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  // Claimed first from the node that lacks it, which learns the class with the bytes, then from its holder.
+  const auto bytes = pattern(4096, 14);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(nodes[0]->data().put(id, bytes, ledger::PutClasses::written("once")));
+  uint64_t sequence = 0;
+  for (auto* claimer : {nodes[1], nodes[0]}) {
+    const auto claim = claimer->store().retain_data({id}, {claimer->id(), ++sequence}, {}, 10s);
+    EXPECT_TRUE(claim.unheld.empty()) << claimer->name();
+    EXPECT_EQ(holders(nodes, id), std::set<std::string>{"a"}) << claimer->name();
+  }
+  EXPECT_TRUE(nodes[0]->claims().retained(contract::RetentionClass::data, id));
+}
+
+TEST(StoreClassPlacement, AReadKeepsNoCopyWhereTheClassPlacesNone) {
+  Cluster cluster;
+  std::vector<ClusterNode*> nodes;
+  for (const auto* name : {"a", "b"}) nodes.push_back(&cluster.add(name, classed(2, {{.name = "once", .copies = 1, .capability = {}}})));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  // An object whose one owner is a, and one of no class, which both own.
+  std::optional<Bytes> single;
+  for (uint8_t salt = 0; !single; ++salt) {
+    ASSERT_LT(salt, 200);
+    const auto bytes = pattern(4096, salt);
+    const ObjectWants one{.sets = {{.copies = 1, .capability = {}}}, .surplus_goes = true};
+    if (owners_of(place_sets(object_id(bytes).bytes, one, nodes[0]->context().nodes().active(), {})).front().id == nodes[0]->id()) single = bytes;
+  }
+  const auto id = object_id(*single);
+  ASSERT_TRUE(nodes[0]->data().put(id, *single, ledger::PutClasses::written("once")));
+  const auto after = marker(*nodes[0], 201);
+  ReadOptions read;
+  read.frame = dannan::sched::FrameType::foreground;
+  // Read from its holder, then from the cache; the last read's copy lands behind whatever they left.
+  for (const auto& sought : {id, id, after}) ASSERT_TRUE(nodes[1]->store().get(sought, read).has_value());
+  ASSERT_TRUE(wait_until([&] { return nodes[1]->data().has(after); }, 30s));
+  EXPECT_FALSE(nodes[1]->data().has(id));
+}
+
+TEST(StoreClassPlacement, ADeleteNamesTheAbsentMemberItsClassPlacesItOn) {
+  Cluster cluster;
+  const auto nodes = two_large_of_three(cluster);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto bytes = placed_by_default_on(nodes, 2);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(nodes[0]->data().put(id, bytes, ledger::PutClasses::written("heavy")));
+  const auto away = nodes[1]->id();
+  nodes[1]->stop();
+  ASSERT_TRUE(cluster.dead_to(*nodes[0], away));
+  const auto evidence = nodes[0]->store().remove({id}, {}, {}, 10s);
+  ASSERT_NE(evidence.on(away), nullptr);
+  EXPECT_EQ(evidence.state(away, id), RemoveState::unreachable);
 }
 
 TEST(StoreClassPlacement, CapacityIsThatOfTheClassAnUnclassedWriteIsOf) {
