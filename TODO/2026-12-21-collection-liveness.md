@@ -384,7 +384,7 @@ inventory a gone owner left is not read. `gc.skipped` no longer counts these pas
 
 ## Stage 1, the design from the code (2026-12-21; line numbers are `build/wt-holder`, off `develop` f57e99351)
 
-**The three reds are seen (build node A, b8f003ad8, 2026-12-21 12:14Z; gate-holder.out):** each still holds the copy no claim keeps, as the
+**The three reds are seen (build-host-1, b8f003ad8, 2026-12-21 12:14Z; gate-holder.out):** each still holds the copy no claim keeps, as the
 design says, and the two guards beside them pass. The code is being written on `feature/holder-sweep`.
 
 - **Already there:** with no owner, `CollectorOptions::data_sweepable` (node.cpp:824) lets the sweep take only an object

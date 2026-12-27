@@ -2,8 +2,8 @@
 
 Ruled by LDC, 2026-12-25: a durable debt, not a strict claim before the answer, and the debt is the member's (B). LDC's two sets of conditions are below. Branch `feature/owed-claims`, worktree build/wt-peerclaims, on 1468f9db9.
 Status: the class is built and tested (8584dfb21, 20 of 20 with g++, one run; its cases were written with it, not seen red).
-The store does not call it yet. The four reds of `SimStore` are queued on build node C (`claims-run.sh`). The heads half of the interface is declared
-with its reds (2150ccc24, being run red on build node A) and mended (e2fb59540, syntax checked only). The wiring is at the end of this file.
+The store does not call it yet. The four reds of `SimStore` are queued on build-host-3 (`claims-run.sh`). The heads half of the interface is declared
+with its reds (2150ccc24, being run red on build-host-1) and mended (e2fb59540, syntax checked only). The wiring is at the end of this file.
 
 ## The loss, and LDC's first conditions
 

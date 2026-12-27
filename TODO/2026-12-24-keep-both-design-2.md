@@ -95,7 +95,7 @@ is the dot on the register.
   leaf then grows by about 135 KiB. The threshold is a constant of the keep-both form.
   A test writes the worst leaf.
 - **Measured (test 24, `TheWorstLeafConflictedOnEveryKeyStaysWithinTheNodeBound`,
-  build node A, 2026-12-24).** Without the spill, two registers on every key of the worst
+  build-host-1, 2026-12-24).** Without the spill, two registers on every key of the worst
   leaf made one node of 17,909,256 bytes against the bound of 16,777,216 (red at
   8505f828d). With it (e57fd7317): one register a key, the largest node 9,478,920 bytes
   and the tree the same; two, the largest node 9,484,168 bytes (5,248 more, the leaf's

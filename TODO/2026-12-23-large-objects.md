@@ -40,7 +40,7 @@ Collection ties the object to the entry naming it, which P0 stage 2 gives.
 - **`ephemeral`:** a reference may sit on one node until its merge run is sent, and a cut-off node keeps answering, so that can last. The rule Mimir needs: an object not yet on a majority is never collected by a node other than the one holding the reference.
 - Agreed: an object readable locally at once, replicated after, with its state visible. Mimir sets the grace before a key's commit.
 - **Collections past 1 MiB are in scope, as a section** (the coordinator). Mimir owes the shape; tell Mimir when the design begins.
-- **Valkey figures, received 2026-12-25; for sizing, not a gate.** Valkey 8.1.1 on build node C (Pi 5, NVMe, ext4), one connection over
+- **Valkey figures, received 2026-12-25; for sizing, not a gate.** Valkey 8.1.1 on build-host-3 (Pi 5, NVMe, ext4), one connection over
   loopback, no pipelining, 1 GiB over 8 keys a cell, a fresh server a cell, one run. SETs a second (p50 ms / p99 ms):
 
   | size | no AOF | AOF everysec | AOF always |

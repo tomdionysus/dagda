@@ -2,7 +2,7 @@
 
 **Accepted 2026-12-11, about 11:20Z** (conditions in `ACTIVE.md`; a copy left unclaimed is documented, no wire change); CONTROL's share of the link (point 6) was settled after. No code of the fix. The survey's cost is measured (below) and the coordinator has it (2026-12-11).
 
-**Red on 0.8.5's code** (`feature/repair-unnamed` 883aeca6, build node B, arm64, Clang Release, 07:33Z; three nodes, three copies, no provider, no register space, one node replaced, 90 s of passes
+**Red on 0.8.5's code** (`feature/repair-unnamed` 883aeca6, build-host-2, arm64, Clang Release, 07:33Z; three nodes, three copies, no provider, no register space, one node replaced, 90 s of passes
 on every node). `StoreRepair.AReplacedNodeGetsBackWhatNothingNames`: its whole store replaced, 4 of 4 DATA and 4 of 4 CONTROL stay missing; its DATA disk alone, the 2 nobody claimed stay
 missing and the 2 it had claimed come back, fetched by the node itself. The control, the same with the DATA named by a provider
 (`...GetsBackTheDataAnInventoryNames`), gets all 4 back in both: green. Three runs before it are void, each stopped in the test's own setup.
@@ -57,10 +57,10 @@ difference. An older node refuses the name, so it counts as not answering for CO
    - **A leak that is there already, shown by a test.** No provider, a register space open: an object a register names is repaired onto a node that never had it. The register
      then moves on, the claims are released and the other nodes sweep their copies; the repaired copy was never claimed, so `data_sweepable` keeps it for ever. Space is lost, no
      data is. The test asks: nodes, a register naming DATA, one disk replaced, repaired, the register overwritten, grace passed: no node may hold the old object.
-     `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim` (`feature/repair-unnamed` 7cdd0820; two nodes, the second replaced whole; 0.8.5's code; build node B, arm64, Clang Release,
+     `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim` (`feature/repair-unnamed` 7cdd0820; two nodes, the second replaced whole; 0.8.5's code; build-host-2, arm64, Clang Release,
      07:24Z): red. Three hours on, with a grace of two, the first node has swept the object and the repaired copy still stands after 90 s of passes on both nodes.
    - A holder that was away while a claim was released still shows the claim, and may push to nodes that have swept the object. With the claim carried, they release and sweep it again.
-     Without it, it stays on them for good. `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` (29046346, build node B, 07:35Z): green today, so it guards the fix. It does not
+     Without it, it stays on them for good. `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` (29046346, build-host-2, 07:35Z): green today, so it guards the fix. It does not
      show whether the returning node sent anything; with the fix in, it must be seen to fail once with the claims left off the copy.
 2. **Who pushes: settled, by reading.** As now. Every holder plans the object, the owners in ranked order that lack it are offered it, and a peer answers wanted, held or fetching
    (`DistributedStore::repair_step`, `push_some`), so two holders do not both send one copy. Nothing there asks why the object is listed.
@@ -99,7 +99,7 @@ A node holding N claimed objects and nothing named, N at 10,000, 100,000 and 1,0
 differs, where one object differs, and against a peer with an empty disk. For each: time, questions asked, bytes, memory, and how
 long a claim made meanwhile waits.
 
-**Measured** (`survey-cost` 9b737bb3, build node B, arm64, Clang Release, one peer, its trie answering in process, so no network in the times; tries opened again for each step, the kernel's
+**Measured** (`survey-cost` 9b737bb3, build-host-2, arm64, Clang Release, one peer, its trie answering in process, so no network in the times; tries opened again for each step, the kernel's
 page cache warm). One run of each, 07:39Z to 07:45Z:
 
 | Objects | The peer | Diff alone | With a claims lookup for each difference, live / snapshot | Questions | Reply bytes |

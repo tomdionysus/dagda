@@ -42,7 +42,7 @@ acknowledged. What that does:
 A failed `fsync` followed by a good one is the same fault after a power cut: the kernel may have dropped the pages of the failed one, so a hole stands
 before frames that were acknowledged. The code is the same in 0.5.0 and 0.7.0. The extent store is right already (`local_store.cpp:508` cuts back to the last boundary).
 
-**Run, not only read** (build node E, GCC Release, 0.8.5's code 6d13f0a6 with the tests at 26938dca, 2026-12-11): five of the six tests are red as the table says: the
+**Run, not only read** (live-a, GCC Release, 0.8.5's code 6d13f0a6 with the tests at 26938dca, 2026-12-11): five of the six tests are red as the table says: the
 claims log (the later claim is gone after a restart), the owed copies, the node pack (unreadable at once, and refused at the next open), a trie's checkpoint
 (the next one throws) and the journal itself (one byte, 10 and 35 left behind). `history.log` is green: nothing is lost there. The disk is a file size limit, so the
 error is EFBIG, not ENOSPC; a failed sync is by reading only. The first run of the claims test was void: it looked for the log beside its directory.

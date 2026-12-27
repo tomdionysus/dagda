@@ -80,7 +80,7 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
 
 ## To check before it goes out
 
-- **Both further harms are red on 0.8.5's code** (f3815f00, build node B, arm64, Clang Release, 2026-12-11 07:10Z, 2 cases of 2 failed, each at its own assertion):
+- **Both further harms are red on 0.8.5's code** (f3815f00, build-host-2, arm64, Clang Release, 2026-12-11 07:10Z, 2 cases of 2 failed, each at its own assertion):
   `HeadsReconcile.ARestoredNodesMajorityCommitIsHeldByThePeerThatMadeIt` (the commit is answered as held by two, the peer has dropped it, and in the end it is on neither
   node) and `NodeMaintenance.ARestoredPeersClaimOutlivesTheWaitForItsHead` (the peer's collector releases the claim and then removes the DATA object before the head comes).
 - **Cases for C, run on 0.8.5's code** (3b15de3c, the same run; 2 red of 4 with the lease's, as expected): `HeadsReplica.AHeadThatWholeHistoryDoesNotJoinIsNoAncestorWhateverItsClockSays`, red, in both orders, and
@@ -110,7 +110,7 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
     peer's head is merged, though another node has taken it since. No author rule mends that: it is an old view, as for any node cut off, but here the node does not know.
     The sign to the host is the mend (a host that fences by lease waits for its peers' heads after it). What the confirming peers answer to such a commit is the point
     above: a covered commit must not count as held.
-  - *A free lease whose epoch has been given out since the backup: RED* (3b15de3c, build node B, Clang Release, 07:12Z; `LeaseHeads.ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince`). Both nodes
+  - *A free lease whose epoch has been given out since the backup: RED* (3b15de3c, build-host-2, Clang Release, 07:12Z; `LeaseHeads.ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince`). Both nodes
     are told they hold it at epoch 3, also where the claim's commit number was never used before, so A, B and C do not mend it, and a node that was only stopped or cut off
     meanwhile can do the same. It needs the peer's heads to be unreadable while its answers to commits arrive. The join means to bring the record up to date first, but
     `Space::converged()` answers the node's own view when it cannot read a peer (space.cpp:169-175) and the join goes on (`head_records.cpp:98-108`).

@@ -11,7 +11,7 @@ jobs and the lease refreshes. `Space::converged()` on a cache miss runs `Exchang
 (`exchange.cpp:1311`): `discover_or_form` (generation <= 1) or `read_group`: discover (one
 survey_call), then `settle_heads` per head not held: `history_holders` (one survey_call) and an
 import walk per holder (one survey_call per entry), then reconcile (merge commits, bounded as
-commits). No overall bound. Seen: build node E gdb, a's worker in `HeadLeaseRecords::refresh` ->
+commits). No overall bound. Seen: live-a gdb, a's worker in `HeadLeaseRecords::refresh` ->
 `converged` -> `discover_accepted_heads` held at c's gated get_heads (survey_call 60 s), the
 release and the join queued behind. Pre-existing on develop.
 
@@ -83,7 +83,7 @@ survey_call at most (2.5 s default); say whether that is too long for hosts' dea
 
 ## State at ~15:50Z
 
-- `ReadersQueuedBehindAShortReadTakeItsAnswer` passes (build node E, release build).
+- `ReadersQueuedBehindAShortReadTakeItsAnswer` passes (live-a, release build).
 - The stall test was reworked twice for fixture faults, not code faults:
   - the cluster's c has two control workers (`dannan::net` `control_workers = 2`), and a gated ask
     holds one until the gate opens, so a third ask is never dispatched. c now holds two asks and
@@ -96,12 +96,12 @@ survey_call at most (2.5 s default); say whether that is too long for hosts' dea
   Possible later saving, not done: the fold could join with `known` rather than read again.
 - Running now: the stall test and the single-flight test; then gdb on
   `AClaimShortOfAMajorityIsRefusedByItsDeadlineNamingEachNode` (it threw "the store's completion did
-  not arrive by its deadline" at about 15.5 s; stacks in /root/guard/claim-stacks.txt on build node E).
+  not arrive by its deadline" at about 15.5 s; stacks in /root/guard/claim-stacks.txt on live-a).
 - Then the reds, the docs, the guard.
 
 ## State at ~15:20Z
 
-Built on build node E rc 0 with both tests written (`HeadsSurvey.AConvergedReadHoldsTheSpacesWorkerOneSurveyCallAtMost`,
+Built on live-a rc 0 with both tests written (`HeadsSurvey.AConvergedReadHoldsTheSpacesWorkerOneSurveyCallAtMost`,
 `HeadsSurvey.ReadersQueuedBehindAShortReadTakeItsAnswer`; the first replaces `AReleaseWaitsForNoPeerItCannotRead`, whose
 premise was wrong). Four -Wmissing-field-initializers on SpaceView aggregates fixed (space.cpp x3, heads_register_map_test).
 Next: rebuild, run both, then the reds, docs.
@@ -127,7 +127,7 @@ Next: calls run on the node's injected clock (routes().call on _context.time()),
 clock ends nothing until the test advances. HeldLeaseSpace takes survey_call (default 2.5 s for
 the two new tests; patient 60 s stays for (B)'s claim test). Write the stall test (release + a
 second space's read, advances as above) and the single-flight test (two host converged reads,
-one advance, both short, same hash, c's gate entered once). Build on build node E (claim 2 cores), reds by
+one advance, both short, same hash, c's gate entered once). Build on live-a (claim 2 cores), reds by
 reverting each half, clang-format, then the guard's cases and the suite. Docs to write: short_why
 and converged_short in docs/ (heads guide) and the contract docs.
 
@@ -142,7 +142,7 @@ and converged_short in docs/ (heads guide) and the contract docs.
 ## State at ~16:05Z (stall test still red; read this first after compaction)
 
 - Single-flight test green (not yet seen red). Stall test: "the store's completion did not arrive by its deadline" (the release's real 15 s await).
-  gdb at 11 s (/root/guard/stall-stacks.txt on build node E): a's spaces worker runs the queued host read of the survey space
+  gdb at 11 s (/root/guard/stall-stacks.txt on live-a): a's spaces worker runs the queued host read of the survey space
   (run_on_spaces -> converged -> read_base -> discover_or_form -> discover_accepted_heads -> wait_call), on the stepped clock; the release's future not
   ready. So the order on the worker is not what the test assumed: c's 2nd entry may be the queued read, not the release's fold, and the release's
   remaining work runs after it. Next: log which job made each c entry (print the space id in the interpose, or read a's DEBUG lines) before changing
@@ -153,7 +153,7 @@ and converged_short in docs/ (heads guide) and the contract docs.
 
 ## State at ~16:50Z (supersedes 16:05Z; read this first after compaction)
 
-- **Stall test green** with two fixture changes (uncommitted, `build/wt-guard`; build node E copy synced up to the diag version, resync before the next run):
+- **Stall test green** with two fixture changes (uncommitted, `build/wt-guard`; live-a copy synced up to the diag version, resync before the next run):
   1. **c holds one ask, refuses the rest at once** (`heads.entered() >= 1` -> 503 "c holds an ask already"; `asks` counts every ask). Fixture fault 1:
      c held two asks at the gate, filling both of its control workers (`control_workers = 2`), so a's third ask was never dispatched and waited a
      full bound; a held ask is the gate's doing, not a handler of Dagda's (see "control workers" below).
@@ -164,7 +164,7 @@ and converged_short in docs/ (heads guide) and the contract docs.
     SteppedTime): with no advance for 12 s real nothing ended (asks 1->1, history 0). After one advance the release and the queued read finish
     with no further step; the real seconds between are the release's commit work on a niced Pi.
   - The test body is now: start, release async, wait c's entry 1, queue `other`, one advance, release ready in 15 s and released, other finished.
-    The diag marks are removed locally; rerun once on build node E to confirm, then the reds.
+    The diag marks are removed locally; rerun once on live-a to confirm, then the reds.
 - **Single-flight test green**; red not yet seen (the coordinator asked for its red line).
 - **Claim test (B's)**: hangs because a lease refresh's converged read sits on patient's 60 s survey with a's clock still; rework in (B) to
   survey 2.5 s and advance.
@@ -188,7 +188,7 @@ and converged_short in docs/ (heads guide) and the contract docs.
   leave, so look for a stage that doesn't: import_history_from_peer at :1072 takes `_options.survey_call`, not `survey_bound(read)`. Suspect.
 - A mutation refuses a short read and retries; each retry is a fresh read costing up to survey_call (bounded by retries). Goes in the report.
 - Single-flight test: green, red pending. Reds: `space.cpp:360` (a short view is never current) and `exchange.cpp:1005` (survey_bound returns
-  survey_call); apply on the build node E copy with ssh sed, run once each, restore by scp from local.
+  survey_call); apply on the live-a copy with ssh sed, run once each, restore by scp from local.
 
 ## State after the instrumented run (supersedes the 17:05Z race note)
 
@@ -254,7 +254,7 @@ and converged_short in docs/ (heads guide) and the contract docs.
   survey_call + majority_offer_call + survey_call = 7.5 s at the defaults (final).** Item 1 stays (the caller's deadline bounds the whole job);
   its red is survey + offer + survey without the cap, not retries x offer.
 - Item 1 kept (the coordinator): the reworded test (three stages held, the hold at or under the bound by name, red at survey + offer + survey).
-- **Named-assertion reds, done (build node E, once each, restored):** greens stall 1103 ms, single-flight 647 ms. Red stall (`exchange.cpp:1005`):
+- **Named-assertion reds, done (live-a, once each, restored):** greens stall 1103 ms, single-flight 647 ms. Red stall (`exchange.cpp:1005`):
   `heads_survey_test.cpp:486` "a read ran past its time point; c asked 2, b's history 2" (10920 ms). Red single-flight (`space.cpp:360`):
   `:516` "the second read surveyed again; c asked 1 more" (15499 ms). The bounded read is ready to squash as its own commit once docs land.
 - Next: docs (short_why, converged_short in docs/ and the contract comments); then the guard (A), (B), item 1, the maintenance-lock mend.
@@ -270,7 +270,7 @@ and converged_short in docs/ (heads guide) and the contract docs.
   the HeldLeaseSpace fixture (29f7ce57, a4fc4fe5). Resolve by taking only what the bounded read needs; if it can't stand without the read by
   majority, tell the coordinator before landing anything, with a recommendation (bring a4fc4fe5's ReadBound core along, or land the read by
   majority first as its own commit).
-- build node E /root/guard/src matches build/wt-guard (both reds restored). No claim held.
+- live-a /root/guard/src matches build/wt-guard (both reds restored). No claim held.
 - After the port: the guard (A), (B), item 1 (one time point per operation: the earlier of the caller's deadline and a named option; why plus a
   status count; forced test with three stages held, red at survey + offer + survey = 7.5 s at the defaults), then the maintenance-lock mend (its own
   commit: accessors off `_maintenance_mutex` with written reasons, reachability keeps a narrower lock never held across network, the repair pass's
