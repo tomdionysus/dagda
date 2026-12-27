@@ -657,7 +657,7 @@ std::optional<Record> Exchange::fetch_record(const Hash256& hash, FrameType fram
   return std::nullopt;
 }
 
-std::vector<Replica::OwnAuthors> Exchange::peer_authors(FrameType frame, const TreePause& pause) {
+std::vector<message::AuthorsReply> Exchange::peer_authors(FrameType frame, const TreePause& pause) {
   const auto passed_over = [&](const Peer& peer, const std::exception& error) { _logger.debug("authors from " + peer.host + ": " + error.what()); };
   if (pause) pause();
   std::vector<std::pair<Peer, PendingCall>> asked;
@@ -669,7 +669,7 @@ std::vector<Replica::OwnAuthors> Exchange::peer_authors(FrameType frame, const T
       passed_over(peer, error);
     }
   }
-  std::vector<Replica::OwnAuthors> answers;
+  std::vector<message::AuthorsReply> answers;
   for (auto& [peer, pending] : asked) {
     try {
       const auto reply = reply_of(wait_call(pending));
@@ -680,6 +680,19 @@ std::vector<Replica::OwnAuthors> Exchange::peer_authors(FrameType frame, const T
   }
   return answers;
 }
+
+message::AuthorsReply Exchange::authors_answer() const {
+  message::AuthorsReply out;
+  out.authors = _space->replica().own_authors();
+  // Seam: the heads first, which a commit between the two reads makes too old for the numbers.
+  for (const auto& head : certificates()) out.heads.push_back({head.generation, head.hash});
+  enter_stage("authors-closed-read");
+  out.closed_puts = _space->replica().own_closed_puts();
+  return out;
+}
+
+// Seam: nothing is said to be closed yet.
+HeadClock Exchange::closed_puts(const HeadClock&, FrameType, const TreePause&) { return {}; }
 
 bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause) {
   auto& local = _space->replica();

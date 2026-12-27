@@ -509,7 +509,7 @@ dannan::net::Handled Spaces::handle(const dannan::membership::NodeRecord& peer, 
   // R11: the committed identity. Macha's case compares it with current_identity(), equal
   // unless a journal is mid-replay.
   if (type == n.get_identity) return Handled::processed(Message{n.identity_reply, message::encode_identity(replica.committed_identity()), {}});
-  if (type == n.get_authors) return Handled::processed(Message{n.authors_reply, message::encode_authors(replica.own_authors()), {}});
+  if (type == n.get_authors) return Handled::processed(Message{n.authors_reply, message::encode_authors(exchange->authors_answer()), {}});
   return Handled::unrecognised();
 }
 

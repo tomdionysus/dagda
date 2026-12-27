@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "dagda/export.h"
 #include "dagda/heads/record.h"
@@ -96,10 +97,17 @@ DAGDA_EXPORT uint64_t decode_notice(std::span<const uint8_t> payload);
 DAGDA_EXPORT Bytes encode_identity(const HeadIdentity& identity);
 DAGDA_EXPORT HeadIdentity decode_identity(std::span<const uint8_t> payload);
 
-// authors_reply: the answering node's own authors in the space, a count and each, then whether a node id
-// follows and that id.
-DAGDA_EXPORT Bytes encode_authors(const Replica::OwnAuthors& authors);
-DAGDA_EXPORT Replica::OwnAuthors decode_authors(std::span<const uint8_t> payload);
+/// What a node says of the authors it made for a space.
+struct AuthorsReply {
+  Replica::OwnAuthors authors;      ///< Whose they are.
+  HeadClock closed_puts;            ///< Per author that closed any, the number up to which its puts are closed.
+  std::vector<HeadIdentity> heads;  ///< Every head it had accepted, those set aside too, read after the numbers.
+};
+/// authors_reply: the node's own authors, a count and each, then whether a node id follows and that id; the closed
+/// numbers as a clock; the heads, a count and each as an identity.
+DAGDA_EXPORT Bytes encode_authors(const AuthorsReply& reply);
+/// Throws DecodeError for anything else, a form cut short or trailed included.
+DAGDA_EXPORT AuthorsReply decode_authors(std::span<const uint8_t> payload);
 
 // A space other than the one an owner's peers expect adds its id after the form, so
 // the first space's payloads carry no byte more than the owner's decoders allow; its

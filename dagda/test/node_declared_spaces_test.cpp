@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -21,6 +22,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <variant>
@@ -28,6 +30,7 @@
 
 #include "dagda/context.h"
 #include "dagda/heads/control_node_store.h"
+#include "dagda/heads/exchange.h"
 #include "dagda/heads/messages.h"
 #include "dagda/heads/operation_hold.h"
 #include "dagda/heads/put_numbers.h"
@@ -649,6 +652,11 @@ heads::HeadClock closed_puts(ClusterNode& node, const heads::SpaceId& space) {
   return node.dagda_node().spaces()->find(space)->replica().committed().closed_puts;
 }
 
+heads::HeadIdentity head_now(ClusterNode& node, const heads::SpaceId& space) {
+  const auto view = node.dagda_node().spaces()->find(space)->current();
+  return view ? heads::HeadIdentity{view->generation, view->hash} : heads::HeadIdentity{};
+}
+
 // The change that has `key` name `refs`, committed with `hold` as the caller hands it over.
 bool commit_under(ClusterNode& node, const heads::SpaceId& space, const std::string& key, std::vector<test::NeutralRef> refs,
                   std::shared_ptr<const heads::OperationHold> hold) {
@@ -1107,6 +1115,217 @@ TEST(NodeHeldPuts, SeveralThreadsAddToOneHold) {
   a.stop();
 }
 
+// The holder's question (the collection rule, stage 2): up to which put number a holder may take an author's puts
+// as closed. `a` puts and `b` holds.
+struct ClosedPair : Pair {
+  // `a`'s one commit after the declaration, read by `b`, so that both know the same heads.
+  void open() {
+    ASSERT_NO_FATAL_FAILURE(Pair::open());
+    ASSERT_TRUE(b.api().heads().read(space, HeadRead::converged, call_deadline).finished);
+  }
+  heads::Exchange& exchange(ClusterNode& node) { return *node.dagda_node().spaces()->exchange(space); }
+  heads::HeadClock closed_at(ClusterNode& node, const heads::HeadClock& wanted) {
+    return exchange(node).closed_puts(wanted, dannan::sched::FrameType::speculative);
+  }
+  // `a` answers `reply`, whatever is true of it.
+  void say(heads::message::AuthorsReply reply) {
+    answer([reply = std::move(reply)] {
+      return dannan::net::Handled::processed(dannan::net::Message{heads::message::Types{}.authors_reply, heads::message::encode_authors(reply), {}});
+    });
+  }
+  // The claim of a hold on `a` that is then dropped with no commit.
+  contract::PutClaim dropped_hold() {
+    auto hold = hold_on(a, space);
+    if (!hold) return {};
+    return hold->claim();
+  }
+  // A second head on `b`, beside the one `a`'s next commit makes from `before`.
+  heads::Record sibling_of(const heads::Record& before) {
+    auto head = test::neutral_head_from(before.payload);
+    head.clock[test::author(9)] = 1;
+    return test::record_of(before.generation + 1, before.hash, head);
+  }
+  void accept_at_b(const heads::Record& record) {
+    auto* opened = b.dagda_node().spaces()->find(space);
+    ASSERT_TRUE(opened->replica().store_commit(record));
+    ASSERT_TRUE(opened->accept(heads::Acceptance{record.generation, record.hash, 1, {b.id()}}));
+  }
+};
+
+// No head ever says it, so the author's own answer does, to itself and to a peer; and by it the claim ends.
+TEST(NodeClosedPuts, AHoldDroppedWithNoCommitIsClosedByTheAuthorsAnswer) {
+  ClosedPair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  const auto data = test::numbered(300);
+  const auto id = store::object_id(data);
+  auto hold = hold_on(pair.a, pair.space);
+  ASSERT_TRUE(hold);
+  ASSERT_EQ(pair.a.api().objects().write(*hold, id, std::span<const uint8_t>(data), durable_within(call_deadline)).holders(), 2u);
+  const auto claim = hold->claim();
+  const heads::HeadClock wanted{{claim.author, claim.number}};
+  hold.reset();
+  ASSERT_FALSE(closed_puts(pair.a, pair.space).contains(claim.author)) << "a head says it, so the answer is not tested";
+  for (auto* node : {&pair.a, &pair.b}) {
+    SCOPED_TRACE(node->name());
+    contract::SpaceMark mark;
+    mark.space = pair.space;
+    mark.closed_puts = pair.closed_at(*node, wanted);
+    EXPECT_EQ(mark.closed_puts, wanted);
+    EXPECT_EQ(node->claims().release_named(RetentionClass::data, {id}, mark), 1u);
+  }
+  pair.b.stop();
+  pair.a.stop();
+}
+
+// A put still open keeps its number, and every later one's, from being called closed.
+TEST(NodeClosedPuts, AnOpenPutIsNeverClosed) {
+  ClosedPair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  auto open = hold_on(pair.a, pair.space);
+  ASSERT_TRUE(open);
+  const auto first = open->claim();
+  const auto later = pair.dropped_hold();
+  ASSERT_GT(later.number, first.number);
+  const heads::HeadClock wanted{{later.author, later.number}};
+  for (auto* node : {&pair.a, &pair.b}) {
+    const auto said = pair.closed_at(*node, wanted);
+    const auto found = said.find(first.author);
+    EXPECT_TRUE(found == said.end() || found->second < first.number) << node->name();
+  }
+  open.reset();
+  for (auto* node : {&pair.a, &pair.b}) EXPECT_EQ(pair.closed_at(*node, wanted), wanted) << node->name();
+  pair.b.stop();
+  pair.a.stop();
+}
+
+// The heads say it: a holder asks nobody.
+TEST(NodeClosedPuts, NothingIsAskedWhileTheHeadsCoverTheClaims) {
+  ClosedPair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  auto hold = hold_on(pair.a, pair.space);
+  ASSERT_TRUE(hold);
+  const auto claim = hold->claim();
+  ASSERT_TRUE(commit_under(pair.a, pair.space, "k", {}, std::move(hold)));
+  ASSERT_TRUE(pair.b.api().heads().read(pair.space, HeadRead::converged, call_deadline).finished);
+  const heads::HeadClock wanted{{claim.author, claim.number}};
+  const auto asked = pair.a.calls_of(heads::message::Types{}.get_authors);
+  EXPECT_EQ(pair.closed_at(pair.b, wanted), wanted);
+  EXPECT_EQ(pair.a.calls_of(heads::message::Types{}.get_authors), asked);
+  pair.b.stop();
+  pair.a.stop();
+}
+
+// An answer is of use only once every head it was given beside is known here: one not known may name what was put.
+TEST(NodeClosedPuts, AnAnswerWaitsForTheHeadsItNames) {
+  ClosedPair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  const auto claim = pair.dropped_hold();
+  const heads::HeadClock wanted{{claim.author, claim.number}};
+  const auto unknown = pair.sibling_of(pair.b.dagda_node().spaces()->find(pair.space)->replica().committed());
+  auto reply = pair.exchange(pair.a).authors_answer();
+  ASSERT_FALSE(reply.heads.empty());
+  reply.closed_puts = wanted;
+  const auto known = reply.heads;
+  reply.heads.push_back({unknown.generation, unknown.hash});
+  pair.say(reply);
+  EXPECT_TRUE(pair.closed_at(pair.b, wanted).empty()) << "taken beside a head this node has not seen";
+  reply.heads.clear();
+  pair.say(reply);
+  EXPECT_TRUE(pair.closed_at(pair.b, wanted).empty()) << "taken with no head named";
+
+  reply.heads = known;
+  reply.heads.push_back({unknown.generation, unknown.hash});
+  pair.say(reply);
+  ASSERT_NO_FATAL_FAILURE(pair.accept_at_b(unknown));
+  EXPECT_EQ(pair.closed_at(pair.b, wanted), wanted) << "every head it names is known here now";
+  pair.b.stop();
+  pair.a.stop();
+}
+
+// What a peer answered is kept while a claim here is of use to it, and no longer: it grows with the claims held.
+TEST(NodeClosedPuts, AnAnswerIsKeptOnlyWhileItsAuthorIsWanted) {
+  ClosedPair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  const auto claim = pair.dropped_hold();
+  const heads::HeadClock wanted{{claim.author, claim.number}};
+  EXPECT_EQ(pair.closed_at(pair.b, wanted), wanted);
+  pair.answer(refused);
+  EXPECT_EQ(pair.closed_at(pair.b, wanted), wanted) << "asked again for what it was told";
+  EXPECT_TRUE(pair.closed_at(pair.b, {}).empty());
+  EXPECT_TRUE(pair.closed_at(pair.b, wanted).empty()) << "kept for an author no claim here is of";
+  pair.b.stop();
+  pair.a.stop();
+}
+
+// An author its node has left puts no more, and its node says that of every number.
+TEST(NodeClosedPuts, AnAuthorLeftHasEveryNumberClosed) {
+  ClosedPair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  auto reply = pair.exchange(pair.a).authors_answer();
+  reply.closed_puts = {{pair.author, heads::PutNumbers::every}};
+  pair.say(reply);
+  const auto said = pair.closed_at(pair.b, {{pair.author, 7}});
+  ASSERT_TRUE(said.contains(pair.author));
+  EXPECT_GE(said.at(pair.author), 7u);
+  pair.b.stop();
+  pair.a.stop();
+}
+
+// Two heads stand and one says the number is closed: that is enough, for no later head can be the put's. While a
+// head accepted here is set aside, what it names is not looked at, so nothing is called closed.
+TEST(NodeClosedPuts, OneHeadIsEnoughAndAHeadSetAsideHoldsAllBack) {
+  ClosedPair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  auto* opened = pair.b.dagda_node().spaces()->find(pair.space);
+  const auto sibling = pair.sibling_of(opened->replica().committed());
+  auto hold = hold_on(pair.a, pair.space);
+  ASSERT_TRUE(hold);
+  const auto claim = hold->claim();
+  ASSERT_TRUE(commit_under(pair.a, pair.space, "k", {}, std::move(hold)));
+  ASSERT_TRUE(pair.b.api().heads().read(pair.space, HeadRead::converged, call_deadline).finished);
+  pair.answer(refused);
+  const heads::HeadClock wanted{{claim.author, claim.number}};
+  ASSERT_NO_FATAL_FAILURE(pair.accept_at_b(sibling));
+  ASSERT_EQ(opened->usable_heads().size(), 2u) << "one head, so nothing is tested";
+  EXPECT_EQ(pair.closed_at(pair.b, wanted), wanted);
+  ASSERT_TRUE(opened->replica().set_aside(sibling.hash, pair.bed.wall.unix_ms()));
+  EXPECT_TRUE(pair.closed_at(pair.b, wanted).empty()) << "said closed beside a head nobody here can read";
+  pair.b.stop();
+  pair.a.stop();
+}
+
+// Forced race: a commit closes the number between the answer's two reads. The answer may miss the number; it never
+// says it without the head that closed it, which may name what was put.
+TEST(NodeClosedPuts, AnAnswersNumbersAreNeverAheadOfItsHeads) {
+  Bed bed;
+  auto options = bed.options();
+  std::function<void()> between;
+  options.exchange.stage = [&between](std::string_view stage) {
+    if (stage != "authors-closed-read" || !between) return;
+    std::exchange(between, nullptr)();
+  };
+  auto& a = bed.cluster.add("a", std::move(options));
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  auto hold = hold_on(a, space);
+  ASSERT_TRUE(hold);
+  const auto claim = hold->claim();
+  bool committed = false;
+  between = [&] { committed = commit_under(a, space, "k", {}, std::move(hold)); };
+  const auto said = a.dagda_node().spaces()->exchange(space)->authors_answer();
+  ASSERT_TRUE(committed) << "no commit came between, so nothing is tested";
+  const auto now = head_now(a, space);
+  const auto found = said.closed_puts.find(claim.author);
+  const bool covered = found != said.closed_puts.end() && found->second >= claim.number;
+  EXPECT_TRUE(!covered || std::find(said.heads.begin(), said.heads.end(), now) != said.heads.end())
+      << "the number is said closed and the head that closed it is not named";
+  const auto after = a.dagda_node().spaces()->exchange(space)->authors_answer();
+  ASSERT_TRUE(after.closed_puts.contains(claim.author));
+  EXPECT_GE(after.closed_puts.at(claim.author), claim.number);
+  a.stop();
+}
+
 // A value names no writer, so a peer's author is proven by that peer's own answer: what the peer
 // replaced goes here too, and what it still names stays.
 TEST(NodeDeclaredSpaces, WhatAPeerReplacedGoesHereToo) {
@@ -1140,7 +1359,8 @@ TEST(NodeDeclaredSpaces, AnAuthorAnsweredForAsANodesIdFreesNothing) {
   Pair pair;
   ASSERT_NO_FATAL_FAILURE(pair.open());
   pair.answer([author = pair.author] {
-    return dannan::net::Handled::processed(dannan::net::Message{heads::message::Types{}.authors_reply, heads::message::encode_authors({{author}, author}), {}});
+    return dannan::net::Handled::processed(
+        dannan::net::Message{heads::message::Types{}.authors_reply, heads::message::encode_authors({{{author}, author}, {}, {}}), {}});
   });
   const auto dropped = pair.named("k", 52);
   ASSERT_NO_FATAL_FAILURE(pair.replace("k"));
@@ -1178,9 +1398,9 @@ TEST(NodeDeclaredSpaces, ANodeAnswersForTheAuthorsItMade) {
   ASSERT_EQ(reply.reply->type, types.authors_reply);
   const auto answered = heads::message::decode_authors(reply.reply->payload);
   const auto held = pair.a.dagda_node().spaces()->find(pair.space)->replica().own_authors();
-  EXPECT_EQ(answered.own, held.own);
-  EXPECT_EQ(answered.node, held.node);
-  EXPECT_EQ(answered.own.front(), pair.author);
+  EXPECT_EQ(answered.authors.own, held.own);
+  EXPECT_EQ(answered.authors.node, held.node);
+  EXPECT_EQ(answered.authors.own.front(), pair.author);
 }
 
 // The sooner removal: CONTROL alone, after the retry window and well inside the grace, and only once
@@ -1405,10 +1625,6 @@ HeadLookup<test::NeutralItem> looked_up(ClusterNode& node, const heads::SpaceId&
   node.api().heads().lookup(tree, space, head, key, call_deadline, node.context().time().executor(),
                             [answer](HeadLookup<test::NeutralItem> read) { answer->set_value(std::move(read)); });
   return ready.get();
-}
-heads::HeadIdentity head_now(ClusterNode& node, const heads::SpaceId& space) {
-  const auto view = node.dagda_node().spaces()->find(space)->current();
-  return view ? heads::HeadIdentity{view->generation, view->hash} : heads::HeadIdentity{};
 }
 // Takes the root of the tree the space reads now from this node's disk.
 void lose_the_root(ClusterNode& node, const heads::SpaceId& space) {

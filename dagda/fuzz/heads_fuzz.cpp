@@ -204,7 +204,7 @@ const Registration authors_reply(
       one.bytes.fill(0x01);
       dannan::identity::NodeId two;
       two.bytes.fill(0x02);
-      return std::vector<Bytes>{heads::message::encode_authors({}), heads::message::encode_authors({{one}, two})};
+      return std::vector<Bytes>{heads::message::encode_authors({}), heads::message::encode_authors({{{one}, two}, {{one, 3}}, {{5, sample_id(2)}}})};
     });
 
 // A request or reply with a space id after its form, and a request with no form.

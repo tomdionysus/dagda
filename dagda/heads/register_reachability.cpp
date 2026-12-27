@@ -252,9 +252,9 @@ void RegisterReachability::ask_authors(const SpaceId& id, Space& space, const st
   if (exchange && unknown())
     for (const auto& answer : exchange->peer_authors(dannan::sched::FrameType::speculative, pause)) {
       // Of what a peer says, only the authors listed here are of use, so the set grows no further than the clocks.
-      for (const auto& author : answer.own)
+      for (const auto& author : answer.authors.own)
         if (listed.contains(author)) _proven.insert(author);
-      if (answer.node) _known_nodes.insert(*answer.node);
+      if (answer.authors.node) _known_nodes.insert(*answer.authors.node);
     }
   if (unread || unknown()) {
     _unread.insert(id);

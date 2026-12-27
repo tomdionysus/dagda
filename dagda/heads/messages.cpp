@@ -91,24 +91,39 @@ HeadIdentity decode_identity(std::span<const uint8_t> payload) {
   return identity;
 }
 
-Bytes encode_authors(const Replica::OwnAuthors& authors) {
+Bytes encode_authors(const AuthorsReply& reply) {
+  const auto& authors = reply.authors;
   Writer writer;
   writer.u32(static_cast<uint32_t>(authors.own.size()));
   for (const auto& author : authors.own) writer.fixed(author.bytes);
   writer.u8(authors.node ? 1 : 0);
   if (authors.node) writer.fixed(authors.node->bytes);
+  encode_clock(writer, reply.closed_puts);
+  writer.u32(static_cast<uint32_t>(reply.heads.size()));
+  for (const auto& head : reply.heads) {
+    writer.u64(head.generation);
+    writer.fixed(head.hash.bytes);
+  }
   return writer.take();
 }
 
-Replica::OwnAuthors decode_authors(std::span<const uint8_t> payload) {
+AuthorsReply decode_authors(std::span<const uint8_t> payload) {
   Reader reader(payload);
-  Replica::OwnAuthors authors;
+  AuthorsReply reply;
+  auto& authors = reply.authors;
   for (auto left = reader.u32(); left > 0; --left) authors.own.push_back(NodeId{reader.fixed<16>()});
   const auto node = reader.u8();
   if (node > 1) throw DecodeError("an authors reply's node flag is neither yes nor no");
   if (node) authors.node = NodeId{reader.fixed<16>()};
+  reply.closed_puts = decode_clock(reader);
+  for (auto left = reader.u32(); left > 0; --left) {
+    HeadIdentity head;
+    head.generation = reader.u64();
+    head.hash.bytes = reader.fixed<32>();
+    reply.heads.push_back(head);
+  }
   reader.finish();
-  return authors;
+  return reply;
 }
 
 Bytes with_space(Bytes payload, const std::optional<SpaceId>& space) {

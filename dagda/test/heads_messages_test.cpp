@@ -270,13 +270,19 @@ TEST(HeadsWire, EveryPayloadIsTheFormsKnownAnswer) {
   EXPECT_EQ(identity.size(), 40u);
   EXPECT_EQ(message::decode_identity(identity), (HeadIdentity{9, filled(0x77)}));
 
-  // The authors reply: u32 count and each, then u8 and the node id where one is known.
-  const auto authors = message::encode_authors({{high, low}, low});
-  EXPECT_EQ(authors, bytes_of("00000002" + repeated("02", 16) + repeated("01", 16) + "01" + repeated("01", 16)));
-  EXPECT_EQ(message::decode_authors(authors).own, (std::vector<NodeId>{high, low}));
-  EXPECT_EQ(message::decode_authors(authors).node, low);
-  EXPECT_EQ(message::encode_authors({}), bytes_of("0000000000"));
-  EXPECT_FALSE(message::decode_authors(bytes_of("0000000000")).node);
+  // The authors reply: u32 count and each, then u8 and the node id where one is known; the closed numbers as a
+  // clock, u32 count and each author with its u64; u32 count of heads, each an identity.
+  const message::AuthorsReply said{{{high, low}, low}, {{low, 7}}, {{9, filled(0x77)}}};
+  const auto authors = message::encode_authors(said);
+  EXPECT_EQ(authors, bytes_of("00000002" + repeated("02", 16) + repeated("01", 16) + "01" + repeated("01", 16) + "00000001" + repeated("01", 16) +
+                              "0000000000000007" + "00000001" + "0000000000000009" + repeated("77", 32)));
+  const auto heard = message::decode_authors(authors);
+  EXPECT_EQ(heard.authors.own, (std::vector<NodeId>{high, low}));
+  EXPECT_EQ(heard.authors.node, low);
+  EXPECT_EQ(heard.closed_puts, (HeadClock{{low, 7}}));
+  EXPECT_EQ(heard.heads, (std::vector<HeadIdentity>{{9, filled(0x77)}}));
+  EXPECT_EQ(message::encode_authors({}), bytes_of("00000000000000000000000000"));
+  EXPECT_FALSE(message::decode_authors(bytes_of("00000000000000000000000000")).authors.node);
 
   // A notice: the generation alone. A hash request: the hash alone.
   EXPECT_EQ(message::encode_notice(0x10), bytes_of("0000000000000010"));
@@ -300,8 +306,17 @@ TEST(HeadsWire, NoFormTakesATrailingByteAndAnIdIsOnlyAnId) {
   EXPECT_THROW((void)message::decode_notice(trailing(message::encode_notice(1))), DecodeError);
   EXPECT_THROW((void)message::decode_identity(trailing(message::encode_identity({1, filled(1)}))), DecodeError);
   EXPECT_THROW((void)message::decode_authors(trailing(message::encode_authors({}))), DecodeError);
-  EXPECT_THROW((void)message::decode_authors(bytes_of("0000000002")), DecodeError) << "neither yes nor no";
+  EXPECT_THROW((void)message::decode_authors(bytes_of("00000000020000000000000000")), DecodeError) << "neither yes nor no";
   EXPECT_THROW((void)message::decode_authors(bytes_of("ffffffff00")), DecodeError) << "more counted than sent";
+  EXPECT_THROW((void)message::decode_authors(bytes_of("0000000000")), DecodeError) << "no closed numbers and no heads";
+  EXPECT_THROW((void)message::decode_authors(bytes_of("0000000000"
+                                                      "00000001" +
+                                                      repeated("01", 16) +
+                                                      "0000000000000000"
+                                                      "00000000")),
+               DecodeError)
+      << "a number of 0 closes nothing, and an author with nothing closed has no entry";
+  EXPECT_THROW((void)message::decode_authors(bytes_of("000000000000000000ffffffff")), DecodeError) << "more heads counted than sent";
 
   const auto space = filled(0x99);
   const auto decode = [](std::span<const uint8_t> bytes) { return message::decode_hash(bytes); };
