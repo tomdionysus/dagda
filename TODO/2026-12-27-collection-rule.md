@@ -487,7 +487,7 @@ Its red test is named now, by the coordinator's order: `LedgerPutClaims.ADropped
 space leaves another's claim; a dropped hold's claim goes with no later commit; a shared hold stays open past its first commit; the author's answer is never ahead of its head; a number is
 not given twice after a restart or a restored store; a commit and a merge carry every author's closed puts though the owner's codec knows nothing of them; a record without the field keeps its hash; a clock at its bound still takes a commit of a writer that puts; a deferred put's claim survives a crash after the barrier; an older ledger is read as zero space, and a v20 one is refused by the older reader.
 
-## The state's marker (layout v20), found and decided 2026-12-27, about 20:15Z (nothing written)
+## The state's marker (layout v20), found and decided 2026-12-27, about 20:05Z (nothing written)
 
 **The fault it closes, by reading.** A released Dagda looks only whether `retention/ledger` exists and never reads what it says (base `ledger/retention.cpp`, its open; ours since `2`). While a named claim's frame is in the
 journal it refuses the unknown operation; after a checkpoint the claims are in the named tries alone, which it does not know, so it opens the state, reads those objects as claimed by nothing, and can free live ones. The marker "2"
