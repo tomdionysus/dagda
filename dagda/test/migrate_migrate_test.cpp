@@ -619,6 +619,24 @@ TEST(MigrateState, ALooseObjectKeepsItsTouchedTime) {
   EXPECT_EQ(std::filesystem::last_write_time(file), long_ago);
 }
 
+// A state an older dagda-migrate or an older Dagda left says v19. A run forward has nothing to
+// do on it, and it goes back to v18 as one marked v20 does, from its headers.
+TEST(MigrateBack, AStateStillMarkedV19GoesBackToo) {
+  StoreBed bed;
+  V18State v18(bed);
+  (void)v18.migrate();
+  EXPECT_EQ(read_text(v18.state / "storage-layout"), "dagda-state-layout-v20 827b07101d79d9d84a433d8e9cb262ca\n");
+  std::ofstream(v18.state / "storage-layout", std::ios::binary | std::ios::trunc) << "dagda-state-layout-v19 827b07101d79d9d84a433d8e9cb262ca\n";
+  EXPECT_TRUE(v18.migrate().already_v19);
+  MigrationOptions options;
+  options.files = &bed.ports.files();
+  options.cache = v18.cache;
+  const auto report = migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), options);
+  EXPECT_EQ(report.loose_migrated, 8u);
+  EXPECT_GT(report.records_header_only, 0u);
+  EXPECT_EQ(read_text(v18.state / "storage-layout"), "macha-state-layout-v18\n");
+}
+
 // The wrong key, a dry run, another node's id and a running node change nothing.
 TEST(MigrateBack, RefusalsAndADryRunWriteNothing) {
   StoreBed bed;
@@ -720,8 +738,10 @@ TEST(MigrateState, AWrongKeyAndAnUnrecognisedDiskAreRefusedBeforeAnyWrite) {
   // Other states: no marker, another layout, another domain's v19.
   MigrationOptions bare_options;
   bare_options.files = &bed.ports.files();
-  for (const auto& [text, expect] : std::vector<std::pair<std::string, std::string>>{
-           {"macha-state-layout-v17\n", "neither layout v18"}, {"dagda-state-layout-v19 00112233445566778899aabbccddeeff\n", "neither layout v18"}}) {
+  for (const auto& [text, expect] :
+       std::vector<std::pair<std::string, std::string>>{{"macha-state-layout-v17\n", "neither layout v18"},
+                                                        {"dagda-state-layout-v19 00112233445566778899aabbccddeeff\n", "neither layout v18"},
+                                                        {"dagda-state-layout-v20 00112233445566778899aabbccddeeff\n", "neither layout v18"}}) {
     const auto other = scratch / "other-state";
     std::filesystem::create_directories(other);
     std::ofstream(other / "storage-layout", std::ios::binary) << text;

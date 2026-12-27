@@ -299,7 +299,7 @@ struct V18State {
 // node-local key. Nothing walks: the held ledgers are seeded.
 inline void expect_v19_opens(StoreBed& bed, const V18State& v18) {
   const auto node_local = v18.node_local();
-  EXPECT_EQ(read_text(v18.state / "storage-layout"), "dagda-state-layout-v19 827b07101d79d9d84a433d8e9cb262ca\n");
+  EXPECT_EQ(read_text(v18.state / "storage-layout"), "dagda-state-layout-v20 827b07101d79d9d84a433d8e9cb262ca\n");
   EXPECT_EQ(read_text(v18.backend / ".macha.backend"), migrated_marker);
   EXPECT_EQ(read_text(store::backend_identity_path(v18.state, v18.backend)), migrated_marker);
   EXPECT_EQ(hex(legacy::read_file(loose_path(v18.backend / "objects", v18.known))), loose_v19_hex);

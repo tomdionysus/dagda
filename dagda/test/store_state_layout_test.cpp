@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "dagda/store/state_layout.h"
+#include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/root.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
@@ -50,10 +51,10 @@ class StoreStateLayout : public ::testing::Test {
   }
 
   // Macha's assertion was its "fresh namespace" wording; Dagda's says the state
-  // is not a v19 one and names the path (step 7a).
+  // is not one it opens and names the path (step 7a).
   bool refused_for_a_fresh_namespace(const std::filesystem::path& state) {
     const auto why = refusal(state);
-    return why.find("not a Dagda v19 state") != std::string::npos && why.find(state.string()) != std::string::npos;
+    return why.find("not a Dagda v19 or v20 state") != std::string::npos && why.find(state.string()) != std::string::npos;
   }
 
   test::TestPorts ports;
@@ -74,19 +75,19 @@ TEST_F(StoreStateLayout, ANonEmptyUnversionedStateIsRefused) {
 // The one layout's marker, byte for byte: an empty directory (the storage
 // lock's file aside) is marked with the layout and the domain, and opens
 // again marked.
-TEST_F(StoreStateLayout, AFreshStateIsMarkedWithLayoutV19sBytes) {
+TEST_F(StoreStateLayout, AFreshStateIsMarkedWithLayoutV20sBytes) {
   dannan::test::TempDir dir;
   const auto state = dir.path() / "state";
   std::filesystem::create_directories(state);
   std::ofstream(state / ".macha.lock") << "";
   open_state_layout(state, v1, ports.files());
-  EXPECT_EQ(read_all(state / "storage-layout"), "dagda-state-layout-v19 827b07101d79d9d84a433d8e9cb262ca\n");
+  EXPECT_EQ(read_all(state / "storage-layout"), "dagda-state-layout-v20 827b07101d79d9d84a433d8e9cb262ca\n");
   // Marked, it accepts whatever else the state holds.
   std::ofstream(state / "node-id") << "0123";
   open_state_layout(state, v1, ports.files());
   // A missing directory is an empty one.
   open_state_layout(dir.path() / "new", v1, ports.files());
-  EXPECT_EQ(read_all(dir.path() / "new" / "storage-layout"), "dagda-state-layout-v19 827b07101d79d9d84a433d8e9cb262ca\n");
+  EXPECT_EQ(read_all(dir.path() / "new" / "storage-layout"), "dagda-state-layout-v20 827b07101d79d9d84a433d8e9cb262ca\n");
 }
 
 // For Macha the state directory is the node's one, Dannan's too (NodeOptions::state):
@@ -104,7 +105,7 @@ TEST_F(StoreStateLayout, AFreshStateBesideItsHostsFilesIsBegun) {
       state / ".macha.lock"};
   for (const auto& path : host) std::ofstream(path) << "the host's: " << path.filename().string();
   open_state_layout(state, v1, ports.files());
-  EXPECT_EQ(read_all(state / "storage-layout"), "dagda-state-layout-v19 827b07101d79d9d84a433d8e9cb262ca\n");
+  EXPECT_EQ(read_all(state / "storage-layout"), "dagda-state-layout-v20 827b07101d79d9d84a433d8e9cb262ca\n");
   for (const auto& path : host) EXPECT_EQ(read_all(path), "the host's: " + path.filename().string());
   open_state_layout(state, v1, ports.files());
 }
@@ -142,6 +143,49 @@ TEST_F(StoreStateLayout, AnotherLayoutIsRefused) {
   open_state_layout(state, v1, ports.files());
   std::ofstream(state / "storage-layout", std::ios::binary | std::ios::trunc) << "macha-state-layout-v17\n";
   EXPECT_TRUE(refused_for_a_fresh_namespace(state));
+}
+
+// A state the released Dagda left is v19: its claims name no space. Opened here it says v20
+// before anything else is written, since a claim that names its space is one the older store
+// does not know of, and it would free what the claim holds.
+TEST_F(StoreStateLayout, AV19StateIsBroughtUpAtItsOpen) {
+  dannan::test::TempDir dir;
+  const auto state = dir.path() / "state";
+  std::filesystem::create_directories(state / "retention");
+  std::ofstream(state / "retention" / "ledger") << "1\n";
+  std::ofstream(state / "storage-layout", std::ios::binary) << "dagda-state-layout-v19 827b07101d79d9d84a433d8e9cb262ca\n";
+  open_state_layout(state, v1, ports.files());
+  EXPECT_EQ(read_all(state / "storage-layout"), "dagda-state-layout-v20 827b07101d79d9d84a433d8e9cb262ca\n");
+  EXPECT_EQ(read_all(state / "retention" / "ledger"), "1\n") << "the ledger's own open brings the ledger up, after the marker";
+  open_state_layout(state, v1, ports.files());
+}
+
+// Another domain's state is refused in either layout, saying which it is, and left as it was.
+TEST_F(StoreStateLayout, AnotherDomainsStateIsRefusedInEitherLayout) {
+  for (const std::string layout : {"dagda-state-layout-v19", "dagda-state-layout-v20"}) {
+    dannan::test::TempDir dir;
+    const auto state = dir.path() / "state";
+    std::filesystem::create_directories(state);
+    const auto marked = layout + " 00112233445566778899aabbccddeeff\n";
+    std::ofstream(state / "storage-layout", std::ios::binary) << marked;
+    EXPECT_NE(refusal(state).find("another domain"), std::string::npos) << refusal(state);
+    EXPECT_EQ(read_all(state / "storage-layout"), marked);
+  }
+}
+
+// A v19 state whose new marker cannot be written is not opened, and is v19 still.
+TEST_F(StoreStateLayout, AStateThatCannotBeMarkedIsNotOpened) {
+  dannan::test::TempDir dir;
+  const auto state = dir.path() / "state";
+  std::filesystem::create_directories(state);
+  std::ofstream(state / "storage-layout", std::ios::binary) << "dagda-state-layout-v19 827b07101d79d9d84a433d8e9cb262ca\n";
+  std::ofstream(dir.path() / "empty") << "";
+  {
+    const test::FullAt full(dir.path() / "empty", 0);
+    EXPECT_FALSE(refusal(state).empty());
+  }
+  EXPECT_EQ(read_all(state / "storage-layout"), "dagda-state-layout-v19 827b07101d79d9d84a433d8e9cb262ca\n");
+  EXPECT_EQ(refusal(state), "");
 }
 
 // Macha's v18 marker is refused with a reason that names the migration and

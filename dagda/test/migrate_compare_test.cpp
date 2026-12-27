@@ -928,6 +928,18 @@ TEST(MigrateComparePass, APassWritesNothingUnderAnyStore) {
   EXPECT_EQ(listing(), migrated);
 }
 
+// A manifest reads a migrated state in either marker: v20 as the migration leaves it, v19 as an
+// older one did.
+TEST(MigrateComparePass, AMigratedStateIsReadUnderEitherMarker) {
+  Bed bed;
+  (void)bed.v18.migrate();
+  for (const std::string layout : {"v19", "v20"}) {
+    std::ofstream(bed.v18.state / "storage-layout", std::ios::binary | std::ios::trunc)
+        << "dagda-state-layout-" + layout + " 827b07101d79d9d84a433d8e9cb262ca\n";
+    EXPECT_EQ(bed.pass(layout).layout, 19u) << layout;
+  }
+}
+
 // As the migration: a store a node holds open is refused, every one of them.
 TEST(MigrateComparePass, AStoreANodeHoldsOpenIsRefused) {
   Bed bed;

@@ -160,6 +160,33 @@ TEST(Node, OpensAndStopsInOrderOnAFreshStateAndAReopenedOne) {
   EXPECT_EQ(stages.take(), stops);
 }
 
+// The state a released Dagda left opens here with what it held, and from then on says what an
+// older Dagda refuses: before this node's first claim that names a space, not at some later one.
+TEST(Node, AStateOfTheReleasedLayoutOpensAndIsNoLongerTheOlderStores) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  a.start();
+  const auto data = test::numbered(7);
+  const auto id = store::object_id(data);
+  store::WriteOptions write;
+  write.ack_level = store::Durability::persisted;
+  ASSERT_TRUE(a.store().write(id, data, write).met);
+  a.stop();
+  const auto marker = a.state() / "storage-layout";
+  const auto said = [&] {
+    std::ifstream in(marker);
+    std::string line;
+    std::getline(in, line);
+    return line;
+  };
+  const auto domain = said().substr(said().find(' '));
+  std::ofstream(marker, std::ios::trunc) << "dagda-state-layout-v19" << domain << "\n";
+  a.start();
+  EXPECT_EQ(said(), "dagda-state-layout-v20" + domain);
+  EXPECT_TRUE(a.store().has(id));
+  a.stop();
+}
+
 // A v18 state, and a v18 backend under a v19 state, are refused with the
 // migration's command and the state path; nothing on either disk changes.
 TEST(Node, AV18DiskIsRefusedNamingTheMigrationAndNothingChanges) {
