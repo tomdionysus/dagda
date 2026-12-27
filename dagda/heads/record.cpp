@@ -41,7 +41,7 @@ bool clock_covers(const HeadClock& clock, const Dot& dot) {
   return found != clock.end() && found->second >= dot.sequence;
 }
 
-Hash256 record_hash(uint64_t generation, const Hash256& previous, std::span<const uint8_t> payload) {
+Hash256 record_hash(uint64_t generation, const Hash256& previous, std::span<const uint8_t> payload, const HeadClock& /*closed_puts*/) {
   if (payload.size() > std::numeric_limits<uint32_t>::max()) throw std::runtime_error("encoded blob too large");
   dannan::identity::Sha256Hasher hash;
   hash_u64(hash, generation);

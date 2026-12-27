@@ -81,13 +81,19 @@ class DAGDA_EXPORT SharedBytes {
   std::shared_ptr<const Bytes> _bytes{std::make_shared<const Bytes>()};
 };
 
+/// The highest sequence a head has incorporated, per author.
+using HeadClock = std::map<NodeId, uint64_t>;
+
 /// A commit: immutable, and named by the hash of its generation, its primary
-/// parent and its payload.
+/// parent, its payload and the puts it closes.
 struct DAGDA_EXPORT Record {
   uint64_t generation = 0;  ///< From 1, genesis; a merge is one past its highest parent.
   Hash256 previous{};       ///< The primary parent's hash; zero for genesis.
   Hash256 hash{};           ///< record_hash() of the rest.
   SharedBytes payload;      ///< The owner's bytes.
+  /// Per author, the highest put number at or below which every one is closed. Dagda's own: no
+  /// owner's codec sees it. Empty in a record made before any put was numbered.
+  HeadClock closed_puts;
 };
 
 /// A head named without its payload: its generation and hash.
@@ -125,6 +131,7 @@ struct DAGDA_EXPORT HistoryEntry {
   std::vector<Hash256> merge_parents;  ///< The parents beyond the primary, at most merge_parents_limit.
   Body body = Body::full;              ///< Whole or delta.
   Bytes payload;                       ///< The whole payload, or the delta.
+  HeadClock closed_puts;               ///< The record's; beside a delta, only the entries raised over the primary parent's.
   /// Ordered field by field.
   auto operator<=>(const HistoryEntry&) const = default;
 };
@@ -148,16 +155,14 @@ struct DAGDA_EXPORT Dot {
   auto operator<=>(const Dot&) const = default;
 };
 
-/// The highest sequence a head has incorporated, per author.
-using HeadClock = std::map<NodeId, uint64_t>;
-
 /// Whether a head with this clock has incorporated the mutation.
 DAGDA_EXPORT bool clock_covers(const HeadClock& clock, const Dot& dot);
 
 /// SHA-256 of generation (u64be), previous, payload length (u32be), payload,
-/// streamed so no payload-sized buffer is made. Throws std::runtime_error for a
-/// payload past 2^32 - 1 bytes.
-DAGDA_EXPORT Hash256 record_hash(uint64_t generation, const Hash256& previous, std::span<const uint8_t> payload);
+/// streamed so no payload-sized buffer is made; then, only when there are any, the
+/// closed puts as encode_clock() writes them. Throws std::runtime_error for a
+/// payload past 2^32 - 1 bytes or more closed puts than a clock may hold.
+DAGDA_EXPORT Hash256 record_hash(uint64_t generation, const Hash256& previous, std::span<const uint8_t> payload, const HeadClock& closed_puts = {});
 /// Whether the record's hash holds over its fields.
 DAGDA_EXPORT bool valid_record(const Record& record);
 /// generation 1, no parent: what a space begins at, given the owner's constant.
