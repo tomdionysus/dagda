@@ -265,3 +265,28 @@ A mutation that changes nothing answers `unchanged` before `claim`, so it renews
 used by `put` (packed), `put_sealed` and `touch`; a loose `put` sets the time through the same `set_loose_time`. A failure throws, so the pool takes the
 backend offline and asks the next. Decided while writing: a cache (an ephemeral store) keeps what it is given though its time cannot be set, since its
 ages only order what it drops. A loose object's renewal is not made durable by itself; stage 2's put claim, durable in the ledger, covers a power loss.
+
+## A2 and A3, as designed (2026-12-27, no code yet)
+
+**One batched renewal.** `LocalStore::renew(ids)` runs `renew_locked` on each object that is here and waits once, for the highest generation; `StoragePool::renew(ids)`
+answers, sorted, those no online backend made young, and takes a backend that throws offline as every put does. `touch` stays for one object. Not one wait an object: a commit may name thousands.
+
+**A3.** A key written again with the same object is already in `Introduced::data` and `brought` (register_map.cpp, `RegisterMutation::introduced`), so nothing changes in the mutation.
+- CONTROL is renewed already: `DistributedStore::retain_control` puts each object again here before it claims it.
+- DATA is not: `retain_data_here` and the member's `retain_objects` handler ask only `has`. Both renew instead, inside the claim stripe, a marked object counting as not here.
+  One that is here and cannot be renewed is "not here" (`elsewhere`, or `not_present`), so it is sought or sent again.
+- A mutation answering `unchanged` never reaches `claim`: only for a payload that leaves its clock out. Test it, and claim before that answer if it renews nothing.
+
+**A2.** After `hold_introduced` and `hold_beyond_own`, before `Space::accept`, over the same two differences:
+- New `TreeShape::changed_references(before, after, store, out, pause)`: DATA and named CONTROL of the records that differ, compared by key and bytes as `first_unsaid` does, child sequences and
+  spills of such a record walked whole. `collect_changes` alone is not enough: it passes over a child sequence both sides name, which a key written again with the same value has.
+  An old side that cannot be read counts as empty: too much is renewed, never too little.
+- New `ClaimBarrier::renew_here(data, control)`: renews what is here, answers what is not. Nothing is claimed; the claims follow as now.
+- A tree node that is not here after the renewal: the answer is no, as today. A failed renewal: no. DATA or CONTROL a value names that is not here does not make the answer no (placement may not
+  want it here): the claim that follows is told `not_present` and the bytes are sent. So "say what it lacks" needs no new field on the head's answer. To tell LDC.
+- A head already in this node's history was renewed when it was taken. A node at generation 1 walks only the last commit's difference; collection waits there for its spaces to arrive (guard 6).
+- `exchange.cpp` also calls `hold_beyond_own`, where a node takes a head it read of: to read, and to renew there too if it then counts as a holder.
+
+**Tests, red first.** Store: a batch renews each object, waits once, names the absent and the unrenewable. Tree: `changed_references` over an inline value, a child sequence both sides name, a spill, an
+unreadable old side. Store claims: `retain_data_here` and the member's handler make the object young, and say not here when they cannot. Heads (`AuthorAlone`, heads_messages_test.cpp): b's
+yes to an offered head finds its tree nodes, DATA and CONTROL young; b answers no when its clock of files refuses.

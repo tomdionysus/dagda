@@ -11,7 +11,7 @@ State at 2026-12-27, 02:30Z. Detail and rulings: "Decisions", and "Working notes
 `5b7d3de7d` in trees of their own, only the two agreement test files compiled, to `f13.exit`. It proves the lone-genesis case, which stays as written (no `alone` statement). If its healed half
 fails, Dannan takes the reason text at once. Then release that claim, delete the scratch tree, tell the maintainer, Dannan and LDC.
 **In hand: stage 1 of the collection rule, the renewals, on feature/space-references (B1, B2 and A1 are written: seam `1aacbefa4`, red tests `14f3d0650`, code `eb8f6f18d`; nothing compiled).** The code is read; the design, with its
-places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-collection-rule.md`. Next: A2 and A3, red tests and then code, then A2 and A3 the same way.
+places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-collection-rule.md`. Next: A2 and A3, designed (TODO/2026-12-27-collection-rule.md, last section), red tests and then code, then A2 and A3 the same way.
 Nothing is compiled before runbound's result. LDC is told of B2 and of the loose renewal's durability with stage 1's report.
 **Then, in order:** runplace (class placement 5 (e), written, not compiled), run7a to run7g, run5cd. run7h is not run.
 **The push of 02:26Z is done** (Decisions). Commits of this branch since `83f922528` are local. Six branches never go to GitHub.
