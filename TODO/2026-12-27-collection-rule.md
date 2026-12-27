@@ -260,3 +260,8 @@ and before `Space::accept`, over the same difference, so it adds no round trip.
 **A3, as read.** `Space::claim` gets what the mutation introduced (`Introduced::data` and `control`) and the changed nodes, and claims them here through `ClaimBarrier::retain_data_here` and
 `retain_control_here`. Still to read: whether a key written again with the same object is in `Introduced` (`brought`, `carried`), and what the barrier does with a claim it holds already.
 A mutation that changes nothing answers `unchanged` before `claim`, so it renews nothing today: A3's test covers it.
+
+**As written (2026-12-27, not compiled).** B1, B2 and A1: `LocalStore::renew_locked` is the one way an object that is here is made young,
+used by `put` (packed), `put_sealed` and `touch`; a loose `put` sets the time through the same `set_loose_time`. A failure throws, so the pool takes the
+backend offline and asks the next. Decided while writing: a cache (an ephemeral store) keeps what it is given though its time cannot be set, since its
+ages only order what it drops. A loose object's renewal is not made durable by itself; stage 2's put claim, durable in the ledger, covers a power loss.
