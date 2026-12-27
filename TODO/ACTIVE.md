@@ -19,8 +19,8 @@ build hosts deleted; GitHub's own two merged pull request refs, which only GitHu
 - Test faults, expectations kept: the third pool case copied a file by hand, which no ledger knows; the CONTROL case's 300 KiB object is under the 1 MiB packing size; the merge-declaration case asked a read for the refusal, and
   a read whose merge fails serves its own head by design, so it asks `Exchange::repair_once`. The 31 queued tars on build-host-3 with that case are mended.
 
-**In hand: stage 2's second slice, the ledger's named claims, on feature/space-references** (red tests `943bb50f` and `d45d86d1`, code `a4c32744`; not compiled, not run). Left in it: the migration, nothing written yet.
-Tests first: a state with named claims migrates with them; a named claim lost or changed is named with its object, space and author; named tries with no marker are refused before any write; going back with named claims is refused.
+**In hand: stage 2's second slice, the ledger's named claims, on feature/space-references** (red tests `943bb50f` and `d45d86d1`, code `a4c32744`; not compiled, not run). Left in it: the migration, its tests written and not yet committed, no code.
+Tests first: a state with named claims migrates with them; a named claim lost or changed is named with its object, space and author; named tries with no marker are refused before any write; going back with named claims, or with a put-again time, is refused.
 Then `migrate.cpp` (`known_ledgers_dirs`, `check_retention`, `known_ledgers`: keep `ledger-data-named` and `ledger-control-named` where they exist, so today's counts stand), `manifest_format.{h,cpp}` (a section kind of its own, 16),
 `manifest.cpp` (`read_ledgers`, in key order after each plain trie), `compare.cpp` (the entries' text, and journal operations 4, 5 and 6 by name), `docs/migration.md`. The red tree `943bb50f` needs `d45d86d1`'s helper mend to compile. Then its run: red, the 13 cases of `943bb50f` all to
 fail; green, `LedgerNamedClaims.*` 14, `LedgerRetention*`, `Migrate*`. Beside slice 1, R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`). After it: the hold and its number,
@@ -1880,6 +1880,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **`--reverse` is refused where a named claim stands or is remembered (2026-12-27, Dagda's; no code yet).** Layout v18 and Macha's binary have no place for a claim naming its space: taken back, those claims would be hidden or lost and
   their objects collected. The refusal comes before the first write and says so by name; a store with no named trie goes back as today. A manifest's named claims are a section kind of their own, so a manifest already written stays readable
   and an older reader refuses the new kind instead of passing it over.
+- **`--reverse` is refused too where an object's put-again time is on record (2026-12-27, Dagda's; tests written, no code yet).** The store as extracted from Macha reads a claims record to its end and throws on the trailing time, and
+  throws on journal operation 4, so it would not open the ledger. This fault was there before the named claims. Refused by name before the first write, as for a named claim, not dropped: a state that has run contract 10 has named
+  claims in any case, so dropping the time would let nothing more go back. Shown from the extracted code, not from a run of Macha's binary.
+- **Going back leaves the marker `retention/ledger` as it is (2026-12-27).** The extracted reader asks only whether the file exists, never what it says, and a rewrite to "1" would read as a difference in the comparison there and back.
 - **The named claims in the ledger, as coded (2026-12-27).** The key is 16 bytes of the object's id, 8 of the space's hash and 8 of the kind and author's; claims whose keys agree share a list of at most 202, refused before it is
   journalled. A release remembers only the authors whose claim it took, because the mark names every author of the space and a memory of them all would grow for nothing; it journals only the part of the mark it used. A prune works on
   each claim, and an object counts as unclaimed only when neither trie claims it. Replay depends on each trie alone, so a stop between their saves loses nothing. The marker says "2", written last; an older ledger is upgraded at its first
