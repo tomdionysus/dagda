@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 13:55Z. Detail and rulings: "Decisions", and "Working notes" below. On build-host-3: the two mended tests (`/root/dagda-mends/runmends.sh`, ends in `mends.exit`, one core), then the class placement run
+State at 2026-12-27, 13:53Z. Dannan's history was rewritten on 2026-12-27 and the ids here are its new ones (`f84d4f5f` was `bd474f1c`, `130851d2` was `13fc7162`; the code is the same, so what was built from the old one stands). Detail and rulings: "Decisions", and "Working notes" below. On build-host-3: the two mended tests (`/root/dagda-mends/runmends.sh`, ends in `mends.exit`, one core), then the class placement run
 (`runplace.sh`, ends in `runplace.exit`, two cores), both running; its first step, `redsurvey`, ran 2 and failed 2, as expected.
 On build-host-4: stage 1 of the collection rule (`/root/dagda-stage1/runstage1.sh`, ends in `stage1.exit`, two cores), started again: its first build failed on two lines of step 7's `TreeChildWriter` (the store's pointer passed for the store),
 mended in `ae4ec57f`. Every tree queued on build-host-3 from red7a on had the same two lines and is mended in its tar. The stage's builds now go past an error (`-k 0`), so one build names every compile fault;
@@ -39,7 +39,7 @@ has the mend; run7b keeps one without it, so **run7b ends "red7b 1; green7b 1; m
 LDC is told of B2 and of the loose renewal's durability with stage 1's report.
 **Then, in order:** run7a to run7g, run5cd. run7h is not run.
 **The push of 02:26Z is done** (Decisions). Six branches never go to GitHub.
-Dannan's `no_space_named` is on its develop, `13fc7162`, last of cluster::Reason.
+Dannan's `no_space_named` is on its develop, `130851d2`, last of cluster::Reason.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -57,7 +57,7 @@ The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 
 **The whole suite over the merged base: ended (`run45b.sh`, build-host-3): 1971 ran, 6 failed; the record is in `COMPLETED.md`.** The tree it ran on holds 5a and 5b but
 NOT 5c and (d), which feature/cluster-merges (`afd03cd44`) does: 29 files differ. So the class work of 5c and (d) has not been through the suite; `run5cd.sh` names its cases.
-Of the six: two stay red on this Dannan, `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...` (green against its `bd474f1c`, in COMPLETED.md) and
+Of the six: two stay red on this Dannan, `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...` (green against its `f84d4f5f`, in COMPLETED.md) and
 `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` (E (i), now ruled "Two lists agree"; built with test 12, below). Four are mended on feature/cluster-merges, tip `3a58bbea4` (local):
 the founding act (a fault of ours in the product, `c8c5e9f4e`, red `2af230648`), the replaced disk's precondition (`26834970f`, LDC accepted), the starvation case's order
 (`2af230648`, `3a58bbea4`), and `Node.OpensAndStops...`, whose list gains "stop space-founding" (`a7b6ff72c`, a changed expectation: the founding branch added the service, and it
@@ -95,7 +95,7 @@ the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts
   `Control::put` and `Tickets::wait`'s blocking form wait on no peer past the caller's time. `runbound.sh` now has the step `redadmit` (2 ran, 2 failed expected) before the green. Told to LDC.
 
 The runs are done (`COMPLETED.md`); owed there: the cancelled write's red.
-**Dannan's lone-genesis recovery is on its develop, `bd474f1c`** (its suite 3336 of 3336). The founding tests pass against it, test 13 UNCHANGED (74 of 74, in COMPLETED.md).
+**Dannan's lone-genesis recovery is on its develop, `f84d4f5f`** (its suite 3336 of 3336). The founding tests pass against it, test 13 UNCHANGED (74 of 74, in COMPLETED.md).
 To do when the base moves to it: `SpaceFounding.*` and the other `*DurableStore*` suites. No node that others belong with may be given `RecoverOptions{.alone = true}`; a one-node fixture that recovers an empty store needs it.
 A host's operator sets `cluster.agree.recover_alone`: goes in our founding docs with the move. Still open at Dannan: a space first served after a restored node took its votes back does not recover first.
 `no_space_named` is accepted, its commit to come.

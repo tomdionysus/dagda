@@ -23,10 +23,10 @@ Release build on build-host-3, `runbound.sh`, feature/bounded-calls; ended 04:23
 
 ## A lone genesis node that lost its disk, against Dannan's recovery (2026-12-27)
 
-Release build on build-host-3, `runf13.sh`: feature/cluster-merges at `3a58bbea4` with Dannan `bd474f1c`, only `agree_founding_test.cpp` and `agree_durable_store_test.cpp` compiled.
+Release build on build-host-3, `runf13.sh`: feature/cluster-merges at `3a58bbea4` with Dannan `f84d4f5f`, only `agree_founding_test.cpp` and `agree_durable_store_test.cpp` compiled.
 
 - 74 ran, 74 passed. `AgreeFounding.ALoneGenesisNodeThatLostItsDiskDoesNotVoteUntilItHasHeardFromTheOthers`, unchanged, is green: it was red before that recovery.
-- Not run against `bd474f1c`: every other suite, `SpaceFounding.*` among them.
+- Not run against `f84d4f5f`: every other suite, `SpaceFounding.*` among them.
 
 ## The founding act's mends, and the fourth header's syntax check (2026-12-26)
 
