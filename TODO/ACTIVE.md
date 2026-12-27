@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 19:50Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 20:02Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
 never GitHub; apart from them the two are equal, the forge's `github-pull/1` and `/2` having been deleted on the maintainer's word (16:57Z). Ordinary pushes go to both, never forced. Kept on the old history on purpose:
@@ -15,10 +15,10 @@ build hosts deleted; GitHub's own two merged pull request refs, which only GitHu
 
 **Stage 1 (renewals): its named cases pass** (`COMPLETED.md`), reported to the coordinator. It counts as green only once the 46 fixture cases and the restamp case have run (`runput.sh`'s suites; the coordinator). One condition to hold to: a renewed loose object's time has no barrier of its own, so **stage 1 never reaches a live node without stage 2's put claim**.
 
-**In hand: stage 2 on feature/space-references** (pushed, tip `ec4bc854`). Done: the ledger's named claims and their migration (`COMPLETED.md`). Written and not yet green: everything in the table, run one after the other
+**In hand: stage 2 on feature/space-references** (pushed, tip `b8c8fe0c`). Done: the ledger's named claims and their migration (`COMPLETED.md`). Written and not yet green: everything in the table, run one after the other
 on build-host-4 in `/root/dagda-stage1` (one tree, two cores), scripts and trees there. `runtip.sh` ended at 19:54Z: the whole branch at `4ed8423d` builds, 191 of 191, no error (warnings to mend, one small commit: a shadowed `ids` in `store/distributed_store.cpp:1147`, the loop copy in `heads_caught_up_test.cpp:1039`, a missing initialiser in `store_repair_test.cpp:4720`, `WorkContext` from braces three times in `node_declared_spaces_test.cpp`). `runput2.sh` runs since 19:55Z. The table's other scripts follow it, in order.
 
-The holder's question: red `338491d4` (pushed, never compiled): `NodeClosedPuts` 9 cases in `node_declared_spaces_test.cpp` and the authors reply's byte form in `heads_messages_test.cpp`. All nine fail on it; the seam reads the heads before the numbers and `Exchange::closed_puts` gives nothing. Next: the code, then its tars and run script, after `runheld.sh`.
+The holder's question is written (red `338491d4`, `b1d2ea12`; code `b8c8fe0c`), never compiled: `Exchange::closed_puts` and `Exchange::authors_answer`, `NodeClosedPuts` 9 cases, all of which fail on the red tree.
 
 | Script | What it proves | Expected exit file |
 |---|---|---|
@@ -28,9 +28,10 @@ The holder's question: red `338491d4` (pushed, never compiled): `NodeClosedPuts`
 | `runprobe.sh` | a barrier's probe makes the claim again | `probe.exit`: redprobe 1 (4 of 4); greenprobe 0; suite 0 |
 | `runowed.sh` | what is owed under a claim is paid under it, and plainly once its number is closed (`655e6d90`, `6bfd0323` red; `63a93135`, `07d4f767` code) | `owed.exit`: redowed 1 (9 of 10); looseowed 1; greenowed 0 (10); suite 0 |
 | `runheld.sh` (trees `1955f3f8` and `772f2f98`) | what is put under a writer's hold is claimed for it everywhere it is counted | `held.exit`: redheld 1 (7 of 7 of `NodeHeldPuts` without the threads case); redthreads 1 (`SeveralThreadsAddToOneHold` alone: a race, it may crash); greenheld 0 (8, and `ContextAfterStop.*`); suite 0 |
+| `runclosed.sh` (trees `b1d2ea12` and `b8c8fe0c`) | which puts a holder may take as closed | `closedq.exit`: redclosedq 1 (9 of 9 of `NodeClosedPuts`); greenclosedq 0 (9, and the messages' cases); suite 0 |
 
 `redput` has run: 13 of 13 failed, as designed. `fuzz/store_fuzz.cpp` still needs a compile. No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are `990be292`, `989c6b5e`, `4ed8423d` and in every shipped tree. The shadowed `ids` in `distributed_store.cpp` is mended in `1955f3f8`; a copied loop variable in `heads_caught_up_test.cpp` (line 1039) still warns.
-**Next, in order:** (1) the holder's question: designed to its wire form and calls ("The holder's question" in the collection-rule file), no code or test written: the red tests are next; (2) layout v20; docs and changelog for the probe, owed copies and the claims' sync; then stage 3, the rule. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
+**Next, in order:** (1) layout v20; docs and changelog for the probe, owed copies and the claims' sync; (2) stage 3, the rule. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
 
 **The class placement run has ended** (counts in `COMPLETED.md`); three of its 1043 suite cases failed. `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is a known red. Two are to be looked at:
 `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s; an object dropped stays on `a`; likely the same fault, not shown) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
