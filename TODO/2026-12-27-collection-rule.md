@@ -385,8 +385,24 @@ claim that names its space is a record of its own, one for each (object, space, 
 - A release's frames carry only the marks of authors it took or raised, in parts, so neither the space's authors nor the 4 MiB frame bound a release.
 - Owed with R17 (step 6): what is remembered of an ended space's or a dropped author's claims goes with it, not only when the object is pruned.
 
-**Still to read before the code:** how the claims journal is made durable beside a
-deferred put's barrier; the put handler and the write path's evidence in `store/distributed_store.cpp`. **To settle with step 6:** a holder that still has claims of an author R17 dropped: no entry must not read as "never closed" for ever.
+**The wire slice (2026-12-27, from reading `store/messages.*`, `storage_server.cpp`, `distributed_store.cpp`, `object_lock.h` and `ledger/sealed_journal.h`; nothing built).**
+- **Message.** The put's trailer gains a third part after the principal and the classes: a mark of its own (0xfe, no principal's kind), then the space, the author and the number; a zero in any is a `DecodeError`.
+  It is counted in `object_overhead`. `WriteOptions` carries it as an optional named claim of kind put; the operation's hold fills it from `number()`. A put with none says nothing and its bytes are as today.
+- **Claim first, then the bytes.** Under the object's claim guard the holder writes the claim, lets the guard go, then stores. No guard is held across the DATA device, as today. Once the claim stands no delete can
+  pass its check; bytes first would leave a gap in which one could. If a delete already has the id marked, the claim waits for the mark to go (`ClaimLocks` gains that wait, bounded by the call's own
+  end; past it the answer is busy, never a success), or the unlink could take the new bytes after the put was answered. This node's own copy takes the same path as a peer's: one function, two callers.
+- **Refused by number.** `retain_named` answers the ids whose number was already released: the holder stores nothing and refuses by name (`put_closed`), and the evidence shows it as refused. The writer's half (leave the
+  author, put again) is the hold's.
+- **Deferred puts.** The claim is appended unsynced, and the pool syncs the claims before it makes any DATA generation durable (a function handed to it by the composition root). So a covered ticket means bytes and claim both,
+  for the barrier and for `durability_covered` alike, at one state-device sync a flush and not one an extent. A sync in the barrier's handler alone would not do: another caller's flush can cover the generation first.
+- **A claims sync that fails** drops the unsynced frames from the log while the tries in memory still hold them, and a claim already held is not written again. So the store then owes a checkpoint: until one is saved, the
+  sync throws and no generation is covered.
+- **After a holder's restart** the bytes can be on disk and the claim not. The barrier's probe therefore carries the claim, and an object counts as present only once the claim is made again, durably, under the guard.
+- **Tests, red first:** the trailer's round trip in every combination and its refusals; the overhead bound holds with the longest of everything; a put's claim stands on every holder counted as evidence, this node's own included;
+  a put under a closed number is refused by name and stores nothing; a put meeting a delete in progress keeps its bytes, and past its end is busy; a deferred put's claim is durable once its ticket is covered by another's
+  flush; a failed claims sync covers nothing until a checkpoint is saved; a barrier's probe after a restart makes the claim again, or does not count the object; a put with no hold writes no claim.
+
+**To settle with step 6:** a holder that still has claims of an author R17 dropped: no entry must not read as "never closed" for ever.
 Its red test is named now, by the coordinator's order: `LedgerPutClaims.ADroppedAuthorsPutClaimsStillGo`.
 
 **Tests, red first:** D1 to D4, L6, `NodeMaintenance.AReferenceACommitEndsLeavesAHolderWithoutTheSpace` (from `feature/claim-spaces`), and: two spaces naming one object, the end in one keeps it; a release for one
