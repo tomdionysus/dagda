@@ -741,6 +741,9 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
     // only for an owner whose payload leaves its clock out. A mutation that changes
     // nothing is a new generation.
     if (current.payload == payload) {
+      // A yes to what the mutation names all the same: renewed, not claimed, for the standing head's claims hold it.
+      auto named = mutation->introduced(context);
+      (void)renew_changes(_services.claims, TreeChanges{.nodes = {}, .data = std::move(named.data), .control = std::move(named.control)});
       CommitOutcome out;
       out.kind = CommitOutcome::Kind::unchanged;
       out.record = cache_record(current, next, {}, std::nullopt, heard);
