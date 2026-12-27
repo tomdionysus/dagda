@@ -1,6 +1,7 @@
 # The collection rule, thought again (draft 3, a design note; no code until agreed)
 
-Status: PROPOSED, 2026-12-27. Reopened by the maintainer ("The whole collection rule"). It replaces
+Status: AGREED IN DIRECTION by the coordinator, 2026-12-27 (the shadow claim, release per space, removal by
+claims alone); red tests first; its five conditions before any product code are at the end. Proposed 2026-12-27. Reopened by the maintainer ("The whole collection rule"). It replaces
 part of "Stage 2, as designed" and the removal rule of draft 2 in `2026-12-27-collection-rule.md`.
 The rulings stand: holders keep references; spaces say when they end; every member answered or was
 retired; an absent member holds back only the sooner way; tests first, red before green.
@@ -191,3 +192,21 @@ To verify before the tests are written:
    Recommendation: yes to both.
 2. Under an older build, bytes put as scratch (`grace_only`, no claim by design) go by that build's
    wall-clock grace. Recommendation: accept; it is the released rule, and no claimed object is touched.
+
+## The coordinator's conditions (2026-12-27), before any product code
+
+1. The shadow's origin is reserved by construction: origin generation can never produce it (a test),
+   and no path treats it as an author: dropping an author, retiring a member, repair and compaction
+   cannot remove it.
+2. Test 1 runs against every release a node can go back to: 0.7.0 (live) and the latest 0.8.x. Every
+   removal path in those releases is read and listed here: release, the sweep, author drop and
+   retire, repair, compaction and record rewrite.
+3. The two items to verify are settled first. If an older build refuses a space, it refuses it by
+   name and still serves the rest. Which it is goes in the upgrade guide.
+4. Say whether every path to 0.9.0 passes through a found-over. If a node can upgrade in place
+   without one, the hold "until the first complete list" starts from the upgrade itself, with a test.
+5. Test 13, shrinking in ordinary running: on a store upgraded from 0.7.0 data, replaced objects go
+   within the grace with no operator act.
+
+Its answers to the questions: (1) the way back is offered; the preserved copy holds its own claims
+and ends by itself after the grace, and a revert after that is refused by name. (2) Accepted.
