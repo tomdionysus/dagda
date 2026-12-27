@@ -418,6 +418,16 @@ claim that names its space is a record of its own, one for each (object, space, 
 - **Tests, red first:** claimed and plain debts of one object are kept, paid and replayed apart, through a compaction; a journal of plain frames reads as before; a member back after the write holds the claim before the debt is paid; one that has the bytes already gets the claim and
   no bytes; a closed number turns the debt plain and the copy still goes; a debt whose number this node has released turns plain while the member is away; a CONTROL offer's debt makes the claim on the member's return; a ticket whose catch-up failed is settled by the drain.
 
+**The store's half, settled 18:58Z before it is written.** `settle_owed` takes the debt. Under a claim a peer is asked by the barrier's probe with the zero epoch
+(nobody's process; the server logs that one at debug, not info), and one that answers it holds the object settles the tickets of that claim too. `put_on` and
+`offer_control_on` say `put_closed` apart from a failure. A number closed at a member, or released here, ends the claimed debt: the plain one is recorded first, then the
+claimed one paid, and the plain one settled in the same pass. A ticket whose catch-up or drain meets `put_closed` has that replica refused by name. An offer that a peer
+answered `put_closed` owes its copies plainly; one closed here offers nothing and owes nothing. In the CONTROL drain the claimed groups go before the plain one.
+Cases, writer restarted where a ticket would hide the drain: a member back holds the claim before the debt is paid; one with the bytes gets the claim and no bytes; a ticket
+whose catch-up failed is settled by the drain; a closed number refuses the ticket by name and the plain copy still goes; a CONTROL offer's debt claims on the member's
+return. Two pass before the code, since today's drain is plain, and take their red from a tree with the check left out: a number released here while the member was away
+makes no claim there, and a CONTROL debt whose number closed at the member is still paid.
+
 **To settle with step 6:** a holder that still has claims of an author R17 dropped: no entry must not read as "never closed" for ever.
 Its red test is named now, by the coordinator's order: `LedgerPutClaims.ADroppedAuthorsPutClaimsStillGo`.
 
