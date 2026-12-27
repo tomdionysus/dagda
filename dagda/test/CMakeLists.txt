@@ -84,6 +84,7 @@ add_executable(dagda_tests
   ledger_union_reachability_test.cpp
   ledger_unreferenced_since_test.cpp
   migrate_compare_test.cpp
+  migrate_copies_test.cpp
   migrate_crash_test.cpp
   migrate_heads_test.cpp
   migrate_legacy_v18_test.cpp

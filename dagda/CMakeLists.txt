@@ -69,6 +69,7 @@ add_library(dagda SHARED
   ledger/union_reachability.cpp
   ledger/unreferenced_since.cpp
   migrate/compare.cpp
+  migrate/copies.cpp
   migrate/heads_metadata.cpp
   migrate/legacy_v18.cpp
   migrate/manifest.cpp
