@@ -1887,7 +1887,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   checkpoint, which `sync_claims()` tries to save, throwing until one is. A good synced append by anything else covers the earlier frames (one file). Only a deferred put leaves its claim unsynced.
 - **A put's claim is first made durable by its own sync, then by the barrier's** (27 December). The holder's claim lands first with `retain_named`, durable before the bytes, for a deferred put too: right from the start, at a state-device sync a put. The slice after it moves the deferred put's sync to the barrier's callers (see the decision below)
   (one a flush), red tests first. Both are in 0.9.0; the first is not released without the second.
-- **A holder writes a put's claim before the put's bytes, and the claims are synced with the DATA flush (2026-12-27, Dagda's; designed, not built).** Claim first: once it stands no delete can pass its check, where bytes first would leave
+- **A holder writes a put's claim before the put's bytes (2026-12-27, Dagda's; built, not run; where the claims are synced is replaced by the decision above on the barrier's two callers).** Claim first: once it stands no delete can pass its check, where bytes first would leave
   a gap. The claims guard is never held across the DATA device; a put that meets a delete in progress waits for its mark to go, within the call's own end. A deferred put's claim is appended unsynced and synced before any DATA generation
   is made durable, not in the barrier's handler: another caller's flush can cover the generation first. Reason for not syncing each: one state-device sync an extent.
 
