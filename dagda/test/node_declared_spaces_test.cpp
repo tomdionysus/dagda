@@ -64,7 +64,14 @@ const std::string space_name = "test/own-state";
 struct Bed {
   test::TestPorts ports;
   dannan::test::SteppedWall wall{ports.wall().unix_ms()};
+  // The passes' own time, for the cases that give it to their nodes.
+  dannan::test::SteppedTime steady;
   Cluster cluster;
+  // Both clocks, as on a running node.
+  void advance(std::chrono::milliseconds by) {
+    wall.advance(by);
+    steady.advance(by);
+  }
   ClusterNodeOptions options(size_t copies = 1) {
     ClusterNodeOptions out;
     out.wall = &wall;
@@ -1453,13 +1460,15 @@ ClusterNodeOptions sooner_options(Bed& bed, size_t copies) {
   auto out = bed.options(copies);
   out.garbage_grace = 24h * 30;
   out.maintenance.collector.retry_window = sooner_window;
+  // The spaces' CONTROL epoch stands a window of this time, and a removal needs a later one than the first sighting.
+  out.maintenance.time = &bed.steady;
   return out;
 }
 
 // Past the window several times over on every node in turn, and nowhere near the grace.
-void past_the_window(const std::vector<ClusterNode*>& nodes, dannan::test::SteppedWall& wall) {
+void past_the_window(const std::vector<ClusterNode*>& nodes, Bed& bed) {
   for (int step = 0; step < 4; ++step) {
-    if (step) wall.advance(sooner_window + 1min);
+    if (step) bed.advance(sooner_window + 1min);
     for (int round = 0; round < 2; ++round)
       for (auto* node : nodes) ASSERT_NO_FATAL_FAILURE(sweep(*node, 1));
   }
@@ -1485,7 +1494,7 @@ struct SoonerAlone {
     EXPECT_TRUE(put(a, space, key, {}));
     return id;
   }
-  void pass() { past_the_window({&a}, bed.wall); }
+  void pass() { past_the_window({&a}, bed); }
 };
 
 // Two nodes that each hold what `a` named and names no longer.
@@ -1515,7 +1524,7 @@ struct SoonerPair {
     EXPECT_TRUE(b.api().heads().read(space, HeadRead::converged, call_deadline).finished);
     return id;
   }
-  void pass() { past_the_window({&a, &b}, bed.wall); }
+  void pass() { past_the_window({&a, &b}, bed); }
 };
 
 TEST(NodeDeclaredSpaces, SoonerOnANodeAloneOnlyWhatWasNamedGoesAndOnlyPastTheWindow) {
@@ -1527,7 +1536,7 @@ TEST(NodeDeclaredSpaces, SoonerOnANodeAloneOnlyWhatWasNamedGoesAndOnlyPastTheWin
   ASSERT_TRUE(put(at.a, at.space, "d", {ref_to(data)}));
   ASSERT_TRUE(put(at.a, at.space, "d", {}));
   sweep(at.a);
-  at.bed.wall.advance(sooner_window - 1min);
+  at.bed.advance(sooner_window - 1min);
   sweep(at.a);
   EXPECT_TRUE(at.a.control().has(dropped)) << "gone inside the window";
   ASSERT_NO_FATAL_FAILURE(at.pass());
@@ -1593,7 +1602,8 @@ TEST(NodeDeclaredSpaces, SoonerWhatWasPutAgainOnOneMemberStaysOnBoth) {
   ASSERT_NO_FATAL_FAILURE(at.open());
   const auto again = at.replaced("k", 87);
   const auto left = at.replaced("l", 88);
-  EXPECT_EQ(control_object(at.a, 87), again);
+  // By the host's own call: only that is on record as a put again.
+  ASSERT_TRUE(at.a.api().control().put(again, test::numbered(87)));
   ASSERT_NO_FATAL_FAILURE(at.pass());
   EXPECT_FALSE(at.b.control().has(left)) << "the window never passed, so nothing is tested";
   EXPECT_TRUE(at.a.control().has(again)) << "gone inside the grace of its last put";
@@ -1609,7 +1619,7 @@ TEST(NodeDeclaredSpaces, SoonerWhatWasReplacedBeforeTheDeclarationWaitsTheWindow
   EXPECT_TRUE(at.a.control().has(dropped)) << "the space has not said that its values say all";
   ASSERT_TRUE(declare(at.a, at.space));
   sweep(at.a);
-  at.bed.wall.advance(sooner_window - 1min);
+  at.bed.advance(sooner_window - 1min);
   sweep(at.a);
   EXPECT_TRUE(at.a.control().has(dropped)) << "the window was counted from before the declaration";
   ASSERT_NO_FATAL_FAILURE(at.pass());
@@ -1767,7 +1777,11 @@ TEST(NodeDeclaredSpaces, SoonerARegisterReadAtAHeadLetGoIsToldToReadAgain) {
   ASSERT_NO_FATAL_FAILURE(write("l"));
   const auto after = registers.get(opened.space, "k", call_deadline).at;
   ASSERT_NE(before, after);
-  collect(at.a, at.bed.wall);
+  sweep(at.a);
+  for (int step = 0; step < 4; ++step) {
+    at.bed.advance(24h * 11);
+    sweep(at.a);
+  }
   const auto got = registers.get_at(opened.space, before, "k", call_deadline);
   EXPECT_FALSE(got.finished);
   EXPECT_TRUE(got.read_again) << got.why;
