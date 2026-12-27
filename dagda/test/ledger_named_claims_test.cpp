@@ -102,6 +102,26 @@ TEST_F(LedgerNamedClaims, AReleaseForOneSpaceLeavesAnothersClaim) {
   EXPECT_FALSE(store.retained(data, object(1)));
 }
 
+TEST_F(LedgerNamedClaims, AnObjectIsReleasedOnceNoClaimOfEitherKindStands) {
+  auto store = open();
+  EXPECT_FALSE(store.released(data, object(1))) << "never claimed here";
+  store.retain(data, object(1), {author(1), 5});
+  (void)store.retain_named(data, {{commit(1, 1, 5), {object(1)}}, {put(1, 2, 3), {object(1), object(2)}}});
+  EXPECT_FALSE(store.released(data, object(1)));
+
+  EXPECT_EQ(store.release_observed(data, {object(1)}, {{author(1), 5}}), 1u);
+  EXPECT_FALSE(store.released(data, object(1))) << "the claims that name a space stand";
+  EXPECT_EQ(store.release_named(data, {object(1)}, {space(1), {{author(1), 5}}, {}}), 1u);
+  EXPECT_FALSE(store.released(data, object(1))) << "the put is open";
+  EXPECT_EQ(store.release_named(data, {object(1), object(2)}, {space(1), {}, {{author(2), 3}}}), 2u);
+  EXPECT_TRUE(store.released(data, object(1)));
+  EXPECT_TRUE(store.released(data, object(2))) << "claimed by name alone";
+  EXPECT_FALSE(store.released(control, object(1))) << "the other class";
+
+  (void)store.retain_named(data, {{commit(2, 1, 1), {object(2)}}});
+  EXPECT_FALSE(store.released(data, object(2))) << "claimed again";
+}
+
 TEST_F(LedgerNamedClaims, ACommitsClockEndsNoPutAndAClosedPutEndsNoCommit) {
   auto store = open();
   (void)store.retain_named(data, {{commit(1, 1, 3), {object(1)}}, {put(1, 1, 3), {object(1)}}});

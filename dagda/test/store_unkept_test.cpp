@@ -124,6 +124,29 @@ TEST(StoreUnkept, AClaimAHoldAFreshPutAndTheInventoryEachKeepAnObject) {
   EXPECT_EQ(node.currency.asked, 2) << "asked before the judgement and after it";
 }
 
+// A claim that names its space, by a commit or by a put, on what this node holds.
+constexpr contract::SpaceId some_space{{7}};
+contract::NamedClaim by(contract::ClaimKind kind, const dannan::identity::NodeId& author) { return {some_space, kind, author, 1}; }
+
+TEST(StoreUnkept, AClaimThatNamesItsSpaceKeepsAnObjectUntilItIsReleased) {
+  const auto committed = numbered_id(8), put = numbered_id(9);
+  Alone node;
+  node.start();
+  auto& claims = node.a.claims();
+  ASSERT_TRUE(claims
+                  .retain_named(RetentionClass::control,
+                                {{by(contract::ClaimKind::commit, node.a.id()), {committed}}, {by(contract::ClaimKind::put, node.a.id()), {put}}})
+                  .empty());
+  auto said = node.ask({committed, put});
+  ASSERT_TRUE(said) << node.why;
+  EXPECT_EQ(*said, (std::vector<bool>{false, false}));
+
+  ASSERT_EQ(claims.release_named(RetentionClass::control, {committed, put}, {some_space, {{node.a.id(), 1}}, {{node.a.id(), 1}}}), 2u);
+  said = node.ask({committed, put});
+  ASSERT_TRUE(said) << node.why;
+  EXPECT_EQ(*said, (std::vector<bool>{true, true}));
+}
+
 TEST(StoreUnkept, ANodeThatCannotTellGivesNoAnswer) {
   const auto id = numbered_id(11);
   Alone node;

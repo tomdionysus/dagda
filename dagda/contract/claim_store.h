@@ -149,7 +149,11 @@ class DAGDA_EXPORT ClaimStore {
   // are linear in the class's claims.
   static constexpr dannan::sched::Waits read_waits = dannan::sched::local_waits;
   static constexpr dannan::sched::ThreadSafety read_safety = dannan::sched::ThreadSafety::thread_safe;
+  /// Whether any claim on the object stands, one that names its space or one that does not.
   virtual bool retained(RetentionClass, const ObjectId&) const = 0;
+  /// Whether the object was claimed here and no claim on it stands now, over the claims that name a space
+  /// and those that do not, read together. False for one never claimed here, and once its record is pruned.
+  virtual bool released(RetentionClass, const ObjectId&) const = 0;
   // The next claimed object after `cursor`, which it moves; none, with
   // `complete` set and the cursor back at the start, at the end.
   virtual std::optional<ObjectId> next_retained(RetentionClass, std::optional<ObjectId>& cursor, bool& complete) const = 0;

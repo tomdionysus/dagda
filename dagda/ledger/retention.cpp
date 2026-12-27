@@ -829,6 +829,14 @@ bool RetentionStore::retained(RetentionClass type, const ObjectId& id) const {
   return retained_locked(type, id);
 }
 
+bool RetentionStore::released(RetentionClass type, const ObjectId& id) const {
+  Lock lock(_mutex);
+  const auto record = class_for(type).trie->get(id);
+  if (!record) return false;
+  const auto object = retention_format::decode_state(*record);
+  return object.adds.empty() && !object.removed.empty();
+}
+
 RetentionStore::Claims RetentionStore::claims(RetentionClass type, const ObjectId& id) const {
   Lock lock(_mutex);
   const auto record = class_for(type).trie->get(id);

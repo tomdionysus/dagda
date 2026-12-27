@@ -462,6 +462,53 @@ TEST(StoreRemove, AHolderWithNoOwnerAndNoSpaceOpenDecidesByItsClaims) {
   }
 }
 
+// A claim that names its space, by a commit or by a put, on what this node holds.
+constexpr contract::SpaceId some_space{{7}};
+contract::NamedClaim by(contract::ClaimKind kind, const dannan::identity::NodeId& author) { return {some_space, kind, author, 1}; }
+
+// The caller's clock names no space, so it ends no claim that does: one a commit or an open put made keeps
+// the copy, whether an owner's inventory or the claims alone decide. Released, the copy goes.
+TEST(StoreRemove, AClaimThatNamesItsSpaceKeepsTheCopy) {
+  for (const bool owned : {true, false}) {
+    SCOPED_TRACE(owned ? "an owner" : "no owner and no space open");
+    Owners owners;
+    Cluster cluster;
+    auto& a = cluster.add("a", options(1));
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    if (owned) owners.publish(a);
+    const auto committed = write_everywhere(a, 26, 1), put = write_everywhere(a, 27, 1);
+    claim(a, committed, {a.id(), 1});
+    claim(a, put, {a.id(), 1});
+    ASSERT_TRUE(a.claims()
+                    .retain_named(RetentionClass::data, {{by(contract::ClaimKind::commit, a.id()), {committed}}, {by(contract::ClaimKind::put, a.id()), {put}}})
+                    .empty());
+
+    const auto evidence = a.api().objects().remove({committed, put}, {{a.id(), 1}}, {}, deadline);
+    EXPECT_TRUE(evidence.finished) << evidence.why;
+    for (const auto& id : {committed, put}) {
+      EXPECT_EQ(evidence.state(a.id(), id), RemoveState::kept_by_claim);
+      EXPECT_TRUE(a.data().has(id));
+    }
+    ASSERT_EQ(a.claims().release_named(RetentionClass::data, {committed, put}, {some_space, {{a.id(), 1}}, {{a.id(), 1}}}), 2u);
+    const auto after = a.api().objects().remove({committed, put}, {{a.id(), 1}}, {}, deadline);
+    for (const auto& id : {committed, put}) EXPECT_EQ(after.state(a.id(), id), RemoveState::removed);
+  }
+}
+
+// Claimed here by name alone and released since: that is a claim of this node's all the same.
+TEST(StoreRemove, WithNoOwnerWhatWasClaimedOnlyByNameGoesOnceReleased) {
+  Cluster cluster;
+  auto& a = cluster.add("a", options(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto id = write_everywhere(a, 28, 1);
+  ASSERT_TRUE(a.claims().retain_named(RetentionClass::data, {{by(contract::ClaimKind::put, a.id()), {id}}}).empty());
+  ASSERT_EQ(a.claims().release_named(RetentionClass::data, {id}, {some_space, {}, {{a.id(), 1}}}), 1u);
+  EXPECT_EQ(a.api().objects().remove({id}, {}, {}, deadline).state(a.id(), id), RemoveState::removed);
+  EXPECT_FALSE(a.data().has(id));
+}
+
 // An inventory a gone owner left describes no state there now, so it is not read: the claims
 // decide, though it names the object they release and not the one they keep.
 TEST(StoreRemove, AnInventoryAGoneOwnerLeftIsNotRead) {

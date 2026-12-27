@@ -197,6 +197,8 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   bool claims_synced() const override;
   /// Whether any claim on the object stands.
   bool retained(RetentionClass, const ObjectId&) const override;
+  /// Whether the object was claimed here and no claim on it stands now.
+  bool released(RetentionClass, const ObjectId&) const override;
   /// The object's adds and removes, each origin with its sequence; empty without a record.
   Claims claims(RetentionClass, const ObjectId&) const override;
   /// Everything kept of the claims that name a space on one object, by space, kind and author.

@@ -246,6 +246,21 @@ TEST_F(StoreUnreferenced, WithNoOwnerOnlyWhatWasClaimedHereAndReleasedIsListed) 
   EXPECT_TRUE(node.data().has(never));
 }
 
+TEST_F(StoreUnreferenced, WithNoOwnerAClaimThatNamesItsSpaceCountsAsAnyOther) {
+  const auto released = write(1), held = write(2);
+  const contract::SpaceId space{{7}};
+  const contract::NamedClaim put{space, contract::ClaimKind::put, node.id(), 1}, commit{space, contract::ClaimKind::commit, node.id(), 1};
+  node.claims().retain(RetentionClass::data, held, {node.id(), 1});
+  ASSERT_TRUE(node.claims().retain_named(RetentionClass::data, {{put, {released}}, {commit, {held}}}).empty());
+  (void)node.claims().release_observed(RetentionClass::data, {held}, {{node.id(), 1}});
+  ASSERT_EQ(node.claims().release_named(RetentionClass::data, {released, held}, {space, {}, {{node.id(), 1}}}), 1u);
+  refer_to({});
+  const ScriptedCurrency unowned([](int) { return std::nullopt; }, false);
+  const auto found = unreferenced_here({node.data(), node.claims(), &node.ledger(), nullptr, &unowned}, {});
+  ASSERT_TRUE(found.finished) << found.why;
+  EXPECT_EQ(ids(found), std::vector<ObjectId>{released});
+}
+
 TEST_F(StoreUnreferenced, AWalkToldToStopEndsUnfinishedWithTheReason) {
   for (uint64_t n = 1; n <= 3; ++n) (void)write(n);
   refer_to({});
