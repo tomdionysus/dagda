@@ -134,6 +134,7 @@ collected as usual (condition 3). Whether to offer this at all is question 1.
 | The declaration and `53f51fd9`; the tree's CONTROL references | Stay: release needs each space's own names. |
 | The shorter wait, the members' answers, "gone, read again" | Stay. The CONTROL epoch guard stays until the arrival walk is proven to cover it. |
 | Tombstones; the operator's figures; the slow-answer counter | Stay. |
+| The put-again time (`9c03cde4`) | Stays; its record moves out of the old ledger's record to the named side. Its cases stay. |
 | The ledger marker "2" and the bring-up of "1" | Dropped. Their cases become "an older ledger opens unchanged, and stays readable by the release that wrote it". |
 | The state's v20 marker (`94a921e4`, `30a00a01`); `--reverse` refusing by name | Dropped; tests 1 and 3 replace them. |
 | The named-claims mend (`df832a1c`, `1620d677`) | Its six cases stay. The readers go back to the one read; the cases then pass by the shadow. |
@@ -170,13 +171,18 @@ collected as usual (condition 3). Whether to offer this at all is question 1.
 Verified: an origin is 16 bytes; the released release rule never takes an add from an origin the
 clock does not list; a record keeps one sequence per origin and is at most 16 KiB.
 
+Verified in stage 2's code as written (feature/space-references): it puts three new operations (put
+again, named claim, named release) into the old ledger's journal, and a put-again time on the end of
+the old ledger's record. A released build refuses both (an unknown operation at replay; trailing
+bytes in a record). So both move: the named ledgers get their own journal, and the put-again time
+its own record there. The old journal and records then hold only the three released operations.
+
 To verify before the tests are written:
 
 - that a released build ignores files it does not know under the ledger's directory (test 1 decides);
 - what a released build does with a head record that carries `closed_puts` and the declaration:
   refuse the space or ignore the fields. Either is safe (it can release no shadow, and after test 9
   everything named has one); which it is decides what an operator sees;
-- how stage 2's code journals a named claim today, and the least change that gives it its own journal.
 
 ## Questions for the coordinator's batch
 
