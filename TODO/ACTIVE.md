@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 00:30Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-27, 00:55Z. `runbound.sh` is building on build node C (claimed until 03:25Z); class placement (5 (e)) has all its tests and code written, none compiled. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -450,7 +450,8 @@ failed, green 6 of 6 passed on build node D (20:42Z); `ledger_availability_test.
        *Repair, `9e55e490b` (not compiled):* `placed()` gives each set over the active nodes; a plan fills and counts each set by itself, a copy in one counting for the other; the drop of this node's surplus copy asks the classes recorded at that moment, so one learnt since the object was planned holds it. `logical_capacity` counts the copies and nodes of an object written with no class. `fetch_many_from` needed nothing: it stores what the holder said.
        *Decided here:* where classes are declared, a missing object no survey names a holder of is not fetched, as it may be of a class this node cannot hold; the survey that names one lists it again. Consequence: what only a member that cannot answer a survey holds waits for that member to answer, or to send it.
        *Counts, tests `1756ec95a`, code `875293994` (not compiled):* the survey counts each object by its own classes (`AvailabilityOptions::copies_wanted`, set by the node only where classes are declared). `CopyCount::classes_known` is false where no copy here says the classes, and `wanted` is then an unclassed object's. A mend of `9e55e490b`: with no class declared, a surplus copy whose classes were never recorded goes, as today; one of a named class stays. `heads/exchange` uses no copy count, so nothing is owed there.
-       *Left in (e):* tests of the owed, prompt, claim, cached and remove paths, red against `ace8679f7`; the build node C script (red at `ace8679f7`; the `copies()` case does not compile there, so its red is the code with that one line taken out; the unrecorded-surplus case is red at `9e55e490b`). Later, with the wire change of contract 10: a holder's answer to `have_object` carrying the classes, so that `copies()` knows them from any node.
+       *The other paths, tests `82fe9e6c4` (not compiled):* one case each for the owed, prompt, claimed, read and removed copy of an object with a class, to be red on the code of `ace8679f7`.
+       *Left in (e):* the build node C script (red at `ace8679f7`; the `copies()` case does not compile there, so its red is the code with that one line taken out; the unrecorded-surplus case is red at `9e55e490b`). Later, with the wire change of contract 10: a holder's answer to `have_object` carrying the classes, so that `copies()` knows them from any node.
      - *Read for it, 2026-12-27, no code yet:* `run_write` already has the write's own `PutClasses`; an object held here may have more, so its set is asked
        of the two joined. Its order is `owners_of` the sets, then the fallbacks of each; `floor` is a majority of the owners (or the spread, at most them);
        `target` becomes the owners' number, not `replication`; a fallback stands in only for an owner of its own set, since one without the
