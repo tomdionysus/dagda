@@ -757,6 +757,7 @@ std::optional<std::string> TreeShape::first_unsaid(const std::optional<ObjectId>
       read_leaf_records(id, store, backing, records);
       for (auto& record : records) {
         Reader reader(record.raw);
+        (void)reader.string(_form.limits.key_max_bytes);  // The record begins at its key.
         if (!_records.shape(reader).says_all) out.emplace(std::move(record.key), Bytes(record.raw.begin(), record.raw.end()));
       }
     }
