@@ -4392,7 +4392,7 @@ TEST(StoreRepair, ACopyThatAReadOrTheRestorerBringsKeepsItsClasses) {
     SCOPED_TRACE("a read's kept copy");
     ClassedElsewhere c(1, 154);
     ReadOptions read;
-    read.frame = FrameType::loader;
+    read.frame = FrameType::foreground;  // a loader keeps no copy
     ASSERT_TRUE(c.joiner.store().get(c.live.front(), read).has_value());
     c.joiner.store().wait_local_copies_settled();
     ASSERT_EQ(c.held(), 1u);
