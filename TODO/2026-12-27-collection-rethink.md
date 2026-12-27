@@ -166,6 +166,22 @@ collected as usual (condition 3). Whether to offer this at all is question 1.
     revert is refused by name; what the preserved heads never named went meanwhile.
 11. The sightings file written by 0.9.0 is read by the older reader with the times written.
 12. The audit: an object named, held and unclaimed (planted) is claimed by the pass, kept and counted.
+13. Shrinking in ordinary running (the coordinator's condition 5): a store of 0.7.0 data opened by
+    0.9.0, each space's first complete list done; objects replaced after it go within the grace, with
+    no operator act, on every member.
+14. Upgraded in place, no found-over (condition 4): 0.9.0 opens a state a released build wrote, alone
+    and as a node awaiting the act. From that first open, an object a space names that has no claim
+    here stays, past the grace, until that space's first complete list has claimed it; garbage of a
+    space that has done its list goes meanwhile. Forced: the sweep runs between the open and the list.
+15. Back and forward: 0.9.0, then a released build makes commits on the same state, then 0.9.0 again.
+    The space is not caught up at the second open (its standing head is not the one its caught-up
+    fact names); what the older build's heads name is held and claimed by the list before any removal.
+16. The shadow's origin is reserved (condition 1): the author draw, fed that origin by its entropy,
+    draws again; a node whose own id is that origin refuses to start, by name; a head whose clock
+    lists it is refused on arrival, by name; a claim given under it by a host or a peer is refused.
+17. Nothing treats the shadow as an author (condition 1): dropping an author (R17), retiring a member,
+    a copy made by repair, the ledger's compaction and a record's rewrite each leave the shadow of an
+    object with a standing named claim, and the object.
 
 ## Verified in the code, and still to verify
 
@@ -207,6 +223,18 @@ To verify before the tests are written:
    without one, the hold "until the first complete list" starts from the upgrade itself, with a test.
 5. Test 13, shrinking in ordinary running: on a store upgraded from 0.7.0 data, replaced objects go
    within the grace with no operator act.
+
+**Condition 4, answered: no, not every path passes a found-over.** Two rulings put 0.9.0 on old
+data with no act: a node upgraded and awaiting the found-over "keeps serving merged reads and writes"
+from the stores it holds (the cluster model, 27.2), and a cluster of one upgraded in place "works
+with no act" (the founding note, case 14). So the hold cannot be started by the act. It is keyed on a
+fact kept per space, **caught up at head H**, written only by 0.9.0 when a complete list of S at H
+has claimed everything H names. No fact, or a standing head that is neither H nor installed over H
+by 0.9.0 itself (its own commit, or an arrival whose walk finished): S is not caught up, and
+unclaimed objects from before stay until it is. A state a released build wrote has no such fact, so
+the hold starts at the first open by 0.9.0 whichever way the node came there; a released build never
+moves the fact, so commits it makes after a way back leave S not caught up at the next open. Tests
+14 and 15. It ends by itself: each space's list runs in ordinary running.
 
 Its answers to the questions: (1) the way back is offered; the preserved copy holds its own claims
 and ends by itself after the grace, and a revert after that is refused by name. (2) Accepted.
