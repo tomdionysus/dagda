@@ -696,6 +696,124 @@ TEST(HeadsReconcile, AHeadHoldingNoTreeIsSetAside) {
   EXPECT_EQ(exchange_on(node).reconciliations().merges, 0u);
 }
 
+// ---- The put numbers a record closes ------------------------------------------
+
+// `base`'s change by `dot`, closing the puts named: Dagda's own field, which the neutral codec does
+// not know of, so whatever carries it below is Dagda.
+Record closing_on(ClusterNode& node, const Record& base, const heads::Dot& dot, const std::string& key, const heads::HeadClock& closed_puts) {
+  auto nodes = heads::ControlTreeNodeStore::for_commit(node.control(), node.store());
+  auto record = neutral_branch(base, *decoded(base), dot, {{key, make_group(dot.sequence)}}, {}, nodes).record;
+  record.closed_puts = closed_puts;
+  record.hash = heads::record_hash(record.generation, record.previous, record.payload, record.closed_puts);
+  stand(node, record);
+  return record;
+}
+
+uint64_t closed_of(const Record& record, const NodeId& author) {
+  const auto found = record.closed_puts.find(author);
+  return found == record.closed_puts.end() ? 0 : found->second;
+}
+
+// The collection rule, stage 2, point 2: a holder releases a put's claim by what a head says is
+// closed, so a commit that lost another author's entry would leave that author's claims for good.
+TEST(HeadsReconcile, ACommitCarriesTheClosedPutsOfItsParent) {
+  Cluster cluster;
+  auto& node = cluster.add("node", solo());
+  node.start();
+  write_key(node, "base");
+  const auto first = NodeId::random();
+  const auto second = NodeId::random();
+  const auto parent = closing_on(node, replica_on(node).committed(), new_dot(), "closing", {{first, 7}, {second, 3}});
+  ASSERT_EQ(replica_on(node).committed().hash, parent.hash);
+
+  write_key(node, "after");
+  const auto after = replica_on(node).committed();
+  ASSERT_EQ(after.previous, parent.hash);
+  EXPECT_EQ(closed_of(after, first), 7u);
+  EXPECT_EQ(closed_of(after, second), 3u);
+  EXPECT_TRUE(holds(node, "after"));
+}
+
+TEST(HeadsReconcile, APolicyCommitCarriesTheClosedPutsOfItsParent) {
+  auto policy = std::make_shared<std::string>("1");
+  auto options = solo();
+  options.spaces.front().reconfigure = [policy](const heads::State& state) -> std::optional<heads::State> {
+    const auto& head = *NeutralCodec::as_head(state);
+    const auto found = head.notes.get().find("policy/copies");
+    if (found != head.notes.get().end() && found->second == *policy) return std::nullopt;
+    auto next = std::make_shared<NeutralHead>(head);
+    next->merge_parents.clear();
+    next->notes.set("policy/copies", *policy);
+    return next;
+  };
+  Cluster cluster;
+  auto& node = cluster.add("node", options);
+  node.start();
+  write_key(node, "base");
+  const auto author = NodeId::random();
+  const auto parent = closing_on(node, replica_on(node).committed(), new_dot(), "closing", {{author, 7}});
+
+  node.stop();
+  *policy = "2";
+  node.start();
+  write_key(node, "after");
+  const auto after = replica_on(node).committed();
+  // One policy commit between the two.
+  const auto changed = replica_on(node).materialized(after.previous);
+  ASSERT_TRUE(changed);
+  ASSERT_EQ(changed->record.previous, parent.hash);
+  EXPECT_EQ(closed_of(changed->record, author), 7u);
+  EXPECT_EQ(closed_of(after, author), 7u);
+}
+
+// Each side knows of puts the other does not; what either saw closed is closed.
+TEST(HeadsReconcile, AMergeTakesTheGreaterClosedPutsOfEachAuthor) {
+  Cluster cluster;
+  auto& node = cluster.add("node", solo());
+  node.start();
+  write_key(node, "base");
+  const auto base = replica_on(node).committed();
+  const auto both = NodeId::random();
+  const auto other = NodeId::random();
+  const auto left_only = NodeId::random();
+  const auto right_only = NodeId::random();
+  (void)closing_on(node, base, new_dot(), "left", {{both, 9}, {other, 2}, {left_only, 4}});
+  (void)closing_on(node, base, new_dot(), "right", {{both, 5}, {other, 6}, {right_only, 1}});
+  ASSERT_EQ(replica_on(node).accepted_heads().size(), 2u);
+
+  EXPECT_TRUE(holds(node, "left"));
+  EXPECT_TRUE(holds(node, "right"));
+  ASSERT_EQ(replica_on(node).accepted_heads().size(), 1u);
+  const auto merged = replica_on(node).committed();
+  EXPECT_EQ(closed_of(merged, both), 9u);
+  EXPECT_EQ(closed_of(merged, other), 6u);
+  EXPECT_EQ(closed_of(merged, left_only), 4u);
+  EXPECT_EQ(closed_of(merged, right_only), 1u);
+}
+
+// The holder that releases is another node than the one that wrote: the first commit reaches it with
+// a parent it has not, the second as a change to what it now has.
+TEST(HeadsReconcile, APeerHasTheClosedPutsOfTheCommitsItIsSent) {
+  Cluster cluster;
+  auto& a = cluster.add("a", joined(2));
+  auto& b = cluster.add("b", joined(2));
+  cluster.start_all();
+  ASSERT_TRUE(peers_up(a, b));
+  ASSERT_TRUE(writes(a, "base"));
+  ASSERT_TRUE(exchange_on(a).wait_replicated(10s));
+  const auto author = NodeId::random();
+  (void)closing_on(a, replica_on(a).committed(), new_dot(), "closing", {{author, 7}});
+
+  for (const std::string key : {"first", "second"}) {
+    ASSERT_TRUE(writes(a, key));
+    const auto head = replica_on(a).committed();
+    ASSERT_TRUE(wait_until([&] { return replica_on(b).committed().hash == head.hash; })) << key;
+    EXPECT_EQ(closed_of(replica_on(b).committed(), author), 7u) << key;
+    EXPECT_TRUE(holds(b, key));
+  }
+  EXPECT_TRUE(holds(b, "closing"));
+}
+
 // Finding 1d (2026-12-03): a peer that answers yes to a commit holds the tree nodes the commit
 // introduced, so a head a majority accepted has its tree on that majority (Ilmarinen's goal: any
 // one node may go down). A commit offered as a whole body, the fallback when its delta cannot be
