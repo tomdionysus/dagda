@@ -29,8 +29,8 @@ All first compiled by the stage's run. Expected: `red1` at `dabad5884`, 9 of its
 Its documents are written (`b7d80747`, `60418c2e`: a loose file's renewed time has no barrier until stage 2's put claim). Then stage 1's report to LDC, and stage 2 (claims naming their space, layout v20):
 designed on 2026-12-27 and accepted by LDC (one put number for each hold; the closed numbers in a field of Dagda's own record): "Stage 2, as designed", at the end of `TODO/2026-12-27-collection-rule.md`.
 **Stage 2 is begun, its first slice the field itself.** Seam `9c4affca` (not compiled): `Record::closed_puts`, `HistoryEntry::closed_puts`, and `record_hash`'s fourth argument, which nothing yet hashes or carries. Next, its red tests, in `heads_record_test.cpp`
-(the record's form keeps the field; the hash binds it; a whole and a delta entry carry it; more than a clock may hold is refused writing), `heads_replica_test.cpp` (a restart, from the journal and from history, keeps it; a delta entry holds
-only what was raised) and `heads_reconcile_test.cpp` (a commit carries its parent's; a merge takes the greater of each author), for an owner whose codec knows nothing of it. Then the code: the section is written only when it is not empty, and one written
+(the record's form keeps the field; the hash binds it; a whole and a delta entry carry it; more than a clock may hold is refused writing), `heads_replica_test.cpp` (a restart keeps it, from history and from the checkpoint; a delta entry holds
+only what differs from the parent's, an author dropped among it; another replica takes both) and `heads_reconcile_test.cpp` (a commit carries its parent's; a merge takes the greater of each author), for an owner whose codec knows nothing of it. Then the code: the section is written only when it is not empty, and one written
 empty is refused. Then the ledger's space and put claims (ops 5 and 6), the hold and its number, the wire, and the holder's question.
 Their seam is whole at `de4c2327` (first half `fa278d90d`): every new call is declared and renews nothing yet; `ClusterNodeOptions::store_files` and `AuthorAlone`'s wall and files let a case refuse a node's files.
 **A fault found on reading, in step 7's declaration:** `TreeShape`'s `first_unsaid` gave a leaf record to the shape reader from its key, so the key was read as the value: a declaration would be refused, or
@@ -1873,7 +1873,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 ## Decisions
 
 - **The put numbers an author has closed are a field of Dagda's own record, `closed_puts` (2026-12-27; the coordinator refused a second clock entry).** One number for each hold. Reason: the clock keeps one meaning and all its 65,536
-  writers, and Dagda writes and joins the field itself, so no host's codec or `advance_clock` changes.
+  writers, and Dagda writes and joins the field itself, so no host's codec or `advance_clock` changes. Beside a delta it holds only what differs from the parent's, an author at 0 being one that was dropped: "only what was raised" could not say that R17
+  dropped one, and the hash would then not hold. The replica's old journal frames, which nothing writes any more, do not carry it.
 - **A put names its space by the hold (2026-12-27, Dagda's, under LDC's ruling that a put naming no space is refused).** `heads::OperationHold` is already one space's,
   is taken before the put and goes to the commit, so a second handle for each object, and a space id that could disagree with the hold, are not needed. One hold serves every put of a commit.
 

@@ -335,8 +335,9 @@ same author: a ledger state holds both kinds, and a release carries both marks, 
 - **One number for each hold, not for each put** (accepted by the coordinator). A hold is one operation's and serves every put of its commit; it takes its number at its first put. A hold that only reads takes none.
 - **`closed_puts` is a field of Dagda's own record**, beside the generation and the previous hash, not of the owner's head: author to the highest number at or below which every one is closed. The record's hash covers it. An
   empty field is hashed as today, so a record written before it keeps its hash. It also goes in a history entry: whole beside a whole body, and beside a delta
-  only the entries raised over the primary parent, or every commit of a space with many writers would write the whole map again. Records are built in replica, exchange (merges), space and offline_restamp; each carries it. So do the replica's journal frames
-  (`journal_prepare_full`, `journal_prepare_delta`, `journal_seed_full`), from whose parts a restart rebuilds the record: without it the hash would not hold and the tail would be quarantined.
+  only the entries raised over the primary parent, or every commit of a space with many writers would write the whole map again. Records are built in replica, exchange (merges), space and offline_restamp; each carries it.
+  **Beside a delta an author at sequence 0 is one the parent had and this record has not** (R17 drops a finished author): without it a peer would rebuild the parent's entry and the hash would not hold. 0 is refused everywhere else.
+  The replica's journal frames (`journal_prepare_full`, `journal_prepare_delta`, `journal_seed_full`) do not change: no live code writes one, they are only read from a store left by an older version, whose records had no such field.
 - **Dagda writes it, no owner does.** A commit's is its parent's with the author's own raised; a merge's is the greater value of each author over all it joins. `advance_clock`, `HeadFields`, the owner's codec, delta and merge do
   not change, so nothing goes on the changed-calls list for it.
 - **Bound:** only an author the head's clock lists has an entry, so it is never larger than the clock and takes none of its 65,536. R17 drops both in one record.
