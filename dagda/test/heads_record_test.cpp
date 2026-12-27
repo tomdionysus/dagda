@@ -309,6 +309,34 @@ TEST(HeadsRecord, AHistoryEntryKeepsItsClosedPuts) {
   EXPECT_THROW((void)encode_history_entry(whole), std::runtime_error);
 }
 
+// R17: an author every member has merged past is dropped. A delta says so with a nought, and nothing else may.
+TEST(HeadsRecord, AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse) {
+  const auto gone = test::author(2);
+  const HeadClock dropped{{gone, 0}};
+  EXPECT_EQ(closed_puts_change({{gone, 5}}, {}), dropped);
+  EXPECT_TRUE(closed_puts_after({{gone, 5}}, dropped).empty());
+
+  HistoryEntry entry;
+  entry.generation = 9;
+  entry.previous = Hash256{{7}};
+  entry.hash = Hash256{{8}};
+  entry.previous_known = true;
+  entry.body = HistoryEntry::Body::delta;
+  entry.payload = {1, 2, 3};
+  entry.closed_puts = dropped;
+  const auto encoded = encode_history_entry(entry);
+  EXPECT_EQ(decode_history_entry(encoded).closed_puts, dropped);
+
+  entry.body = HistoryEntry::Body::full;
+  EXPECT_THROW((void)encode_history_entry(entry), std::runtime_error);
+  auto forged = encoded;
+  forged[0] = static_cast<uint8_t>(HistoryEntry::Body::full);
+  EXPECT_THROW((void)decode_history_entry(forged), DecodeError);
+  auto record = make_record(9, Hash256{{7}}, neutral_payload(test::head_with({"a"})));
+  record.closed_puts = dropped;
+  EXPECT_THROW((void)encode_record(record), std::runtime_error);
+}
+
 TEST(HeadsRecord, TheChangeInTheClosedPutsMakesOneIntoTheOther) {
   const auto a = test::author(1);
   const auto b = test::author(2);
