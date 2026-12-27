@@ -33,8 +33,8 @@ State at 2026-12-27, 23:50Z. Dannan's ids here are those of its rewritten histor
     (b) *What to add.* A second CONTROL walk beside the first, over the CONTROL ids of the last published inventory (`ObjectLedger::inventory()`,
     contract/object_ledger.h), with its own cursor, through the same `Restorer` and credit, each fetch with a deadline. A failed head walk
     publishes nothing, so the last whole inventory stands. One that no member has is a WARN by name, at most one a minute, as
-    `note_unsourceable` (distributed_store.cpp:5298), and stays counted. To check: how the inventory lists its CONTROL ids (contract/horizon.cpp:106),
-    and whether an inventory is built at all on a node with no provider and only declared spaces. (c) *Counts.* `dagda.store.control_missing` is how many are
+    `note_unsourceable` (distributed_store.cpp:5298), and stays counted. The list is
+    `ReferencedSets::not_held(control, held view)` (contract/horizon.cpp:87), a diff, with `held_view` from the ledger. To check: whether an inventory is built at all on a node with no provider and only declared spaces. (c) *Counts.* `dagda.store.control_missing` is how many are
     missing now, by both walks and each id once, not a running total: a walk's whole round replaces its part. (d) *Offers.* `Exchange::offer_to_all` (exchange.cpp:2011): an atomic beside `_announcements`
     (exchange.h:617), published at node.cpp:2032 as `head_offers_deferred`; both debug lines become WARN, at most one a minute a space, and
     name the peer by node id, not by host. A stop is not counted. The count is published at 0 from the start.
