@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 17:00Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 17:06Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
 never GitHub; apart from them the two are equal, the forge's `github-pull/1` and `/2` having been deleted on the maintainer's word (16:57Z). Ordinary pushes go to both, never forced. Kept on the old history on purpose:
@@ -19,8 +19,10 @@ build hosts deleted; GitHub's own two merged pull request refs, which only GitHu
 - Test faults, expectations kept: the third pool case copied a file by hand, which no ledger knows; the CONTROL case's 300 KiB object is under the 1 MiB packing size; the merge-declaration case asked a read for the refusal, and
   a read whose merge fails serves its own head by design, so it asks `Exchange::repair_once`. The 31 queued tars on build-host-3 with that case are mended.
 
-**In hand: stage 2's second slice, the ledger's named claims, on feature/space-references** (red tests `943bb50f` and `d45d86d1`, code `a4c32744`; not compiled, not run). Left in it: the migration keeps and its manifest reads
-`ledger-data-named` and `ledger-control-named` where they exist (`migrate/migrate.cpp`, `migrate/manifest.cpp`, `compare.cpp`'s text for journal operations 5 and 6, `docs/migration.md`). Then its run: red, the 13 cases of `943bb50f` all to
+**In hand: stage 2's second slice, the ledger's named claims, on feature/space-references** (red tests `943bb50f` and `d45d86d1`, code `a4c32744`; not compiled, not run). Left in it: the migration, nothing written yet.
+Tests first: a state with named claims migrates with them; a named claim lost or changed is named with its object, space and author; named tries with no marker are refused before any write; going back with named claims is refused.
+Then `migrate.cpp` (`known_ledgers_dirs`, `check_retention`, `known_ledgers`: keep `ledger-data-named` and `ledger-control-named` where they exist, so today's counts stand), `manifest_format.{h,cpp}` (a section kind of its own, 16),
+`manifest.cpp` (`read_ledgers`, in key order after each plain trie), `compare.cpp` (the entries' text, and journal operations 4, 5 and 6 by name), `docs/migration.md`. The red tree `943bb50f` needs `d45d86d1`'s helper mend to compile. Then its run: red, the 13 cases of `943bb50f` all to
 fail; green, `LedgerNamedClaims.*` 14, `LedgerRetention*`, `Migrate*`. Beside slice 1, R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`). After it: the hold and its number,
 the wire, the holder's question, layout v20; then stage 3, the rule.
 
@@ -32,19 +34,9 @@ the wire, the holder's question, layout v20; then stage 3, the rule.
 an unmounted disk, so the node must not make it. Open question, for LDC's next batch: should a node that has never had a disk at a configured path refuse to start, or run and show it to the operator? Recommendation: run, and show it as
 an error with since-when, as for a disk that left.
 
-**In hand: stage 1 of the collection rule, the renewals, on feature/space-references (B1, B2 and A1 are written: seam `72410119c`, red tests `dabad5884`, code `8d0c4fac4`; nothing compiled).** The code is read; the design, with its
-places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-collection-rule.md`. A2 and A3: red tests `89626e42` (14 cases: `StoreLocalStore.ABatch*` 3, `StoreStoragePool.ARenewal*` 2, `StoreDistributedStore` 3, `HeadsTree` 3, `HeadsTreeControl` 1, `HeadsExchange` 2),
-and their code `81ae67a6`. A pair of its own: a commit answered `unchanged` renews what its mutation names (red `b97c188a`, `HeadsCommit.AnUnchangedAnswerMakesYoungWhatItsMutationNames`; code `a8ecb9b9`).
-All first compiled by the stage's run. Expected: `red1` at `dabad5884`, 9 of its 10 new cases fail; `red2` at `89626e42`, 14 ran, all fail; `red3` at `b97c188a`, 15 ran, 1 fails; `named` at `a8ecb9b9`, 15 pass; `green`, the store and heads files whole.
-Its documents are written (`b7d80747`, `60418c2e`: a loose file's renewed time has no barrier until stage 2's put claim). Then stage 1's report to LDC, and stage 2 (claims naming their space, layout v20):
-designed on 2026-12-27 and accepted by LDC (one put number for each hold; the closed numbers in a field of Dagda's own record): "Stage 2, as designed", at the end of `TODO/2026-12-27-collection-rule.md`.
-**Stage 2 is begun, its first slice the field itself.** Seam `9c4affca` (not compiled): `Record::closed_puts`, `HistoryEntry::closed_puts`, and `record_hash`'s fourth argument, which nothing yet hashes or carries. Its red tests are written: the record's and the replica's in
-`5cbc7aa4`, the reconciler's in `fe49bd93` (the red tree; 12 cases, all to fail; not compiled, not run), with `closed_puts_change` and `closed_puts_after` declared as stubs. **The code is `6fa8786a`** (not compiled). Its run is ready beside stage 1's on build-host-4 (`runclosed.sh`, uses stage 1's build tree, so it starts only when `stage1.exit` is there): expected `closed.exit` "red 1; named 0; green 0;", the red step 12 of 12 failed. **The ledger's red tests for named claims are `943bb50f` (13 cases, the calls as stubs; not compiled, not run); next their code, by "The ledger's form" in the collection rule's file.** LDC accepted the form (14:10Z) and asks for a named red case of the 0 beside a delta: have it from `HeadsReplica.ADeltaEntryHoldsOnlyWhatItChangesOfTheClosedPuts`, or add one. The tests: `heads_record_test.cpp`
-(the record's form keeps the field; the hash binds it; a whole and a delta entry carry it; more than a clock may hold is refused writing), `heads_replica_test.cpp` (a restart keeps it, from history and from the checkpoint; a delta entry holds
-only what differs from the parent's, an author dropped among it; another replica takes both) and `heads_reconcile_test.cpp` (a commit carries its parent's; a merge takes the greater of each author), for an owner whose codec knows nothing of it. The code is wherever a record is built: `record.cpp`; `replica.cpp` (history load, materialising, re-root,
-re-anchor, import, `store_commit`); `space.cpp` (`commit_attempts`, `maybe_reconfigure`); `exchange.cpp` (`reconcile`; the published entry, whose delta form needs the parent's; a record fetched whole from a peer); `offline_restamp.cpp`. A founding commit closes nothing. The section is written only when it is not empty, and one written
-empty is refused. Then the ledger's space and put claims (ops 5 and 6), the hold and its number, the wire, and the holder's question.
-Their seam is whole at `de4c2327` (first half `fa278d90d`): every new call is declared and renews nothing yet; `ClusterNodeOptions::store_files` and `AuthorAlone`'s wall and files let a case refuse a node's files.
+**Written, waiting for that run's result, both on feature/space-references:** stage 1, the renewals (seams `72410119c`, `de4c2327`; red `dabad5884`, `89626e42`, `b97c188a`; code `8d0c4fac4`, `81ae67a6`, `a8ecb9b9`; mends `ae4ec57f`,
+`86213c0c`; docs `b7d80747`, `60418c2e`), and stage 2's first slice, `closed_puts` in Dagda's own record (seam `9c4affca`, red `5cbc7aa4` and `fe49bd93`, code `6fa8786a`). Both designs are at the end of
+`TODO/2026-12-27-collection-rule.md`: "Stage 1, as designed" and "Stage 2, as designed". Stage 1's first run and its counts are in `COMPLETED.md`.
 **A fault found on reading, in step 7's declaration:** `TreeShape`'s `first_unsaid` gave a leaf record to the shape reader from its key, so the key was read as the value: a declaration would be refused, or
 name the wrong key. Mended in `53f51fd9` (feature/space-references), not compiled. `HeadsDeclaration.*` forces it. Every queued tree on build-host-3 from run7c on
 has the mend; run7b keeps one without it, so **run7b ends "red7b 1; green7b 1; mended7b 0;"**: its green step is this fault's red. run5cd and run7a predate the function.
@@ -1885,6 +1877,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **`--reverse` is refused where a named claim stands or is remembered (2026-12-27, Dagda's; no code yet).** Layout v18 and Macha's binary have no place for a claim naming its space: taken back, those claims would be hidden or lost and
+  their objects collected. The refusal comes before the first write and says so by name; a store with no named trie goes back as today. A manifest's named claims are a section kind of their own, so a manifest already written stays readable
+  and an older reader refuses the new kind instead of passing it over.
 - **The named claims in the ledger, as coded (2026-12-27).** The key is 16 bytes of the object's id, 8 of the space's hash and 8 of the kind and author's; claims whose keys agree share a list of at most 202, refused before it is
   journalled. A release remembers only the authors whose claim it took, because the mark names every author of the space and a memory of them all would grow for nothing; it journals only the part of the mark it used. A prune works on
   each claim, and an object counts as unclaimed only when neither trie claims it. Replay depends on each trie alone, so a stop between their saves loses nothing. The marker says "2", written last; an older ledger is upgraded at its first
