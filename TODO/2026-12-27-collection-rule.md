@@ -335,7 +335,8 @@ same author: a ledger state holds both kinds, and a release carries both marks, 
 - **One number for each hold, not for each put** (accepted by the coordinator). A hold is one operation's and serves every put of its commit; it takes its number at its first put. A hold that only reads takes none.
 - **`closed_puts` is a field of Dagda's own record**, beside the generation and the previous hash, not of the owner's head: author to the highest number at or below which every one is closed. The record's hash covers it. An
   empty field is hashed as today, so a record written before it keeps its hash. It also goes in a history entry: whole beside a whole body, and beside a delta
-  only the entries raised over the primary parent, or every commit of a space with many writers would write the whole map again. Records are built in replica, exchange (merges), space and offline_restamp; each carries it.
+  only the entries raised over the primary parent, or every commit of a space with many writers would write the whole map again. Records are built in replica, exchange (merges), space and offline_restamp; each carries it. So do the replica's journal frames
+  (`journal_prepare_full`, `journal_prepare_delta`, `journal_seed_full`), from whose parts a restart rebuilds the record: without it the hash would not hold and the tail would be quarantined.
 - **Dagda writes it, no owner does.** A commit's is its parent's with the author's own raised; a merge's is the greater value of each author over all it joins. `advance_clock`, `HeadFields`, the owner's codec, delta and merge do
   not change, so nothing goes on the changed-calls list for it.
 - **Bound:** only an author the head's clock lists has an entry, so it is never larger than the clock and takes none of its 65,536. R17 drops both in one record.
@@ -365,6 +366,7 @@ Cost, to be stated in the docs: up to 24 bytes in the record for each author tha
 
 **Still to read before the code:** how the claims journal is made durable beside a
 deferred put's barrier; the put handler and the write path's evidence in `store/distributed_store.cpp`. **To settle with step 6:** a holder that still has claims of an author R17 dropped: no entry must not read as "never closed" for ever.
+Its red test is named now, by the coordinator's order: `LedgerPutClaims.ADroppedAuthorsPutClaimsStillGo`.
 
 **Tests, red first:** D1 to D4, L6, `NodeMaintenance.AReferenceACommitEndsLeavesAHolderWithoutTheSpace` (from `feature/claim-spaces`), and: two spaces naming one object, the end in one keeps it; a release for one
 space leaves another's claim; a dropped hold's claim goes with no later commit; a shared hold stays open past its first commit; the author's answer is never ahead of its head; a number is
