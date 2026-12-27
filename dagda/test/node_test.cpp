@@ -564,6 +564,163 @@ TEST(Node, ABackendThatAppearsLaterComesOnlineHeldByThisNode) {
   a.stop();
 }
 
+// What the operator sees of one configured DATA disk, by its place in the configuration.
+struct DiskShown {
+  std::string path;
+  std::string state;
+  std::string why;
+  uint64_t since_unix_ms = 0;
+};
+
+// Nothing when the node says nothing about that disk.
+std::optional<DiskShown> disk_shown(ClusterNode& node, size_t place) {
+  node.dagda_node().publish_status();
+  const auto snapshot = node.context().status().snapshot();
+  const auto name = "dagda.storage.disk." + std::to_string(place);
+  for (const auto* field : {".path", ".state", ".why", ".since_unix_ms"})
+    if (!snapshot.values.contains(name + field)) return std::nullopt;
+  return DiskShown{std::get<std::string>(snapshot.values.at(name + ".path")), std::get<std::string>(snapshot.values.at(name + ".state")),
+                   std::get<std::string>(snapshot.values.at(name + ".why")), figure(snapshot, name + ".since_unix_ms")};
+}
+
+std::string data_health_reason(ClusterNode& node) {
+  for (const auto& state : node.context().readiness().checks())
+    if (state.name == "dagda.data") return state.reason;
+  return {};
+}
+
+store::WriteEvidence durable_write(ClusterNode& node, unsigned seed) {
+  const auto data = test::numbered(seed);
+  store::WriteOptions write;
+  write.ack_level = store::Durability::durable;
+  write.deadline = 10s;
+  return node.store().write(store::object_id(data), data, write);
+}
+
+// The refusal of a durable write by a node none of whose disks is there: it says so, and
+// never that the store is full.
+void expect_refused_for_no_disk(ClusterNode& node, unsigned seed) {
+  const auto evidence = durable_write(node, seed);
+  EXPECT_FALSE(evidence.met);
+  EXPECT_EQ(evidence.holders(), 0u);
+  const auto* here = evidence.on(node.id());
+  ASSERT_NE(here, nullptr);
+  EXPECT_EQ(here->state, store::ReplicaState::refused);
+  EXPECT_NE(here->why.find("storage_unavailable"), std::string::npos) << here->why;
+  EXPECT_EQ(here->why.find("storage_full"), std::string::npos) << here->why;
+}
+
+// A DATA folder that is not there (the coordinator's ruling, 2026-12-27): the node runs, never
+// makes the folder, logs it as an error, and shows the operator which folder, why, and since
+// when, the time standing still while nothing changes.
+TEST(Node, AMissingDataFolderIsShownToTheOperatorAsAnErrorWithSinceWhen) {
+  Cluster cluster;
+  const auto folder = cluster.dir() / "unmounted";
+  ClusterNodeOptions options;
+  options.data = folder;
+  options.create_backends = false;
+  auto& a = cluster.add("a", options);
+  const auto before = cluster.ports().wall().unix_ms();
+  a.start();
+  const auto after = cluster.ports().wall().unix_ms();
+  EXPECT_TRUE(a.running());
+  EXPECT_TRUE(test::saw(a.log(), dannan::status::LogLevel::error, folder.string()));
+  EXPECT_NE(data_health_reason(a).find(folder.string()), std::string::npos) << data_health_reason(a);
+
+  const auto shown = disk_shown(a, 0);
+  ASSERT_TRUE(shown.has_value()) << "the status says nothing of the disk";
+  EXPECT_EQ(shown->path, folder.string());
+  EXPECT_EQ(shown->state, "offline");
+  EXPECT_FALSE(shown->why.empty());
+  EXPECT_GE(shown->since_unix_ms, before);
+  EXPECT_LE(shown->since_unix_ms, after);
+  a.data().refresh();
+  const auto again = disk_shown(a, 0);
+  ASSERT_TRUE(again.has_value());
+  EXPECT_EQ(again->since_unix_ms, shown->since_unix_ms);
+  EXPECT_FALSE(std::filesystem::exists(folder));
+  a.stop();
+}
+
+// One disk of two missing: the node stores on the other, and names the one that is not there.
+TEST(Node, OneMissingDataFolderOfTwoIsNamedAndTheOtherTakesThePuts) {
+  Cluster cluster;
+  const auto missing = cluster.dir() / "unmounted";
+  ClusterNodeOptions options;
+  options.create_backends = false;
+  options.more_backends = {missing};
+  auto& a = cluster.add("a", options);
+  std::filesystem::create_directories(a.backend());
+  a.start();
+  EXPECT_TRUE(durable_write(a, 1).met);
+  EXPECT_FALSE(std::filesystem::exists(missing));
+  EXPECT_NE(data_health_reason(a).find(missing.string()), std::string::npos) << data_health_reason(a);
+  const auto there = disk_shown(a, 0);
+  const auto gone = disk_shown(a, 1);
+  ASSERT_TRUE(there.has_value() && gone.has_value()) << "the status says nothing of the disks";
+  EXPECT_EQ(there->state, "online");
+  EXPECT_EQ(gone->state, "offline");
+  EXPECT_EQ(gone->path, missing.string());
+  a.stop();
+}
+
+// Each durable put on a node with no DATA folder is refused by that name.
+TEST(Node, ADurablePutWithNoDataFolderIsRefusedByName) {
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.data = cluster.dir() / "unmounted";
+  options.create_backends = false;
+  auto& a = cluster.add("a", options);
+  a.start();
+  for (unsigned seed = 1; seed <= 3; ++seed) expect_refused_for_no_disk(a, seed);
+  EXPECT_FALSE(std::filesystem::exists(cluster.dir() / "unmounted"));
+  a.stop();
+}
+
+// A folder that appears while the node runs, as a disk mounted late, is taken up by the node
+// itself: no restart, and nothing asks it to look.
+TEST(Node, ADataFolderThatAppearsLaterIsTakenUpWithNoRestart) {
+  Cluster cluster;
+  const auto folder = cluster.dir() / "later";
+  ClusterNodeOptions options;
+  options.data = folder;
+  options.create_backends = false;
+  auto& a = cluster.add("a", options);
+  a.start();
+  expect_refused_for_no_disk(a, 1);
+  std::filesystem::create_directories(folder);
+  ASSERT_TRUE(test::wait_until([&] { return !a.data().degraded(); })) << "the node never looked again";
+  EXPECT_TRUE(durable_write(a, 1).met);
+  const auto shown = disk_shown(a, 0);
+  ASSERT_TRUE(shown.has_value()) << "the status says nothing of the disk";
+  EXPECT_EQ(shown->state, "online");
+  EXPECT_TRUE(shown->why.empty()) << shown->why;
+  a.stop();
+}
+
+// A disk that left a running node is refused and shown as one never there, and taken up again
+// with what it held.
+TEST(Node, ADataFolderThatLeavesIsRefusedByTheSameNameAndTakenUpAgain) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  a.start();
+  ASSERT_TRUE(durable_write(a, 1).met);
+  const auto away = cluster.dir() / "away";
+  std::filesystem::rename(a.backend(), away);
+  ASSERT_TRUE(test::wait_until([&] { return a.data().degraded(); }));
+  expect_refused_for_no_disk(a, 2);
+  EXPECT_FALSE(std::filesystem::exists(a.backend()));
+  const auto gone = disk_shown(a, 0);
+  std::filesystem::rename(away, a.backend());
+  ASSERT_TRUE(test::wait_until([&] { return !a.data().degraded(); }));
+  EXPECT_TRUE(a.data().has(store::object_id(test::numbered(1))));
+  EXPECT_TRUE(durable_write(a, 2).met);
+  ASSERT_TRUE(gone.has_value()) << "the status says nothing of the disk";
+  EXPECT_EQ(gone->state, "offline");
+  EXPECT_EQ(gone->path, a.backend().string());
+  a.stop();
+}
+
 // The store's health is Dannan's readiness check "dagda.data", pushed as the pool changes
 // (the special-roles audit, item 4): not_ready while no DATA backend is online, ready once one
 // comes online, with no poll in between. A durability check stands beside it, ready.

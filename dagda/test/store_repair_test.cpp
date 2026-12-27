@@ -4560,6 +4560,29 @@ TEST(StoreRepair, TheServerRefusesInMachasCodes) {
   EXPECT_EQ(*full, (std::pair<uint16_t, std::string>{507, "storage_full"}));
 }
 
+// A put sent to a node none of whose disks is there is refused as 503 storage_unavailable, in
+// both forms, and never as a full store: the sender goes elsewhere, and the name says why.
+TEST(StoreRepair, APutToANodeWithNoDiskIsRefusedAsUnavailableNotFull) {
+  Cluster cluster;
+  auto& a = cluster.add("a", options(2));
+  auto without = options(2);
+  without.data = cluster.dir() / "unmounted";
+  without.create_backends = false;
+  auto& b = cluster.add("b", without);
+  std::filesystem::create_directories(a.backend());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(b.data().degraded());
+  const auto data = pattern(64 * 1024, 86);
+  for (const auto type : {message::put_object, message::put_object_deferred}) {
+    const auto answer =
+        refused(a.context().routes().call_and_wait(record_of(a, b.id()), type, message::encode_object(object_id(data), data), FrameType::foreground, 10s));
+    ASSERT_TRUE(answer.has_value());
+    EXPECT_EQ(*answer, (std::pair<uint16_t, std::string>{503, "storage_unavailable"}));
+  }
+  EXPECT_FALSE(std::filesystem::exists(cluster.dir() / "unmounted"));
+}
+
 // The server keeps the classes a put says, takes a put that says none for a write under the stored
 // kind's class, and says a copy's classes beside its bytes, by itself and in a fetch of many. A
 // copy of its stored kind's class alone is answered as it always was, byte for byte.
