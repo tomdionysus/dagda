@@ -425,8 +425,9 @@ claimed one paid, and the plain one settled in the same pass. A ticket whose cat
 answered `put_closed` owes its copies plainly; one closed here offers nothing and owes nothing. In the CONTROL drain the claimed groups go before the plain one.
 Cases, writer restarted where a ticket would hide the drain: a member back holds the claim before the debt is paid; one with the bytes gets the claim and no bytes; a ticket
 whose catch-up failed is settled by the drain; a closed number refuses the ticket by name and the plain copy still goes; a CONTROL offer's debt claims on the member's
-return. Two pass before the code, since today's drain is plain, and take their red from a tree with the check left out: a number released here while the member was away
-makes no claim there, and a CONTROL debt whose number closed at the member is still paid.
+return; a number released here while the member was away makes no claim there. These six are red before the code (`6bfd0323`), the last because a ticket's catch-up makes that
+claim today: so catch-up, too, asks whether the number was released here, and refuses the ticket's replica by name. The seventh, a CONTROL debt whose number closed at the
+member is still paid, passes before the code, since today's drain is plain, and takes its red from a tree with the check left out.
 
 **To settle with step 6:** a holder that still has claims of an author R17 dropped: no entry must not read as "never closed" for ever.
 Its red test is named now, by the coordinator's order: `LedgerPutClaims.ADroppedAuthorsPutClaimsStillGo`.
