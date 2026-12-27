@@ -6,19 +6,18 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 16:45Z. Nothing of Dagda's runs on a build host and no claim is held. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 17:10Z. Nothing of Dagda's runs on a build host and no claim is held. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
-never GitHub. No Dagda clone on the forge's host, and no further push there, until Ilmarinen says its index build has ended. Kept on the old history on purpose: `build/wt-bounded` (detached, an unresolved conflict of
-8 files), `build/wt-050`, `build/wt-070`, two worktrees of another session, `refs/backup`. `build/wt-heal085` keeps its uncommitted test edit. Left: my old clones on the build hosts deleted; the forge's
+never GitHub. Ilmarinen's index build has ended: ordinary pushes go to both remotes again, and the forge may be cloned, one clone at a time. Kept on the old history on purpose: `build/wt-bounded` (detached, an unresolved
+conflict of 8 files), `build/wt-050`, `build/wt-070`, two worktrees of another session, `refs/backup`. `build/wt-heal085` keeps its uncommitted test edit. Left: my old clones on the build hosts deleted; the forge's
 `github-pull/1` and `/2`, on old history, are with the coordinator.
 
-**First: stage 1's five green failures.** The reds came out as designed (red1 9 of 66, red2 14 of 14, red3 1 of 15 beside the three below), but `named` failed 3 of 15 and `green` 5 of 346 (4 skipped). What is known:
-- `StoreStoragePool.ABackendThatCannotRenewAnObjectIsNotCountedForIt`, `ARenewalNamesWhatNoBackendMadeYoung`, `ARenewalGoesToTheNextBackendThatHoldsTheObject`: `online_backends()` is a count `refresh()` stores, so a
-  disk just taken offline is still counted, though the header says "online now". Read in the code, not yet forced alone. The third also gets a non-empty answer from `renew` (line 223) where the second disk holds the object: cause not known.
-- `HeadsExchange.AHeadWhoseControlCannotBeMadeYoungIsNotTaken`: its 300 KiB CONTROL object is packed on the reader (line 1226), so the case shows nothing: the test's assumption about the packing size, to check.
-- `HeadsDeclaration.AMergeKeepsWhatEitherSideDeclared`: the refusal does not name "declared" (line 251). In no expected list; cause not known.
-Then mend, rerun `named` and `green` on build-host-4, and start `runclosed.sh` there (it needs only `stage1.exit`, which exists).
+**First: stage 1's five green failures, causes found and mended on feature/space-references ("Count a disk offline the moment it goes, and mend three tests"); not compiled.** The reds came out as designed; `named` failed 3 of 15, `green` 5 of 346.
+- A real fault, two pool cases and part of the third: `online_backends()` was a count `refresh()` stored, so a disk just taken offline was still counted. It now moves with the disk, under the disk's lock.
+- Test faults, expectations kept: the third pool case copied a file by hand, which no ledger knows; the CONTROL case's 300 KiB object is under the 1 MiB packing size; the merge-declaration case asked a read for the refusal, and
+  a read whose merge fails serves its own head by design, so it asks `Exchange::repair_once`. That last fault recurs in every queued tree on build-host-3 that runs `HeadsDeclaration.*` (run7b's `mended7b` among them) unless its tar is mended.
+Next: `named` and `green` again on build-host-4, then `runclosed.sh` there, then stage 1's report to LDC.
 
 **The class placement run has ended** (counts in `COMPLETED.md`); three of its 1043 suite cases failed. `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is a known red. Two are to be looked at:
 `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s; an object dropped stays on `a`; likely the same fault, not shown) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
