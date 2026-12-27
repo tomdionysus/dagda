@@ -9,6 +9,10 @@ shipped and the gate counts.
 One atomic push, 16:34:48Z to 16:35:01Z, each ref leased on the forge's own value, on the maintainer's yes for this push: 188 forced (175 branches, 13 tags), 19 already equal, none new, none deleted. Read back: every ref as sent, and
 all 226 GitHub entries (peeled tags counted) equal. No target reaches a commit from before the rewrite; every value replaced is in the backup. The mirror's pack went from 56.6 MB to 9.68 MiB.
 
+## Collection rule, step 7: the tree's CONTROL references (run7a, 2026-12-27, build-host-3)
+
+Red 3 of 3 failed, as designed. Green: 726 ran, 658 passed, 0 failed, 68 skipped for want of Macha's fixtures, which the script did not name (a run fault). The skipped families run again on the same binary with them named: 126 of 126 passed, none skipped.
+
 ## Collection rule, stage 2: the ledger's named claims and their migration (2026-12-27, build-host-4)
 
 feature/space-references, `runled.sh`. Ledger: red 14 of 14 failed (`d45d86d1`), green 14 of 14 passed. Migration: red 6 of 6 failed (`ef1bc7cd`), green 6 of 6 passed (`d88a2680`). Ledger and migration suites: 444 passed, 22 skipped, 1 disabled, 1 failed
