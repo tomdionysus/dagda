@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "dagda/context.h"
+#include "dagda/contract/claim_store.h"
 #include "dagda/heads/control_node_store.h"
 #include "dagda/heads/exchange.h"
 #include "dagda/heads/messages.h"
@@ -1608,6 +1609,25 @@ TEST(NodeDeclaredSpaces, SoonerWhatWasPutAgainOnOneMemberStaysOnBoth) {
   EXPECT_FALSE(at.b.control().has(left)) << "the window never passed, so nothing is tested";
   EXPECT_TRUE(at.a.control().has(again)) << "gone inside the grace of its last put";
   EXPECT_TRUE(at.b.control().has(again)) << "the put was made on the other member";
+}
+
+// A put under an open hold on one member: its claim names the space, and the other's copy waits for it too.
+TEST(NodeDeclaredSpaces, SoonerAClaimThatNamesItsSpaceOnOneMemberKeepsItOnBoth) {
+  SoonerPair at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  const auto claimed = at.replaced("k", 98);
+  const auto left = at.replaced("l", 99);
+  const contract::PutClaim put_claim{at.space, test::author(9), 1};
+  ASSERT_TRUE(at.b.claims().retain_named(RetentionClass::control, {{put_claim.claim(), {claimed}}}).empty());
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  EXPECT_FALSE(at.a.control().has(left)) << "the window never passed, so nothing is tested";
+  EXPECT_TRUE(at.a.control().has(claimed)) << "gone under another member's open put";
+  EXPECT_TRUE(at.b.control().has(claimed));
+  const contract::SpaceMark closed{at.space, {}, {{put_claim.author, put_claim.number}}};
+  ASSERT_EQ(at.b.claims().release_named(RetentionClass::control, {claimed}, closed), 1u);
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  EXPECT_FALSE(at.a.control().has(claimed));
+  EXPECT_FALSE(at.b.control().has(claimed));
 }
 
 // Forced test 11: replaced before the declaration, it waits the window from the declaring commit.
