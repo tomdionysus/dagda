@@ -6,8 +6,8 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 13:10Z. Detail and rulings: "Decisions", and "Working notes" below. On build-host-3: the two mended tests (`/root/dagda-mends/runmends.sh`, ends in `mends.exit`, one core), then the class placement run
-(`runplace.sh`, ends in `runplace.exit`), waiting in line. Its first start ended at the build: the first red tree was cut before `d17e0a6b` ("Name a node id's bytes"); its test file is brought up to that, no other tree lacks it.
+State at 2026-12-27, 13:20Z. Detail and rulings: "Decisions", and "Working notes" below. On build-host-3: the two mended tests (`/root/dagda-mends/runmends.sh`, ends in `mends.exit`, one core), then the class placement run
+(`runplace.sh`, ends in `runplace.exit`, two cores), both running.
 **The history is rewritten here too** (`COMPLETED.md`). Never push a ref from before it. Kept on the old history on purpose: `build/wt-bounded` (detached, an unresolved conflict of 8 files; its branch has moved),
 `build/wt-050`, `build/wt-070`, two worktrees of another session, `refs/backup`. `build/wt-heal085` keeps its uncommitted test edit. **Nothing goes to the forge** until the coordinator says so, and that forced push
 needs a yes of its own. Left: clones on the build hosts deleted.
@@ -20,12 +20,14 @@ needs a yes of its own. Left: clones on the build hosts deleted.
   (added in `11383ca2`, running): red with the test on `d101892ae`, green on feature/bounded-calls.
 
 **In hand: stage 1 of the collection rule, the renewals, on feature/space-references (B1, B2 and A1 are written: seam `72410119c`, red tests `dabad5884`, code `8d0c4fac4`; nothing compiled).** The code is read; the design, with its
-places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-collection-rule.md`. Next: A2 and A3 (same file, the last two sections). The first half of their seam is `fa278d90d`: `LocalStore::renew`, `StoragePool::renew`,
-`TreeShape::changes` and two `ClaimBarrier` virtuals, declared, renewing nothing yet. Still to declare: the two renewals of `DistributedStore` with
-`StoreClaimBarrier`'s overrides, the flag of `hold_beyond_own`, and the tests' ports (a store-files option in `ClusterNodeOptions`, a wall and node b in `AuthorAlone`).
+places in the code, is "Stage 1, as designed" at the end of `TODO/2026-12-27-collection-rule.md`. Next: A2 and A3 (same file, the last two sections).
+Their seam is whole at `de4c2327` (first half `fa278d90d`): every new call is declared and renews nothing yet; `ClusterNodeOptions::store_files` and `AuthorAlone`'s wall and files let a case refuse a node's files.
 Then one commit of red tests, then the code, then the script of stage 1's red and green runs.
+**A fault found on reading, in step 7's declaration:** `TreeShape`'s `first_unsaid` gave a leaf record to the shape reader from its key, so the key was read as the value: a declaration would be refused, or
+name the wrong key. Mended in `53f51fd9` (feature/space-references), not compiled. `HeadsDeclaration.*` forces it. **run7b's green step on its present tar is this fault's red and must fail; it then needs a second
+step with the mended `tree.cpp`, and every later tar (run7c to run7g, run5cd where it holds that function) needs the same line.**
 LDC is told of B2 and of the loose renewal's durability with stage 1's report.
-**Then, in order:** runplace (class placement 5 (e), written, not compiled), run7a to run7g, run5cd. run7h is not run.
+**Then, in order:** run7a to run7g, run5cd. run7h is not run.
 **The push of 02:26Z is done** (Decisions). Commits of this branch since `226e55ad9` are local, and go out on the rewritten history by ordinary pushes. Six branches never go to GitHub.
 Dannan's `no_space_named` is on its develop, `13fc7162`, last of cluster::Reason.
 
