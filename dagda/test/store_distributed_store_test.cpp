@@ -18,6 +18,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <boost/asio/io_context.hpp>
 #include <chrono>
@@ -2477,6 +2478,97 @@ TEST(StoreDistributedStore, RetainDataHereClaimsWhatIsHeldAndReturnsTheRest) {
   EXPECT_TRUE(node.claims().retained(contract::RetentionClass::data, object_id(held)));
   EXPECT_FALSE(node.claims().retained(contract::RetentionClass::data, object_id(marked)));
   EXPECT_FALSE(node.claims().retained(contract::RetentionClass::data, object_id(absent)));
+}
+
+// A claim on what is held here is a use of it: a key written again with the same object names bytes that
+// may be past the grace, and the claim alone keeps nothing young. One that cannot be made young is not
+// held here, and is not claimed.
+TEST(StoreDistributedStore, AClaimHereMakesWhatItClaimsYoung) {
+  dannan::test::SteppedWall wall{test::TestPorts{}.wall().unix_ms()};
+  test::InterposedLocalStoreFiles files;
+  auto with = options(1);
+  with.wall = &wall;
+  with.store_files = &files;
+  Cluster cluster;
+  auto& node = cluster.add("node", with);
+  cluster.start_all();
+  const auto renewed = pattern(300 * 1024, 78);
+  const auto stuck = pattern(300 * 1024, 79);
+  for (const auto& bytes : {renewed, stuck}) ASSERT_TRUE(node.data().put(object_id(bytes), bytes));
+  wall.advance(2h);
+  ASSERT_TRUE(node.data().older_than(object_id(renewed), 1h));
+  const contract::RetentionDot dot{node.id(), 3};
+  EXPECT_TRUE(node.store().retain_data_here({object_id(renewed)}, dot).empty());
+  EXPECT_FALSE(node.data().older_than(object_id(renewed), 1h));
+  EXPECT_TRUE(node.claims().retained(contract::RetentionClass::data, object_id(renewed)));
+
+  files.refuse_times(true);
+  EXPECT_EQ(node.store().retain_data_here({object_id(stuck)}, dot), std::vector<ObjectId>{object_id(stuck)});
+  EXPECT_FALSE(node.claims().retained(contract::RetentionClass::data, object_id(stuck)));
+}
+
+// The same at a peer asked for its claim, for both classes. A holder that cannot renew says the object
+// is not there, so its bytes are sent again and no evidence counts it.
+TEST(StoreDistributedStore, APeersClaimMakesWhatItClaimsYoungOrIsRefused) {
+  dannan::test::SteppedWall wall{test::TestPorts{}.wall().unix_ms()};
+  test::InterposedLocalStoreFiles files;
+  auto with = options(2, 2);
+  with.wall = &wall;
+  Cluster cluster;
+  auto& a = cluster.add("a", with);
+  with.store_files = &files;
+  auto& b = cluster.add("b", with);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(300 * 1024, 80);
+  const auto control = pattern(300 * 1024, 81);
+  const auto stuck = pattern(300 * 1024, 82);
+  ASSERT_TRUE(b.data().put(object_id(data), data));
+  ASSERT_TRUE(b.data().put(object_id(stuck), stuck));
+  ASSERT_TRUE(b.control().put(object_id(control), control));
+  wall.advance(2h);
+  EXPECT_TRUE(claimed(ask_claim(a, b, contract::RetentionClass::data, object_id(data))));
+  EXPECT_FALSE(b.data().older_than(object_id(data), 1h));
+  EXPECT_TRUE(claimed(ask_claim(a, b, contract::RetentionClass::control, object_id(control))));
+  EXPECT_FALSE(b.control().older_than(object_id(control), 1h));
+
+  files.refuse_times(true);
+  const auto outcome = ask_claim(a, b, contract::RetentionClass::data, object_id(stuck));
+  EXPECT_FALSE(claimed(outcome));
+  ASSERT_TRUE(outcome.reply.has_value());
+  const auto refusal = dannan::net::refusal_of(*outcome.reply);
+  ASSERT_TRUE(refusal.has_value());
+  EXPECT_EQ(refusal->status, 409);
+  EXPECT_FALSE(b.claims().retained(contract::RetentionClass::data, object_id(stuck)));
+}
+
+// A member renews what a head names before it is counted for it, and claims nothing by that. One a
+// delete has marked is going, so it is not here.
+TEST(StoreDistributedStore, ARenewalHereAnswersWhatIsNotHereAndClaimsNothing) {
+  dannan::test::SteppedWall wall{test::TestPorts{}.wall().unix_ms()};
+  auto with = options(1);
+  with.wall = &wall;
+  Cluster cluster;
+  auto& node = cluster.add("node", with);
+  cluster.start_all();
+  const auto held = pattern(4096, 83);
+  const auto marked = pattern(4096, 84);
+  const auto absent = pattern(4096, 85);
+  for (const auto& bytes : {held, marked}) {
+    ASSERT_TRUE(node.data().put(object_id(bytes), bytes));
+    ASSERT_TRUE(node.control().put(object_id(bytes), bytes));
+  }
+  wall.advance(2h);
+  std::vector<ObjectId> expected{object_id(absent), object_id(marked)};
+  std::sort(expected.begin(), expected.end());
+  const std::vector<ObjectId> asked{object_id(held), object_id(absent), object_id(marked), object_id(absent)};
+  const auto deletion = node.data().claim_locks().deletion(object_id(marked), [] { return false; });
+  EXPECT_EQ(node.store().renew_data_here(asked), expected);
+  EXPECT_EQ(node.store().renew_control_here(asked), expected);
+  EXPECT_FALSE(node.data().older_than(object_id(held), 1h));
+  EXPECT_FALSE(node.control().older_than(object_id(held), 1h));
+  EXPECT_FALSE(node.claims().retained(contract::RetentionClass::data, object_id(held)));
+  EXPECT_FALSE(node.claims().retained(contract::RetentionClass::control, object_id(held)));
 }
 
 // What this node can reach changed: a peer gone, or a disk.

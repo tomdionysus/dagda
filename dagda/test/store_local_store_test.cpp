@@ -1278,6 +1278,78 @@ TEST(StoreLocalStore, ATouchSaysWhetherTheObjectIsHereAndYoung) {
   }
 }
 
+// A batch renewed is a batch young, packed and loose alike, and its answer names what is not here,
+// sorted, each once. What it was not asked about keeps its age.
+TEST(StoreLocalStore, ABatchRenewedIsYoungAndNamesWhatIsNotHere) {
+  StoreBed bed;
+  auto store = bed.open(bed.dir.path() / "store", packed_options(64ULL * 1024 * 1024, 1024 * 1024));
+  const auto small = pattern(10 * 1024, 21);
+  const auto large = pattern(300 * 1024, 22);
+  const auto other = pattern(10 * 1024, 23);
+  for (const auto& data : {small, large, other}) ASSERT_TRUE(store->put(object_id(data), data));
+  ASSERT_TRUE(store->is_packed(object_id(small)));
+  ASSERT_FALSE(store->is_packed(object_id(large)));
+  std::vector<ObjectId> absent{object_id(pattern(4096, 24)), object_id(pattern(4096, 25))};
+  std::sort(absent.begin(), absent.end());
+  bed.wall.advance(2h);
+  const std::vector<ObjectId> asked{absent[1], object_id(small), absent[0], object_id(large), absent[1], object_id(small)};
+  EXPECT_EQ(store->renew(asked), absent);
+  EXPECT_FALSE(store->older_than(object_id(small), 1h));
+  EXPECT_FALSE(store->older_than(object_id(large), 1h));
+  EXPECT_TRUE(store->older_than(object_id(other), 1h));
+  EXPECT_FALSE(store->has(absent[0]));
+  EXPECT_TRUE(store->renew({}).empty());
+}
+
+// One here that cannot be made young is no answer at all: the caller must not take it for held.
+TEST(StoreLocalStore, ABatchWithAnObjectThatCannotBeRenewedThrows) {
+  StoreBed bed;
+  InterposedLocalStoreFiles files;
+  auto store = bed.open(bed.dir.path() / "store", packed_options(64ULL * 1024 * 1024, 1024 * 1024), LocalStoreMode::authoritative, {}, files);
+  const auto small = pattern(10 * 1024, 26);
+  const auto large = pattern(300 * 1024, 27);
+  for (const auto& data : {small, large}) ASSERT_TRUE(store->put(object_id(data), data));
+  bed.wall.advance(2h);
+  files.refuse_times(true);
+  EXPECT_THROW((void)store->renew(std::vector<ObjectId>{object_id(large)}), std::runtime_error);
+  EXPECT_TRUE(store->older_than(object_id(large), 1h));
+  files.refuse_times(false);
+  files.before([](InterposedLocalStoreFiles::Op op, const std::filesystem::path&) {
+    if (op == InterposedLocalStoreFiles::Op::append) throw std::runtime_error("injected append failure");
+  });
+  EXPECT_THROW((void)store->renew(std::vector<ObjectId>{object_id(small)}), std::runtime_error);
+  EXPECT_TRUE(store->older_than(object_id(small), 1h));
+  files.before({});
+  EXPECT_TRUE(store->renew(std::vector<ObjectId>{object_id(small), object_id(large)}).empty());
+  for (const auto& data : {small, large}) EXPECT_FALSE(store->older_than(object_id(data), 1h));
+}
+
+// The renewal is durable when it answers, and the whole batch waits for the device once: a commit may
+// name thousands.
+TEST(StoreLocalStore, ABatchRenewedIsDurableAfterOneBarrier) {
+  StoreBed bed;
+  const auto root = bed.dir.path() / "store";
+  const auto options = packed_options(64ULL * 1024 * 1024, 1024 * 1024);
+  std::vector<ObjectId> ids;
+  {
+    const auto domain = bed.domain(root, 0ms);
+    auto store = bed.open(root, options, LocalStoreMode::authoritative, domain);
+    for (uint64_t n = 0; n < 32; ++n) {
+      const auto data = test::numbered(n);
+      ids.push_back(object_id(data));
+      ASSERT_TRUE(store->put(ids.back(), data));
+      ASSERT_TRUE(store->is_packed(ids.back()));
+    }
+    ASSERT_TRUE(wait_until([&] { return store->scan_complete(); }));
+    bed.wall.advance(2h);
+    const auto before = domain->physical_barriers();
+    EXPECT_TRUE(store->renew(ids).empty());
+    EXPECT_EQ(domain->physical_barriers(), before + 1);
+  }
+  auto store = bed.open(root, options);
+  for (const auto& id : ids) EXPECT_FALSE(store->older_than(id, 1h));
+}
+
 // A loose copy verified once is not read again for a touch: the next put of it still goes by the
 // stamp the touch left.
 TEST(StoreLocalStore, ATouchLeavesALooseCopyVerified) {

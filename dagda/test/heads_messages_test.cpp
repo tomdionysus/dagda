@@ -53,6 +53,7 @@
 #include "dannan/identity/crypto.h"
 #include "dannan/net/routes.h"
 #include "dannan/test/fixtures/gate.h"
+#include "dannan/test/fixtures/stepped_time.h"
 
 namespace dagda::heads {
 namespace {
@@ -1032,9 +1033,9 @@ class AuthorAlone {
     _refuses = std::move(refuses);
   }
 
-  bool writes(Space& space, const std::string& key) {
+  bool writes(Space& space, const std::string& key, const test::NeutralItem& item = test::make_group(1)) {
     try {
-      (void)space.mutate_delta(test::neutral_mutation([&](test::NeutralEditing& editing) { editing.delta.upsert_keys[key] = test::make_group(1); }));
+      (void)space.mutate_delta(test::neutral_mutation([&](test::NeutralEditing& editing) { editing.delta.upsert_keys[key] = item; }));
       return true;
     } catch (const std::exception& error) {
       refused = error.what();
@@ -1140,6 +1141,110 @@ TEST(HeadsExchange, AHeadLeftForItsTreeIsTakenOnceTheTreeCanBeHad) {
       },
       10s));
   EXPECT_TRUE(nodes.b().hold_introduced(head.hash));
+}
+
+// A member counted for a head answers for all its changed keys hold, and what they hold may have stood
+// here unread past the grace: a key written again names the same objects, and beneath its record the
+// same nodes. Its yes makes each young first, and so does a read that takes the head.
+TEST(HeadsExchange, AHeadTakenMakesWhatItsChangedKeysHoldYoungHere) {
+  for (const bool offered : {true, false}) {
+    SCOPED_TRACE(offered ? "offered" : "read");
+    dannan::test::SteppedWall wall{test::TestPorts{}.wall().unix_ms()};
+    AuthorAlone nodes(&wall);
+    ASSERT_NO_FATAL_FAILURE(nodes.start());
+    const auto data = test::pattern(4096, 31);
+    const auto control = test::pattern(4096, 32);
+    for (auto* node : {&nodes.author(), &nodes.reader()}) {
+      ASSERT_TRUE(node->data().put(store::object_id(data), data));
+      ASSERT_TRUE(node->control().put(store::object_id(control), control));
+    }
+    // Enough references for a child sequence, over the two objects.
+    auto item = test::make_item(1, 600);
+    for (size_t i = 0; i < item.refs.size(); ++i) {
+      item.refs[i].control = i % 2 == 1;
+      item.refs[i].id = store::object_id(item.refs[i].control ? control : data);
+    }
+    MemoryTreeNodeStore alone;
+    const auto tree = test::neutral_tree();
+    const auto lone = tree.build({{"k1500", item}}, alone);
+    std::vector<ObjectId> beneath;
+    tree.collect_nodes(lone, alone, beneath);
+    std::erase(beneath, lone);
+    ASSERT_FALSE(beneath.empty());
+
+    ASSERT_TRUE(nodes.writes(nodes.a(), "k1500", item)) << nodes.refused;
+    const auto first = nodes.a().replica().committed();
+    ASSERT_TRUE(nodes.read_until_heard(first.hash));
+    ASSERT_TRUE(wait_until(
+        [&] {
+          nodes.read();
+          return nodes.b().replica().committed().hash == first.hash;
+        },
+        10s));
+
+    // Written again with the same objects; b hears of it and cannot take it yet.
+    nodes.refuse([](const ObjectId&) { return true; });
+    ASSERT_TRUE(nodes.writes(nodes.a(), "k1500", item)) << nodes.refused;
+    const auto head = nodes.a().replica().committed();
+    ASSERT_NE(head.hash, first.hash);
+    ASSERT_TRUE(nodes.read_until_heard(head.hash));
+    ASSERT_EQ(nodes.b().replica().committed().hash, first.hash);
+    wall.advance(2h);
+    auto& b = nodes.reader();
+    ASSERT_TRUE(b.data().older_than(store::object_id(data), 1h));
+    ASSERT_TRUE(b.control().older_than(store::object_id(control), 1h));
+    for (const auto& id : beneath) ASSERT_TRUE(b.control().older_than(id, 1h)) << "b does not hold the key's own nodes, so this case shows nothing";
+
+    nodes.refuse({});
+    if (offered) {
+      ASSERT_EQ(nodes.offer(head.hash), std::optional<bool>(true));
+    } else {
+      ASSERT_TRUE(wait_until(
+          [&] {
+            nodes.read();
+            return nodes.b().replica().committed().hash == head.hash;
+          },
+          10s));
+    }
+    EXPECT_FALSE(b.data().older_than(store::object_id(data), 1h));
+    EXPECT_FALSE(b.control().older_than(store::object_id(control), 1h));
+    for (const auto& id : beneath) EXPECT_FALSE(b.control().older_than(id, 1h));
+  }
+}
+
+// One that cannot make young what the head names says no: a yes would count it as a holder of what its
+// own collector may take. Once it can, it says yes.
+TEST(HeadsExchange, AHeadWhoseControlCannotBeMadeYoungIsNotTaken) {
+  dannan::test::SteppedWall wall{test::TestPorts{}.wall().unix_ms()};
+  test::InterposedLocalStoreFiles files;
+  AuthorAlone nodes(&wall, &files);
+  ASSERT_NO_FATAL_FAILURE(nodes.start());
+  // Past the packing size, so its age is its file's time and a tree node's is not.
+  const auto control = test::pattern(300 * 1024, 33);
+  const auto id = store::object_id(control);
+  for (auto* node : {&nodes.author(), &nodes.reader()}) ASSERT_TRUE(node->control().put(id, control));
+  ASSERT_FALSE(nodes.reader().control().is_packed(id));
+  auto item = test::make_item(1, 1);
+  item.refs.front().control = true;
+  item.refs.front().id = id;
+
+  const auto before = nodes.b().replica().committed();
+  nodes.refuse([](const ObjectId&) { return true; });
+  ASSERT_TRUE(nodes.writes(nodes.a(), "k1500", item)) << nodes.refused;
+  const auto head = nodes.a().replica().committed();
+  ASSERT_TRUE(nodes.read_until_heard(head.hash));
+  ASSERT_EQ(nodes.b().replica().committed().hash, before.hash);
+  wall.advance(2h);
+  nodes.refuse({});
+
+  files.refuse_times(true);
+  EXPECT_EQ(nodes.offer(head.hash), std::optional<bool>(false));
+  EXPECT_EQ(nodes.b().replica().committed().hash, before.hash);
+  EXPECT_TRUE(nodes.reader().control().older_than(id, 1h));
+
+  files.refuse_times(false);
+  EXPECT_EQ(nodes.offer(head.hash), std::optional<bool>(true));
+  EXPECT_FALSE(nodes.reader().control().older_than(id, 1h));
 }
 
 // Two commits missed, and the node not to be had is of the first: the last one's own nodes are all

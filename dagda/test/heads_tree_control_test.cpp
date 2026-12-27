@@ -292,6 +292,30 @@ TEST(HeadsTreeControl, TheCensusCountsNamedControlAndLetsItGo) {
   }
 }
 
+// What a tree brings beside the one before it: the DATA and the CONTROL its new values name, wherever
+// each keeps the record that says so, and nothing of the values gone or standing.
+TEST(HeadsTreeControl, TheChangesNameWhatTheNewValuesHoldInEveryPlace) {
+  const NamingValues values;
+  const NamingTree tree(values, naming_form());
+  for (const auto kept : every_place) {
+    SCOPED_TRACE(static_cast<int>(kept));
+    MemoryTreeNodeStore store;
+    const auto before = tree.build({{"goes", naming(kept, 1)}, {"stands", naming(kept, 2)}}, store);
+    const auto after = tree.update(before, store, {{"goes", std::nullopt}, {"new", naming(kept, 3)}, {"newer", naming(kept, 4)}});
+    const auto changes = tree.changes(before, after, store);
+    std::set<ObjectId> data, control;
+    for (const uint64_t seed : {uint64_t{3}, uint64_t{4}})
+      for (const auto& name : naming(kept, seed).names) (name.control ? control : data).insert(name.id);
+    EXPECT_EQ(changes.data, std::vector<ObjectId>(data.begin(), data.end()));
+    EXPECT_EQ(changes.control, std::vector<ObjectId>(control.begin(), control.end()));
+    std::vector<ObjectId> nodes;
+    tree.collect_changes(before, after, store, nodes);
+    std::sort(nodes.begin(), nodes.end());
+    nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
+    EXPECT_EQ(changes.nodes, nodes);
+  }
+}
+
 // What a write says of itself, or nothing where it was taken.
 template <class Write>
 std::string refusal_of(const Write& write) {

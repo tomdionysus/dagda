@@ -18,6 +18,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -792,6 +793,128 @@ TEST(HeadsTree, ADiffIsTheKeysThatDifferAndReadsOnlyTheirLeaves) {
   const auto stats = tree.stats(root_before, store);
   EXPECT_GT(stats.leaves, 100u);
   EXPECT_LT(reads, stats.leaves / 2);
+}
+
+// A store that keeps what it was asked for, and withholds what a case names.
+class WatchedStore final : public TreeNodeStore {
+ public:
+  ObjectId put(std::span<const uint8_t> node) override { return _nodes.put(node); }
+  std::optional<Bytes> get(const ObjectId& id) const override {
+    _asked.insert(id);
+    return _withheld.contains(id) ? std::nullopt : _nodes.get(id);
+  }
+  void withhold(const ObjectId& id) { _withheld.insert(id); }
+  void forget_asked() { _asked.clear(); }
+  const std::set<ObjectId>& asked() const { return _asked; }
+
+ private:
+  MemoryTreeNodeStore _nodes;
+  std::set<ObjectId> _withheld;
+  mutable std::set<ObjectId> _asked;
+};
+
+std::vector<ObjectId> sorted_unique(std::vector<ObjectId> ids) {
+  std::sort(ids.begin(), ids.end());
+  ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+  return ids;
+}
+
+std::vector<ObjectId> all_nodes(const NeutralTree& tree, const ObjectId& root, const TreeNodeStore& store) {
+  std::vector<ObjectId> out;
+  tree.collect_nodes(root, store, out);
+  return sorted_unique(std::move(out));
+}
+
+// An item of `refs` references, every other one to CONTROL.
+NeutralItem mixed_item(uint64_t seed, size_t refs) {
+  auto item = make_item(seed, refs);
+  for (size_t i = 1; i < item.refs.size(); i += 2) item.refs[i].control = true;
+  return item;
+}
+
+std::vector<ObjectId> named_by(const std::vector<NeutralItem>& items, bool control) {
+  std::vector<ObjectId> out;
+  for (const auto& item : items)
+    for (const auto& ref : item.refs)
+      if (!ref.gap && ref.control == control) out.push_back(ref.id);
+  return sorted_unique(std::move(out));
+}
+
+// A key written again with the same objects changes its record and nothing beneath it. Whoever is
+// counted for the new tree still answers for all the record names, so all of it is said, though the
+// tree before names the same.
+TEST(HeadsTree, AKeyWrittenAgainBringsAllItsRecordNames) {
+  const auto tree = neutral_tree();
+  for (const size_t refs : {size_t{4}, size_t{600}}) {
+    SCOPED_TRACE(refs);
+    MemoryTreeNodeStore store;
+    const auto item = mixed_item(3, refs);
+    auto again = item;
+    again.stamp += 1;
+    const auto before = tree.build({{"k", item}}, store);
+    const auto after = tree.update(before, store, {{"k", again}});
+    ASSERT_NE(before, after);
+    const auto changes = tree.changes(before, after, store);
+    EXPECT_EQ(changes.nodes, all_nodes(tree, after, store));
+    EXPECT_EQ(changes.data, named_by({item}, false));
+    EXPECT_EQ(changes.control, named_by({item}, true));
+    EXPECT_EQ(tree.changes(after, after, store), TreeChanges{});
+  }
+}
+
+// Only the records that differ: one standing as it was in a leaf that changed brings nothing, and what
+// a replaced record held is not read.
+TEST(HeadsTree, TheChangesAreOfTheRecordsThatDiffer) {
+  const auto tree = neutral_tree();
+  WatchedStore store;
+  auto entries = shaped_entries(60, 20);
+  const std::string key = "a/all/group 31/part 2/replaced";
+  const auto old = mixed_item(9001, 600);
+  entries[key] = old;
+  const auto before = tree.build(entries, store);
+  const auto now = mixed_item(9002, 600);
+  const auto added = mixed_item(9003, 4);
+  const auto after = tree.update(before, store, {{key, now}, {"a/all/group 7/part 1/added", added}, {"a/all/group 9/part 1/item 4", std::nullopt}});
+
+  std::vector<ObjectId> brought;
+  tree.collect_changes(before, after, store, brought);
+  brought = sorted_unique(std::move(brought));
+  MemoryTreeNodeStore alone;
+  const auto superseded = all_nodes(tree, tree.build({{key, old}}, alone), alone);
+  ASSERT_GT(superseded.size(), 1u);
+
+  store.forget_asked();
+  const auto changes = tree.changes(before, after, store);
+  EXPECT_EQ(changes.nodes, brought);
+  EXPECT_EQ(changes.data, named_by({now, added}, false));
+  EXPECT_EQ(changes.control, named_by({now, added}, true));
+  for (const auto& id : superseded) EXPECT_FALSE(store.asked().contains(id));
+}
+
+// Where the tree before cannot be read, more is said and never less; with none before, everything is.
+TEST(HeadsTree, AnUnreadableTreeBeforeMakesEveryRecordOfAChangedLeafDiffer) {
+  const auto tree = neutral_tree();
+  WatchedStore store;
+  const auto standing = mixed_item(5, 600);
+  const auto changed = mixed_item(6, 4);
+  const auto before = tree.build({{"k", mixed_item(4, 4)}, {"stands", standing}}, store);
+  const auto after = tree.update(before, store, {{"k", changed}});
+  EXPECT_EQ(tree.changes(before, after, store).data, named_by({changed}, false));
+
+  store.withhold(before);
+  for (const auto& from : {std::optional<ObjectId>(before), std::optional<ObjectId>()}) {
+    SCOPED_TRACE(from ? "not to be read" : "none");
+    const auto changes = tree.changes(from, after, store);
+    EXPECT_EQ(changes.nodes, all_nodes(tree, after, store));
+    EXPECT_EQ(changes.data, named_by({standing, changed}, false));
+    EXPECT_EQ(changes.control, named_by({standing, changed}, true));
+  }
+  // A stop is not taken for a tree that cannot be read.
+  const TreePause stopping = [] { throw contract::MaintenanceStopping(); };
+  EXPECT_THROW((void)tree.changes(before, after, store, stopping), contract::MaintenanceStopping);
+  // The tree after must be read whole.
+  store.withhold(after);
+  EXPECT_THROW((void)tree.changes(before, after, store), DecodeError);
 }
 
 // Macha: test_distant_changes_read_no_leaf_between_them (NT:1477).
