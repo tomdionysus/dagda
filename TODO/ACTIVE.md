@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 00:55Z. `runbound.sh` is building on build node C (claimed until 03:25Z); class placement (5 (e)) has all its tests and code written, none compiled. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-27, 01:00Z. `runbound.sh` is building on build node C (claimed until 03:25Z); class placement (5 (e)) has all its tests and code written, none compiled; its `runplace.sh` and five trees are on build node C (the script's checksum matches), to run after runbound. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -63,6 +63,10 @@ the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts
   `Control::put` and `Tickets::wait`'s blocking form wait on no peer past the caller's time. `runbound.sh` now has the step `redadmit` (2 ran, 2 failed expected) before the green. Told to LDC.
 
 Owed there: the runs, which confirm the asynchronous write and read too.
+**The header's fifth revision, written** (feature/cluster-contract `876644efc`, local; syntax check passes on build node C, warnings as errors): a put
+names its space by the writer's hold (`ClassedWrite::hold`), or says `grace_only`, which `SpreadEvidence` echoes; neither is refused `no_space_named`, both throws.
+The writes and CONTROL puts of context.h take the same two at version 10: said in the header's comment, their forms not declared yet. `no_space_named` is to go on Dannan's
+list of reasons. Declaration only; no collection code.
 **The header's fourth revision, written** (feature/cluster-contract `f1b33f706`, carried to feature/bounded-calls; its syntax check passes on build node C, warnings as errors; local; the changed calls and the eight host answers sent to LDC at about 23:35Z).
 Still owed: one syntax-only compile on a claimed Pi (g++ -std=c++20 -Wall); `ClassedObjects` and its tests are moved to the one deadline on feature/bounded-calls (red `4c5791da3`, the header's two commits brought over as
 `bf01a29e6` and `b452c4785`, code `777fe8e94`; `runbound.sh`'s step `redclassed`, 1 ran and 1 failed expected), not compiled;
@@ -1837,6 +1841,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+- **A put names its space by the hold (2026-12-27, Dagda's, under LDC's ruling that a put naming no space is refused).** `heads::OperationHold` is already one space's,
+  is taken before the put and goes to the commit, so a second handle for each object, and a space id that could disagree with the hold, are not needed. One hold serves every put of a commit.
 
 - **The collection rule's draft 2 is accepted by the coordinator (2026-12-27, about 00:33Z); it waits on the maintainer, and no
   code is written until they answer.** A put naming no space is refused, scratch bytes by the named field `grace_only`; a space founded
