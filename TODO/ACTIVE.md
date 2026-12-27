@@ -1,12 +1,25 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-26 (UTC). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-27 (UTC). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 01:00Z. `runbound.sh` is building on build node C (claimed until 03:25Z); class placement (5 (e)) has all its tests and code written, none compiled; its `runplace.sh` and five trees are on build node C (the script's checksum matches), to run after runbound. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-27, 02:30Z. Detail and rulings: "Decisions", and "Working notes" below.
+**Running on a build machine, one wake-up each:** `runbound.sh` (claim "main", until 03:25Z; no result read yet); `runf13.sh` (claim "founding13", until 04:02Z): Dannan `bd474f1c` and our
+`5b7d3de7d` in trees of their own, only the two agreement test files compiled, to `f13.exit`. It proves the lone-genesis case, which stays as written (no `alone` statement). If its healed half
+fails, Dannan takes the reason text at once. Then release that claim, delete the scratch tree, tell the maintainer, Dannan and LDC.
+**In hand: stage 1 of the collection rule, the renewals, on feature/space-references (`130444f82`, clean; nothing of stage 1 written yet).** Found by reading:
+- `LocalStore::touch` and a re-put of a loose object (put_impl) ignore the error of setting the time: B1. The seam is the existing port `LocalStoreFiles` (dagda/store/local_store_files.h):
+  it gets an operation that sets a file's time and says whether it did. The fakes are in store_local_store_test.cpp, store_local_store_presence_test.cpp and store_local_format_test.cpp.
+- **`LocalStore::put_sealed` of an object already held answers true and renews nothing: a gap draft 2 does not list.** `StoragePool::put_sealed` calls it; that one's callers are still to be
+  found. Its own red test is B2. Tell LDC with stage 1's report.
+- `ControlTreeNodeStore::put` returns at a node already held (`_found`) without renewing it: A1. The packed branch of a re-put renews and is right.
+- A2 (a member taking a head walks the difference and renews before it answers) and A3 (a key written again with the same object): the code paths are not read yet.
+**Then, in order:** runplace (class placement 5 (e), written, not compiled), run7a to run7g, run5cd. run7h is not run.
+**The push of 02:26Z is done** (Decisions). Commits of this branch since `83f922528` are local. Six branches never go to GitHub.
+Dannan's `no_space_named` is on its develop, `13fc7162`, last of cluster::Reason.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -24,7 +37,7 @@ The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 
 **The whole suite over the merged base: ended (`run45b.sh`, build node C): 1971 ran, 6 failed; the record is in `COMPLETED.md`.** The tree it ran on holds 5a and 5b but
 NOT 5c and (d), which feature/cluster-merges (`faed18cb9`) does: 29 files differ. So the class work of 5c and (d) has not been through the suite; `run5cd.sh` names its cases.
-Of the six: two stay red, `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...` (waits on Dannan's `feature/lone-genesis-recover`, `e51bb1e8`, not in its develop) and
+Of the six: two stay red, `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...` (Dannan's mend is in its develop, `bd474f1c`; being run against it now) and
 `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` (E (i), now ruled "Two lists agree"; built with test 12, below). Four are mended on feature/cluster-merges, tip `5b7d3de7d` (local):
 the founding act (a fault of ours in the product, `67d6ff139`, red `179a8fa36`), the replaced disk's precondition (`cccc2572a`, LDC accepted), the starvation case's order
 (`179a8fa36`, `5b7d3de7d`), and `Node.OpensAndStops...`, whose list gains "stop space-founding" (`5cc88cade`, a changed expectation: the founding branch added the service, and it
@@ -88,20 +101,9 @@ answers differ on CONTROL is refused by `Tree::encode_record`, naming the key; a
 Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
 **GO, 2026-12-27 (the maintainer through LDC, about 02:05Z): "Use the new design" and "Accept, shown to operator".** The collection rule may be written, in the landing order, every test red first:
 (1) the renewals (A1 to A3, B1); (2) claims that name their space, the holder's question, the put's claim (layout v20); (3) the rule (C, E, F), and in that same change the two-list compare
-of `9bdf17d1f`/`130444f82` and the node-wide stop go. `run7h.sh` tests the replaced rule and is not run. Nothing is compiled before runbound's result. What follows is how it got here.
-**Stopped 2026-12-27, about 00:15Z, and since ruled on: the collection rule was designed again before anything more was written.** The maintainer through LDC, on
-"Two lists agree": "discuss with it before it writes something crap". Nothing more goes on feature/space-references for the rule, test 12's
-collection is not built on `130444f82`, and `run7h.sh` is NOT run, until LDC and Dagda agree the design and the maintainer has it in plain words.
-Owed to LDC, as text: (a) answers to its five points and to its proposal that a write which finds its bytes held freshens them; (b) a design note (each guard and
-the race it closes; which are per object, per space, node-wide; what a write protects; what is asked again at the removal; a restart, a
-founding again, a roster change; one set of guards with continuous collection; forced tests for safety and for liveness, a head moving during every
-pass among them); (c) what changes from `130444f82`. Other work goes on: bounded calls, the header, build node C's runs up to `run7g.sh`.
-Draft 1 of all three is `2026-12-27-collection-rule.md`, sent to LDC 2026-12-27; its review is awaited. It finds that `130444f82` still frees nothing when
-a head moves in every pass, and that an earlier list from before a founding or a roster change counts today.
-Sent after it, 2026-12-27: a claim whose author is not proven a space's own is never released by the collector (clock zero), so the P0 closes only with
-step 6's space in the claim beside this rule; and tombstones reach only a host with its own provider. LDC accepted draft 1's direction with seven points; **draft 2 (the changed parts, in the same note) answers them; LDC accepted it with conditions at about 00:33Z, and the maintainer has ruled for it (Decisions)**. `runbound.sh` is running on build node C since 00:27Z.
-Meanwhile, in hand: 5 (e)'s store part (below, "Then (e) and (f)"); build node C's queue, `runbound.sh` first, the wait is running.
-**Held by that stop: test 12 and the sweep ruling, on feature/space-references. The two-list rule is written: red `9bdf17d1f`, code `130444f82`, neither compiled nor run. Its run is
+of `9bdf17d1f`/`130444f82` and the node-wide stop go. `run7h.sh` tests the replaced rule and is not run. Nothing is compiled before runbound's result.
+The design, draft 1 and draft 2 with the conditions, is `2026-12-27-collection-rule.md`; it replaces the two-list rule, which frees nothing when a head moves in every pass.
+**The replaced two-list rule, on feature/space-references, reworked at stage 3 with test 12. It is written: red `9bdf17d1f`, code `130444f82`, neither compiled nor run. Its run is
 `run7h.sh` on build node C (after `run7g`; its trees are there: red7h, broken7ha to c, green7h), expected 13 of 13 red; broken-a 4, broken-b 3, broken-c 2 failed; green and its suites pass but for the lone-genesis case.
 Test 12 waits for the design.** What the code does today (that branch's lines):
 - `Node::maintenance_loop` (`node.cpp:1725`): after a pass `next_gc` is `interval` on if it has not settled, else `gc_interval` (5 min). "Settled" (`gc_pass_locked`,

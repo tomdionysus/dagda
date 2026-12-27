@@ -231,3 +231,8 @@ The maintainer has ruled for it; it is being written in the landing order.
 4. Every draft 1 test (S1 to S10, L1 to L6) stays beside draft 2's, each red first. Any that a draft 2 test replaces is
    named with its replacement; none is dropped silently.
 5. The landing order and one release are accepted; layout v20 is one way, as already chosen.
+
+## Found while reading for stage 1 (2026-12-27)
+
+B says a put of bytes already held renews them, except where setting a loose object's time fails. **There is a second exception:** `LocalStore::put_sealed` of an object already held answers
+true and renews nothing. It is closed the same way, with its own test, red first: B2, a sealed copy put again renews the one held, and is not confirmed when it cannot.
