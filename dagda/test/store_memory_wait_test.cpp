@@ -192,5 +192,49 @@ TEST(StoreMemoryWait, AReadWaitingForMemoryHoldsNoDataCredit) {
   for (auto& one : reading) EXPECT_NE(one.get().object, nullptr);
 }
 
+// The owed pass reads a copy this node has lost from a peer, as background work. That read has a
+// deadline of its own: with no memory to be had it is given up and tried at the next pass, and the
+// debts behind it are settled meanwhile.
+TEST(StoreMemoryWait, AnOwedCopyWaitingForMemoryDoesNotHoldUpTheDebtsBehindIt) {
+  ClusterNodeOptions options;
+  options.store.replication = 3;
+  options.store.control_call = 1s;
+  options.store.owed_retry = 200ms;
+  options.store.call_no_progress = 60s;
+  Cluster cluster;
+  auto& writer = cluster.add("writer", options);
+  auto& holder = cluster.add("holder", options);
+  auto& member = cluster.add("member", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto member_id = member.id();
+  member.stop();
+  ASSERT_TRUE(cluster.dead_to(writer, member_id));
+
+  // The pass takes its debts in the order of their ids: the lost one first.
+  auto lost = pattern(64 * 1024, 26);
+  auto kept = pattern(64 * 1024, 27);
+  if (object_id(kept) < object_id(lost)) std::swap(lost, kept);
+  WriteOptions write;
+  write.ack_level = Durability::durable;
+  write.deadline = 10s;
+  for (const auto& bytes : {lost, kept}) (void)writer.store().write(object_id(bytes), bytes, write);
+  // The writes' own tickets go with the restart: only the owed records are left.
+  writer.restart();
+  ASSERT_EQ(writer.store().owed_count(), 2u);
+  ASSERT_TRUE(holder.data().has(object_id(lost)));
+  ASSERT_TRUE(writer.data().remove(object_id(lost)));
+
+  auto held = fill(writer, WorkClass::speculative);
+  const auto before = waits(writer, WorkClass::speculative);
+  member.start();
+  ASSERT_TRUE(wait_until([&] { return waits(writer, WorkClass::speculative) > before; }, 30s)) << "the lost copy's read never waited for memory";
+  // The member has the second copy by now, so its debt needs no memory: only the pass's turn.
+  (void)member.data().put(object_id(kept), kept);
+  EXPECT_TRUE(wait_until([&] { return writer.store().owed_count() < 2; }, 20s)) << "one read waiting for memory held up the whole pass";
+  held.clear();
+  EXPECT_TRUE(wait_until([&] { return writer.store().owed_count() == 0; }, 90s));
+}
+
 }  // namespace
 }  // namespace dagda::store
