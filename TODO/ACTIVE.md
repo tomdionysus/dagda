@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 23:47Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-27, 00:20Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -104,8 +104,11 @@ dropped by `pass_complete`, so a place kept over a restart must keep the renewed
 - An inventory that cannot be answered or is incomplete is tried again after `interval`, as now.
 - CONTROL's compaction leaves the end of `control_gc_step` (`collector.cpp:455`) and becomes a piece of its own, one pack a piece, due while the packs have something to give back.
 - Case f: the two cursors and the renewed marks are kept beside the sightings (a new schema of that file; the old one still read), and a round after a start goes on from the place and ends where it came in.
-- Still to read: `LocalStore::Cursor` and `next_object`, `StoragePool::Cursor` and `next_physical`, `LocalStore::compact_packs` (one pack or all), `older_than`, `ledger/holds.h`, where the claims event is raised for a claim released by
-  the host or by the collector, and the automatic-loop tests (`node_maintenance_test.cpp` main 2378 to 2505, `node_local_maintenance_test.cpp:367`).
+- Read since (2026-12-27): `compact_packs` rewrites one pack a call, the one with the most dead bytes, so a piece is one call. `LocalStore::untouched_for(id)` already gives an object's age, so "too young" can carry its
+  due time with no new store call. A walk's place is the last packed id, then a directory iterator over the loose files: the packed place can be kept over a restart as it is; the loose one needs the last directory (xx/yy)
+  kept instead, since an iterator cannot be. `Holds::drop` tells nobody: it gets a callback from its owner, called after its mutex is let go and only when an id's last hold went. The claims event is raised by the spaces' `StoreClaimBarrier`.
+- Still to read: `next_object`'s loose walk, `StoragePool::next_physical`, when the barrier raises the claims event (added, released, or both), and the automatic-loop tests (`node_maintenance_test.cpp` main 2378 to 2505,
+  `node_local_maintenance_test.cpp:367`).
 Earlier shape, which the above fills in: each sweep's step reports `more` (its walk or its compaction has work now) and `due_at` (the earliest sighting to mature); the loop runs the next piece at once while there is `more`
 (giving way between pieces, by the turns and the share it has), at `due_at` otherwise, and not at all with neither, until an event. The compaction is a piece of its own, one pack a piece.
 The walks' places are kept beside the sightings. The ruling goes into the same step: the pass that built an inventory may remove what the one before it also lacked.
