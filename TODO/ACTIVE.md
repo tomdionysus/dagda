@@ -1874,6 +1874,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **2026-12-27: 0.9.0 is only the plan's name for the release that carries the collection rule's stages 1 and 2 (the coordinator).**
+  The version number itself (CMake, tags) is not changed until the release is ready to stage and the maintainer's yes has
+  come through the coordinator. Reason: versions wait for a fresh yes.
+
 - **A commit is told what it closes by its caller, not by the owner's mutation (27 December):** the hold is the caller's, and an owner's mutation knows nothing of it. A hold is the commit's alone when the commit's own share is the only one left.
   A merge never raises its own author's closed puts: two nodes merging the same heads must make the same commit.
 
