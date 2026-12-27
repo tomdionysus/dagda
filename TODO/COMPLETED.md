@@ -5251,3 +5251,8 @@ full at its limit takes puts again when opened with a higher one (the limit is n
 
 `StoreRepair.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses` failed 20 of 20 through a fault of the test: it read as `loader`, and only a foreground or read-ahead read keeps a copy.
 Mended in `b28e3b26` on feature/cluster-merges (it reads as `foreground`; every expectation stays). The run's `kept` step: 6 ran, 6 passed.
+
+## Five groups of 0.9.0 cases seen red, and StoreUnkept green (2026-12-27, build-host-4)
+
+`runredfour.sh` on `6e741af1`, one build, no error. Red, all by design: `LedgerShadowClaims` 16 ran, 16 failed; `StoreMemoryWait` 6 of 6; `StoreMendedCopy` 3 of 3; `NodeSpaceFacts` 4 of 4; `StoreRemove.TheClaimsThatNameTheirSpaceAreListedAsSuch` 1 of 1.
+Green: `StoreUnkept`, 10 ran, 10 passed, with `AMoreThanOneBatchIsAskedInBatches` no longer resting on the order of random node ids. That was the coordinator's condition for that case; stage 2 waits for its other runs.
