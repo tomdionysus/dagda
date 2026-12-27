@@ -244,6 +244,16 @@ struct V18State {
     ledger.seed([ids] { return ids; });
   }
 
+  // Claims that name their space, as a node that writes them leaves them: one of each class in the
+  // tries, one in the journal.
+  void claim_for_a_space(std::shared_ptr<const domain::StorageKey> key) const {
+    ledger::RetentionStore claims(state, std::move(key), quiet_logger(), ports.files());
+    claims.retain_named(contract::RetentionClass::data, {{{space, contract::ClaimKind::commit, origin, 11}, {loose[1].first}}});
+    claims.retain_named(contract::RetentionClass::control, {{{space, contract::ClaimKind::commit, origin, 12}, {control_objects[0].first}}});
+    EXPECT_TRUE(claims.compact_if_needed(0));
+    claims.retain_named(contract::RetentionClass::data, {{{space, contract::ClaimKind::put, origin, 13}, {packed[1].first}}});
+  }
+
   // Domain v1's storage key from the cluster key file as it is now.
   std::shared_ptr<const domain::StorageKey> file_key() const { return shared_storage_key_v1(ports.files(), cluster_key_file); }
   dannan::identity::KeyCustody custody() const { return dannan::identity::KeyCustody::open(ports.files(), node_state, custody_source(), crypto.dannan()); }
@@ -270,6 +280,7 @@ struct V18State {
   const NodeId node = filled(0xab);
   const NodeId token = filled(0xcd);
   const NodeId origin = filled(0x0a);
+  const contract::SpaceId space = dannan::identity::sha256(origin.bytes);
   ObjectId known;
   ObjectId tombstoned;
   ObjectId references_root;

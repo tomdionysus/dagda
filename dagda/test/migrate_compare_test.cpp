@@ -169,6 +169,22 @@ TEST(MigrateCompare, AStateMigratedWholePassesWithEveryCategorySized) {
   EXPECT_EQ(report.summary().find("RESULT: FAIL"), std::string::npos);
 }
 
+// Claims that name their space are categories of their own, one for each class.
+TEST(MigrateCompare, ClaimsThatNameTheirSpaceAreCompared) {
+  Bed bed;
+  bed.v18.claim_for_a_space(bed.bed.key);
+  bed.migrate_with_manifests();
+  const auto report = bed.compare();
+  EXPECT_TRUE(report.passed()) << report.summary();
+  for (const auto* name : {"claims retention/ledger-data-named", "claims retention/ledger-control-named", "claims retention/claims.log"}) {
+    const auto* category = report.category(name);
+    ASSERT_NE(category, nullptr) << name << "\n" << report.summary();
+    EXPECT_EQ(category->before, 1u) << name;
+    EXPECT_EQ(category->after, 1u) << name;
+    EXPECT_EQ(category->result(), CategoryResult::same) << name;
+  }
+}
+
 // The pass reads and authenticates on workers beside the one writing the manifest
 // (TODO/2026-11-19-migrate-speed.md), and the manifest is the one a serial pass writes:
 // the same items in the same order, byte for byte. Sixty more loose objects than the
@@ -376,6 +392,52 @@ TEST(MigrateCompareDamage, ADotChanged) {
   }
   const auto origin = dannan::identity::to_string(bed.v18.origin);
   expect_names(bed.after_damage(), "changed from adds {" + origin + ":1} removed {} to adds {" + origin + ":99} removed {}");
+}
+
+// A claim that names its space is named by its object, its space and its author.
+TEST(MigrateCompareDamage, ANamedClaimLostOrChanged) {
+  Bed bed;
+  bed.v18.claim_for_a_space(bed.bed.key);
+  bed.migrate_with_manifests();
+  using contract::ClaimKind;
+  const auto& id = bed.v18.loose[1].first;
+  const auto key = ledger::retention_format::named_key(id, bed.v18.space, ClaimKind::commit, bed.v18.origin);
+  const auto change = [&](std::optional<Bytes> value) {
+    ledger::ObjectTrie trie(bed.v18.state / "retention" / "ledger-data-named", bed.v18.node_local(), {}, test::quiet_logger(), bed.bed.ports.files());
+    trie.apply(std::vector<ledger::ObjectTrie::Change>{{key, std::move(value)}});
+  };
+  const auto claim =
+      "object " + store::to_string(id) + " space " + dannan::encoding::hex(bed.v18.space.bytes) + " commit by " + dannan::identity::to_string(bed.v18.origin);
+  change(ledger::retention_format::encode_named(
+      std::vector<ledger::retention_format::NamedEntry>{{id, {bed.v18.space, ClaimKind::commit, bed.v18.origin, 11, 9}}}));
+  expect_names(bed.after_damage(), "named claim changed from " + claim + " claimed 11 released 0 to " + claim + " claimed 11 released 9");
+  std::filesystem::remove(bed.manifests / "damaged");
+  change(std::nullopt);
+  expect_names(bed.after_damage(), "named claim is lost: " + claim + " claimed 11 released 0");
+}
+
+// Each operation of the journal is named for what it is.
+TEST(MigrateCompareDamage, AFrameOfEachNewerOperationLost) {
+  Bed bed;
+  {
+    ledger::RetentionStore claims(bed.v18.state, bed.bed.key, test::quiet_logger(), bed.bed.ports.files());
+    const auto data = contract::RetentionClass::data;
+    const auto& id = bed.v18.loose[1].first;
+    claims.retain_named(data, {{{bed.v18.space, contract::ClaimKind::commit, bed.v18.origin, 11}, {id}}});
+    contract::SpaceMark mark;
+    mark.space = bed.v18.space;
+    mark.commits[bed.v18.origin] = 11;
+    EXPECT_EQ(claims.release_named(data, {id}, mark), 1u);
+    EXPECT_TRUE(claims.put_again(data, id, 5'000));
+  }
+  bed.migrate_with_manifests();
+  dannan::identity::durable_replace_file(bed.v18.state / "retention" / "claims.log", {}, bed.bed.ports.files());
+  const auto report = bed.after_damage();
+  const auto space = " space " + dannan::encoding::hex(bed.v18.space.bytes);
+  const auto data = " class " + std::to_string(static_cast<int>(contract::RetentionClass::data));
+  expect_names(report, "frame 1 is lost: named claim" + data + space + " commit dot " + dannan::identity::to_string(bed.v18.origin) + ":11");
+  expect_names(report, "frame 2 is lost: named release" + data + space);
+  expect_names(report, "frame 3 is lost: put again" + data + " at 5000");
 }
 
 // A claim that lives in the journal: a frame gone is named.

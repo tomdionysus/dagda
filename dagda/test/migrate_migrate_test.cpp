@@ -32,6 +32,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -366,6 +367,45 @@ TEST(MigrateState, RetentionTheStoreWouldRefuseIsRefusedBeforeAnyWrite) {
   }
 }
 
+// Tries of claims that name their space, with no marker, are refused as the others are.
+TEST(MigrateState, NamedClaimsWithNoLedgerMarkerAreRefusedBeforeAnyWrite) {
+  StoreBed bed;
+  V18State v18(bed);
+  v18.claim_for_a_space(bed.key);
+  const auto retention = v18.state / "retention";
+  std::filesystem::remove(retention / "ledger");
+  std::filesystem::remove_all(retention / "ledger-data");
+  std::filesystem::remove_all(retention / "ledger-control");
+  const auto before = v18.digest();
+  try {
+    (void)v18.migrate();
+    ADD_FAILURE() << "not refused";
+  } catch (const MigrationRefused& error) {
+    EXPECT_NE(std::string(error.what()).find("no ledger marker"), std::string::npos) << error.what();
+  }
+  EXPECT_EQ(v18.digest(), before);
+}
+
+// Claims that name their space are re-sealed with the rest: left under the old key they would not
+// open, and read as none they would let a sweep take what they keep.
+TEST(MigrateState, ClaimsThatNameTheirSpaceMigrateWithTheRest) {
+  StoreBed bed;
+  V18State v18(bed);
+  v18.claim_for_a_space(bed.key);
+  EXPECT_EQ(v18.migrate().ledgers_migrated, 9u);
+  {
+    ledger::RetentionStore claims(v18.state, v18.node_local(), test::quiet_logger(), bed.ports.files());
+    using contract::ClaimKind;
+    using contract::NamedClaimState;
+    using contract::RetentionClass;
+    EXPECT_EQ(claims.named_claims(RetentionClass::data, v18.loose[1].first), (std::vector<NamedClaimState>{{v18.space, ClaimKind::commit, v18.origin, 11, 0}}));
+    EXPECT_EQ(claims.named_claims(RetentionClass::control, v18.control_objects[0].first),
+              (std::vector<NamedClaimState>{{v18.space, ClaimKind::commit, v18.origin, 12, 0}}));
+    EXPECT_EQ(claims.named_claims(RetentionClass::data, v18.packed[1].first), (std::vector<NamedClaimState>{{v18.space, ClaimKind::put, v18.origin, 13, 0}}));
+  }
+  EXPECT_EQ(v18.migrate().ledgers_migrated, 0u);
+}
+
 // A migrated marker keeps the node id it was written with, and the pool
 // refuses another node's disk: an id that differs is refused here, before any
 // write, not by the node that later cannot open the disk.
@@ -417,6 +457,52 @@ TEST(MigrateState, ARunWithNoClockReportsItsProgressWithoutARate) {
   const auto lines =
       std::count_if(said.begin(), said.end(), [](const std::string& line) { return line.starts_with("progress: ") && line.ends_with(" MiB read"); });
   EXPECT_GE(lines, 4);
+}
+
+// Layout v18 has no place for a claim that names its space, nor for when an object was put again: its
+// reader would not see the one, and refuses the ledger for the other. Neither is dropped to go back.
+TEST(MigrateBack, WhatLayoutV18HasNoPlaceForIsRefusedByNameBeforeAnyWrite) {
+  using contract::ClaimKind;
+  using contract::RetentionClass;
+  const auto expect_refused = [](std::string_view why, const std::function<void(const V18State&, ledger::RetentionStore&)>& write) {
+    StoreBed bed;
+    V18State v18(bed);
+    (void)v18.migrate();
+    {
+      ledger::RetentionStore claims(v18.state, v18.node_local(), test::quiet_logger(), bed.ports.files());
+      write(v18, claims);
+    }
+    const auto before = v18.digest();
+    for (const bool dry : {true, false}) {
+      MigrationOptions options;
+      options.files = &bed.ports.files();
+      options.cache = v18.cache;
+      options.dry_run = dry;
+      try {
+        (void)migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), options);
+        ADD_FAILURE() << "not refused: " << why;
+      } catch (const MigrationRefused& error) {
+        EXPECT_NE(std::string(error.what()).find(why), std::string::npos) << error.what();
+      }
+      EXPECT_EQ(v18.digest(), before) << why;
+    }
+  };
+  const auto claim = [](const V18State& v18, ledger::RetentionStore& claims) {
+    claims.retain_named(RetentionClass::data, {{{v18.space, ClaimKind::commit, v18.origin, 11}, {v18.loose[1].first}}});
+  };
+  expect_refused("claims that name their space", claim);
+  expect_refused("claims that name their space", [&](const V18State& v18, ledger::RetentionStore& claims) {
+    claim(v18, claims);
+    EXPECT_TRUE(claims.compact_if_needed(0));
+  });
+  const auto put_again = [](const V18State& v18, ledger::RetentionStore& claims) {
+    EXPECT_TRUE(claims.put_again(RetentionClass::control, v18.control_objects[0].first, 5'000));
+  };
+  expect_refused("when an object was put again", put_again);
+  expect_refused("when an object was put again", [&](const V18State& v18, ledger::RetentionStore& claims) {
+    put_again(v18, claims);
+    EXPECT_TRUE(claims.compact_if_needed(0));
+  });
 }
 
 // Forward and back leaves every object and marker as Macha wrote it, byte for
