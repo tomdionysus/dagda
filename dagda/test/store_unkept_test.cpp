@@ -222,7 +222,8 @@ TEST(StoreUnkept, AMoreThanOneBatchIsAskedInBatches) {
   ASSERT_NO_FATAL_FAILURE(at.start());
   std::vector<ObjectId> ids;
   for (uint64_t n = 0; n < message::max_unkept_batch + 1; ++n) ids.push_back(numbered_id(1000 + n));
-  at.b.claims().retain(RetentionClass::control, ids.back(), {at.b.id(), 1});
+  // Kept by both peers, so that whichever is asked first keeps it: peers are asked in no set order.
+  for (auto* peer : {&at.b, &at.c}) peer->claims().retain(RetentionClass::control, ids.back(), {peer->id(), 1});
   const auto unkept = at.survey->unkept(ids);
   ids.pop_back();
   EXPECT_EQ(unkept, ids);
