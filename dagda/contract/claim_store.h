@@ -82,8 +82,8 @@ struct DAGDA_EXPORT PutClaim {
   uint64_t number = 0;
   /// The claim a holder makes of it.
   NamedClaim claim() const { return {space, ClaimKind::put, author, number}; }
-  /// Equal when every part is.
-  bool operator==(const PutClaim&) const = default;
+  /// By space, author, then number.
+  auto operator<=>(const PutClaim&) const = default;
 };
 
 /// How far one space's head has seen each author. A release takes the claims at or below these, of

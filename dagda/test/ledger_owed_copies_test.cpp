@@ -222,6 +222,88 @@ TEST_F(LedgerOwedCopies, ACompactionKeepsTheControlDebts) {
   EXPECT_EQ(owed.owed_control(), (std::vector<ControlDebt>{offer(70000), claim(70001, 4, 40)}));
 }
 
+// Copies owed under a put's claim (2026-12-27): a member has to hold the claim beside the bytes, so
+// an object's plain debt and each claimed one stand and are paid apart.
+contract::PutClaim put(uint8_t space, uint8_t author, uint64_t number) {
+  contract::PutClaim out;
+  out.space.bytes.fill(space);
+  out.author.bytes.fill(author);
+  out.number = number;
+  return out;
+}
+
+TEST_F(LedgerOwedCopies, TheDebtsOfOneObjectUnderEachClaimAreKeptAndPaidApart) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "owed-copies.bin";
+  const auto first = put(0x11, 0x22, 5);
+  const auto later = put(0x11, 0x22, 7);
+  const auto other = put(0x12, 0x22, 5);
+  {
+    OwedCopies owed(path, key(), quiet(), files());
+    EXPECT_TRUE(owed.owe(id(1), later));
+    EXPECT_TRUE(owed.owe(id(1)));
+    EXPECT_TRUE(owed.owe(id(1), first)) << "an older put may still be open";
+    EXPECT_TRUE(owed.owe(id(1), other));
+    EXPECT_FALSE(owed.owe(id(1), later)) << "a debt already recorded is not written again";
+    EXPECT_EQ(owed.frames(), 4u);
+    EXPECT_EQ(owed.size(), 1u) << "one object";
+    EXPECT_THROW(owed.owe(id(2), put(0, 0x22, 5)), std::invalid_argument);
+    EXPECT_THROW(owed.owe(id(2), put(0x11, 0, 5)), std::invalid_argument);
+    EXPECT_THROW(owed.owe(id(2), put(0x11, 0x22, 0)), std::invalid_argument);
+  }
+  {
+    OwedCopies owed(path, key(), quiet(), files());
+    EXPECT_EQ(owed.debts(), (std::vector<DataDebt>{{id(1), std::nullopt}, {id(1), first}, {id(1), later}, {id(1), other}}));
+    EXPECT_TRUE(owed.paid(id(1)));
+    EXPECT_TRUE(owed.paid(id(1), first));
+    EXPECT_FALSE(owed.paid(id(1), first)) << "paid once";
+    EXPECT_TRUE(owed.contains(id(1))) << "two claimed debts stand";
+  }
+  OwedCopies owed(path, key(), quiet(), files());
+  EXPECT_EQ(owed.debts(), (std::vector<DataDebt>{{id(1), later}, {id(1), other}}));
+  EXPECT_TRUE(owed.paid(id(1), later));
+  EXPECT_TRUE(owed.paid(id(1), other));
+  EXPECT_FALSE(owed.contains(id(1)));
+  EXPECT_EQ(owed.size(), 0u);
+}
+
+TEST_F(LedgerOwedCopies, ACompactionKeepsTheClaimsCopiesAreOwedUnder) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "owed-copies.bin";
+  auto under = offer(70001);
+  under.put = put(0x11, 0x22, 9);
+  {
+    OwedCopies owed(path, key(), quiet(), files());
+    ASSERT_TRUE(owed.owe(id(70000), put(0x11, 0x22, 5)));
+    ASSERT_EQ(owed.owe_control({under}), 1u);
+    for (uint32_t n = 0; n < 2000; ++n) ASSERT_TRUE(owed.owe(id(n)));
+    for (uint32_t n = 0; n < 2000; ++n) ASSERT_TRUE(owed.paid(id(n)));
+    EXPECT_LT(owed.frames(), 1100u) << "compacted";
+  }
+  OwedCopies owed(path, key(), quiet(), files());
+  EXPECT_EQ(owed.debts(), (std::vector<DataDebt>{{id(70000), put(0x11, 0x22, 5)}}));
+  EXPECT_EQ(owed.owed_control(), std::vector<ControlDebt>{under});
+}
+
+TEST_F(LedgerOwedCopies, AnOfferUnderAClaimIsOwedApartFromAPlainOne) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "owed-copies.bin";
+  auto under = offer(1);
+  under.put = put(0x11, 0x22, 9);
+  auto wrong = claim(1, 4, 3);
+  wrong.put = under.put;
+  {
+    OwedCopies owed(path, key(), quiet(), files());
+    EXPECT_EQ(owed.owe_control({offer(1), under, under}), 2u);
+    EXPECT_THROW(owed.owe_control({wrong}), std::invalid_argument) << "a commit's claim is under no put";
+    EXPECT_TRUE(owed.paid_control(offer(1)));
+  }
+  OwedCopies owed(path, key(), quiet(), files());
+  EXPECT_EQ(owed.owed_control(), std::vector<ControlDebt>{under});
+  EXPECT_EQ(owed.forget_control({id(1)}, [](const store::ObjectId&) { return true; }), 1u) << "a gone object owes nothing under a claim either";
+  EXPECT_FALSE(owed.control_contains(id(1)));
+}
+
 // What 0.7.0 makes of a journal: its own replay, which knows the two DATA operations and refuses
 // every other frame, and the store with it. The journal under it has not changed since.
 std::vector<store::ObjectId> read_by_0_7_0(dannan::storage::FileSystem& files, const std::filesystem::path& path) {
