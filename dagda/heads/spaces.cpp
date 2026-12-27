@@ -65,6 +65,10 @@ bool StoreClaimBarrier::retain_control_here(const std::vector<ObjectId>& ids, co
   return _store.retain_control(ids, retention_dot(dot), store::DistributedStore::ClaimScope::here);
 }
 
+std::vector<ObjectId> StoreClaimBarrier::renew_control_here(const std::vector<ObjectId>& ids) { return _store.renew_control_here(ids); }
+
+std::vector<ObjectId> StoreClaimBarrier::renew_data_here(const std::vector<ObjectId>& ids) { return _store.renew_data_here(ids); }
+
 void StoreClaimBarrier::retain_on_peers(const Dot& dot, const CommitClaims& claims, uint64_t ticket) {
   _store.claim_on_members(retention_dot(dot), claims.data, claims.control, ticket);
 }
@@ -469,7 +473,7 @@ dannan::net::Handled Spaces::handle(const dannan::membership::NodeRecord& peer, 
     const auto& time = _services.context.time().source();
     const auto by = time.now() + _services.exchange.call_no_progress;
     const auto left = [&time, by] { return std::chrono::ceil<std::chrono::milliseconds>(by - time.now()); };
-    if (!exchange->space().hold_beyond_own(acceptance.form.hash, left)) return yes_no(false);
+    if (!exchange->space().hold_beyond_own(acceptance.form.hash, left, {}, true)) return yes_no(false);
     // Nor does it count where the commit was let go on the clocks alone: they cannot tell it from another one under the
     // same number, which a node restored from an older copy of its state writes.
     bool behind_by_clock = false;

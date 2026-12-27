@@ -988,7 +988,7 @@ bool Space::hold_introduced(const Hash256& hash) const {
   }
 }
 
-bool Space::hold_beyond_own(const Hash256& hash, const std::function<std::chrono::milliseconds()>& left, const TreePause& pause) const {
+bool Space::hold_beyond_own(const Hash256& hash, const std::function<std::chrono::milliseconds()>& left, const TreePause& pause, bool introduced_held) const {
   if (!_spec.tree) return true;
   const auto own = _replica->committed_identity();
   if (own.generation <= 1) return true;
@@ -997,6 +997,7 @@ bool Space::hold_beyond_own(const Hash256& hash, const std::function<std::chrono
   try {
     const auto held = _replica->materialized(hash);
     if (!held) return false;
+    if (introduced_held && held->record.previous == own.hash) return true;
     const auto root = _spec.codec->head_fields(held->state).root;
     if (!root) return true;
     std::optional<ObjectId> before;

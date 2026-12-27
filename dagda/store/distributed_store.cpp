@@ -1122,6 +1122,24 @@ std::vector<ObjectId> DistributedStore::retain_data_here(const std::vector<Objec
   return elsewhere;
 }
 
+std::vector<ObjectId> DistributedStore::renew_data_here(const std::vector<ObjectId>& ids) {
+  std::vector<ObjectId> absent;
+  for (const auto& id : ids)
+    if (!_data.has(id)) absent.push_back(id);
+  std::sort(absent.begin(), absent.end());
+  absent.erase(std::unique(absent.begin(), absent.end()), absent.end());
+  return absent;
+}
+
+std::vector<ObjectId> DistributedStore::renew_control_here(const std::vector<ObjectId>& ids) {
+  std::vector<ObjectId> absent;
+  for (const auto& id : ids)
+    if (!_control.has(id)) absent.push_back(id);
+  std::sort(absent.begin(), absent.end());
+  absent.erase(std::unique(absent.begin(), absent.end()), absent.end());
+  return absent;
+}
+
 uint64_t DistributedStore::reachability_epoch() const noexcept {
   return (_context.events().count(dannan::status::NodeEvents::membership) << 8) + _data.online_backends();
 }

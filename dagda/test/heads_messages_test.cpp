@@ -965,8 +965,10 @@ class AuthorAlone {
  public:
   using Refuses = std::function<bool(const ObjectId&)>;
 
-  AuthorAlone() {
+  // `wall` dates both nodes' files; `b_files` are what b's stores write through. Both outlive this.
+  explicit AuthorAlone(const dannan::contract::WallClock* wall = nullptr, store::LocalStoreFiles* b_files = nullptr) {
     ClusterNodeOptions options;
+    options.wall = wall;
     // Past one leaf, so a commit's path has nodes of its own.
     test::NeutralEntries entries;
     for (int i = 0; i < 2000; ++i) entries["k" + std::to_string(1000 + i)] = test::make_group(1);
@@ -976,6 +978,7 @@ class AuthorAlone {
     options.exchange.joiner = true;
     options.exchange.write_copies = 1;
     _a = &_cluster.add("a", options);
+    options.store_files = b_files;
     _b = &_cluster.add("b", options);
   }
 
@@ -1022,6 +1025,7 @@ class AuthorAlone {
   Space& a() { return *_space_a; }
   Space& b() { return *_space_b; }
   ClusterNode& author() { return *_a; }
+  ClusterNode& reader() { return *_b; }
 
   void refuse(Refuses refuses) {
     std::lock_guard lock(_mutex);

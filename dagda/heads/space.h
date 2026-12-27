@@ -903,8 +903,11 @@ class DAGDA_EXPORT Space {
   /// for a head this node's heads already carry, for a space with no tree, and for a node with no
   /// head past genesis, which has nothing to keep and would fetch the whole tree before its first
   /// read. False when a node could not be had; those that were stay, so a later call goes on from
-  /// them. Calls `pause` between steps; what it throws goes through. Waits as entries_waits.
-  bool hold_beyond_own(const Hash256& hash, const std::function<std::chrono::milliseconds()>& left, const TreePause& pause = {}) const;
+  /// them. Calls `pause` between steps; what it throws goes through. `introduced_held`: the caller has
+  /// just had true of hold_introduced() for `hash`, so a head made on this node's own needs nothing more.
+  /// Waits as entries_waits.
+  bool hold_beyond_own(const Hash256& hash, const std::function<std::chrono::milliseconds()>& left, const TreePause& pause = {},
+                       bool introduced_held = false) const;
   /// Whether `view` holds the commit `dot` names (CommitOutcome::dot). The shared view moves
   /// forward by generation, not by cause: with several heads, current() and converged() can
   /// stand on a head that lacks a commit this node has already made, until a fold carries

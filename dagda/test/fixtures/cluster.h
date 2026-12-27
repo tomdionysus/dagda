@@ -179,6 +179,8 @@ struct ClusterNodeOptions {
   // sightings by (a stepped one, for a case that waits out a grace).
   std::chrono::milliseconds garbage_grace{std::chrono::hours(24 * 30)};
   const dannan::contract::WallClock* wall = nullptr;
+  // The files its stores write through, when a case wants one refused.
+  store::LocalStoreFiles* store_files = nullptr;
   // The Dannan node's wall clock, when a case wants it stepped: what it forgets an unheard
   // node by.
   const dannan::contract::WallClock* network_wall = nullptr;
@@ -562,6 +564,7 @@ inline dagda::NodeOptions ClusterNode::node_options() {
   out.wall = _options.wall ? _options.wall : &_cluster.ports().wall();
   out.files = &_cluster.ports().files();
   out.store_files = &_cluster.ports().store_files();
+  if (_options.store_files) out.store_files = _options.store_files;
   out.status_interval = _options.status_interval;
   out.trace = _options.trace;
   out.startup_stage = _options.startup_stage;

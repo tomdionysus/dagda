@@ -813,6 +813,12 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// Claims here whichever of `ids` this node holds, and returns the rest, sorted
   /// and unique (Macha's retain_data_here).
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot);
+  /// Makes each of these DATA objects held here young, durably, and returns, sorted and unique, those this
+  /// node does not hold: absent, marked by a delete, or on a disk that could not mark it, which goes
+  /// offline. Asks no peer. Waits on the device, under each object's claim stripe.
+  std::vector<ObjectId> renew_data_here(const std::vector<ObjectId>& ids);
+  /// The same for CONTROL objects. Throws std::runtime_error when one held here cannot be made young.
+  std::vector<ObjectId> renew_control_here(const std::vector<ObjectId>& ids);
   /// Changes when what this node can reach may have: the membership, or how many of
   /// its disks are online. A write parked as unreachable retries when it moves.
   uint64_t reachability_epoch() const noexcept;

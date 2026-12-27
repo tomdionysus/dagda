@@ -53,6 +53,10 @@ class DAGDA_EXPORT StoreClaimBarrier final : public ClaimBarrier {
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const Dot& dot) override;
   /// Claims each CONTROL object on this node; false when the claim could not be recorded.
   bool retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) override;
+  /// Makes each CONTROL object on this node young; returns those it does not hold.
+  std::vector<ObjectId> renew_control_here(const std::vector<ObjectId>& ids) override;
+  /// Makes each DATA object on this node young; returns those it does not hold.
+  std::vector<ObjectId> renew_data_here(const std::vector<ObjectId>& ids) override;
   /// Marks every other member behind in the store's record; HeadsNotReady when that is full.
   uint64_t owe_peers(const Dot& dot, const std::vector<ObjectId>& elsewhere) override;
   /// Leaves each member still owed to the store's walk.
