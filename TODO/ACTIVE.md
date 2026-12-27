@@ -6,12 +6,12 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 23:01Z by the clock. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 23:07Z by the clock. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **The facts file** (`facts.meta`) is committed whole with its restated tests, `feature/space-references` `b71fa277`, pushed to both. Design: the last section of `TODO/2026-12-27-collection-rethink.md`. Test 21 now holds the garbage to one grace, seen kept at half of it.
 **The claims a delete's answer lists** (`RemovedObject::named`, on the wire too) are committed, `e554040f`, pushed to both. The answer's form changed: after each object's claims, a u16 count and the claims that name their space (space 32, kind 1, author 16, sequence 8). The pinned case in `store_messages_test.cpp` is restated for it. Every case restated by `b71fa277` and `e554040f` is named to the coordinator (23:06Z).
 **All of it is building on build-host-3 from `e554040f`** (the run on `b71fa277` was stopped at 30 of 253 and replaced, so that one build proves three things), `runfacts.sh` in `/root/dagda-facts`, claim to 02:39Z. Green: `NodeSpaceFacts`, `NodeDeclaredSpaces`, `NodeClosedPuts`, every `Heads*` and `Migrate*`, the starvation case, the listed claims. Then three red trees: `redauthor` (`AMemberSaysWhatAnAuthorThatLeftHadClosed` fails), `reddeliver` (`AHeadDeliveredLaterBringsWhatItCloses` fails), `redstarve` (the starvation case without the time moved fails). Then the whole suite, where 25 cases are red by design (shadow 16, memory wait 6, mended copy 3).
-**Next, in order:** the missing DATA folder's red tests; the copy-count compare tool.
+**Next, in order:** run the missing DATA folder's red tests (below); the copy-count compare tool.
 **CONTROL copies missing on the live nodes (27 December).** A read-only census by Ilmarinen, 92,706 ids: the node that joined last lacks 45,101, the others 339, 1,024 and 987; **1,077 ids are on one node only** (890, 110 and 77); no bad header, no remove record. The id lists are Ilmarinen's, local, never committed.
 - By reading 0.7.0, not reproduced: what a commit owes its peers is held in memory and offered once, so a stop before delivery or a peer away loses it (logged at debug). A peer accepting the newest head fetches only what that head changed against its parent, so **an object from an earlier commit that the newest head still names can stay on its author alone.** Failed or unchanged attempts leave harmless garbage the same way. No path was found that gives a joining node the older objects by itself.
 - Not known: whether a head names any of the 1,077. Asked of Ilmarinen: walk the heads and intersect, read-only. Advised to the coordinator: if any are named, the holder offers those ids by the existing CONTROL offer, a live act for the maintainer's yes; until then none of the three holders is wiped, reinstalled or retired.
@@ -84,7 +84,10 @@ No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are
 `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s, every count at 0: the loop never passes; see the open fault above) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
 "space-founding" on one side only).
 
-**A missing DATA folder (Tir ML's finding on 0.8.5): ruled, inside 0.9.0; see Decisions.** Red tests to write: a folder that never existed, and one that appears later (a disk mounted late), taken up without a restart.
+**A missing DATA folder (Tir ML's finding on 0.8.5): ruled, inside 0.9.0; see Decisions.** Red tests written, `2e3bd5bb`, pushed to both, not yet compiled or run; they follow `runcontrol.sh` in the same tree on build-host-4.
+- What our line does already, by reading: the node runs, never makes the folder, and its refresh loop takes up a folder that appears. What it lacks: a put with no disk online is refused as `507 storage_full` (`distributed_store.cpp:1419`, `storage_server.cpp:631`, `:637`), the log line is a warning, and neither the status nor the health text names the folder or since when.
+- The cases: in `node_test.cpp`, `AMissingDataFolderIsShownToTheOperatorAsAnErrorWithSinceWhen`, `OneMissingDataFolderOfTwoIsNamedAndTheOtherTakesThePuts`, `ADurablePutWithNoDataFolderIsRefusedByName`, `ADataFolderThatAppearsLaterIsTakenUpWithNoRestart`, `ADataFolderThatLeavesIsRefusedByTheSameNameAndTakenUpAgain`; in `store_repair_test.cpp`, `APutToANodeWithNoDiskIsRefusedAsUnavailableNotFull`. All six should fail.
+- Names pinned there, to be told to the coordinator: the refusal `503 storage_unavailable`; the status fields `dagda.storage.disk.<place>.path`, `.state` (online or offline), `.why`, `.since_unix_ms`. The time is this process's own: a restart starts it again.
 
 Both designs are at the end of `TODO/2026-12-27-collection-rule.md`: "Stage 1, as designed" and "Stage 2, as designed".
 **A fault found on reading, in step 7's declaration:** `TreeShape`'s `first_unsaid` gave a leaf record to the shape reader from its key, so the key was read as the value: a declaration would be refused, or
