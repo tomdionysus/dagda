@@ -230,6 +230,10 @@ void put_length(Bytes& out, uint64_t size) {
 
 }  // namespace
 
+Bytes encode_control_question(std::span<const ObjectId> ids, const std::optional<contract::PutClaim>&) { return encode_ids(ids); }
+
+ControlQuestion decode_control_question(std::span<const uint8_t> payload) { return {decode_ids(payload), std::nullopt}; }
+
 std::span<uint8_t> object_room(Bytes& payload, const ObjectId& id, uint64_t size) {
   payload.clear();
   payload.reserve(id.bytes.size() + 4 + size);

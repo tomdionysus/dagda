@@ -472,6 +472,23 @@ TEST(StoreMessages, APutCarriesTheClaimItIsMadeUnder) {
 
 // A claim that names no space, no author or no number would keep the object for nobody or for ever: the
 // writer cannot say one and a holder does not read one, nor one cut short, said twice or out of its place.
+TEST(StoreMessages, AControlQuestionCarriesThePutItIsAskedFor) {
+  const std::vector<ObjectId> ids{object_id(Bytes{1}), object_id(Bytes{2})};
+  EXPECT_EQ(message::encode_control_question(ids), message::encode_ids(ids));
+  const auto plain = message::decode_control_question(message::encode_ids(ids));
+  EXPECT_EQ(plain.ids, ids);
+  EXPECT_FALSE(plain.claim);
+
+  const auto claim = claim_of(0x51, 0xa1, 7);
+  const auto bytes = message::encode_control_question(ids, claim);
+  const auto asked = message::decode_control_question(bytes);
+  EXPECT_EQ(asked.ids, ids);
+  EXPECT_EQ(asked.claim, claim);
+  EXPECT_THROW(message::encode_control_question(ids, contract::PutClaim{}), std::invalid_argument);
+  for (size_t cut = message::encode_ids(ids).size() + 1; cut < bytes.size(); ++cut)
+    EXPECT_THROW(message::decode_control_question(std::span(bytes).first(cut)), dannan::net::DecodeError) << cut;
+}
+
 TEST(StoreMessages, APutsClaimIsWholeOrRefused) {
   const auto plain = hex(encode_object(id_a, dagda_bytes));
   const auto wire = [&](const contract::PutClaim& claim) { return plain + "fe" + hex(claim.space.bytes) + hex(claim.author.bytes) + "0000000000000007"; };

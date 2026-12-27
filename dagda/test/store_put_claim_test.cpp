@@ -12,6 +12,7 @@
 
 #include <chrono>
 #include <future>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -172,6 +173,74 @@ TEST(StorePutClaim, PastItsEndADeleteIsSaidAndNoClaimMade) {
   EXPECT_EQ(locks.waiting(), 0u);
   EXPECT_EQ(claim_put(locks, a.claims(), RetentionClass::data, id, claim, time, time.now()), PutClaimed::stands);
   EXPECT_EQ(a.claims().named_claims(RetentionClass::data, id), standing(claim));
+}
+
+// An offer of CONTROL objects sends a peer only what it lacks; the claim goes on what it held as well.
+TEST(StorePutClaim, AControlOfferClaimsWhatThePeerHeldAndWhatItIsSent) {
+  Cluster cluster;
+  auto& a = cluster.add("a", copies(1));
+  auto& b = cluster.add("b", copies(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto held = pattern(2048, 11);
+  const auto lacking = pattern(2048, 12);
+  const std::vector<ObjectId> ids{object_id(held), object_id(lacking)};
+  ASSERT_TRUE(a.control().put(ids[0], held));
+  ASSERT_TRUE(a.control().put(ids[1], lacking));
+  ASSERT_TRUE(b.control().put(ids[0], held));
+
+  const auto claim = claim_of(7);
+  const auto offered = a.store().offer_control(ids, 10s, claim);
+  EXPECT_EQ(offered.held_by, 2u);
+  EXPECT_EQ(offered.objects_sent, 1u);
+  EXPECT_FALSE(offered.put_closed);
+  for (auto* node : {&a, &b})
+    for (const auto& id : ids) EXPECT_EQ(node->claims().named_claims(RetentionClass::control, id), standing(claim)) << node->name();
+}
+
+TEST(StorePutClaim, AnOfferUnderAClosedNumberSendsNothingAndSaysSo) {
+  Cluster cluster;
+  auto& a = cluster.add("a", copies(1));
+  auto& b = cluster.add("b", copies(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(2048, 13);
+  const auto id = object_id(data);
+  ASSERT_TRUE(a.control().put(id, data));
+  const auto claim = claim_of(7);
+  ASSERT_TRUE(b.claims().retain_named(RetentionClass::control, {{claim.claim(), {id}}}).empty());
+  contract::SpaceMark mark;
+  mark.space = claim.space;
+  mark.closed_puts[claim.author] = claim.number;
+  ASSERT_EQ(b.claims().release_named(RetentionClass::control, {id}, mark), 1u);
+
+  const auto offered = a.store().offer_control({id}, 10s, claim);
+  EXPECT_TRUE(offered.put_closed);
+  EXPECT_EQ(offered.held_by, 1u);
+  EXPECT_EQ(offered.objects_sent, 0u);
+  EXPECT_FALSE(b.control().has(id));
+}
+
+// Bytes sent to a peer that never said it claimed them would stand there unclaimed.
+TEST(StorePutClaim, AnOfferUnderAClaimSendsNothingToAPeerThatDoesNotAnswer) {
+  Cluster cluster;
+  auto& a = cluster.add("a", copies(1));
+  auto& b = cluster.add("b", copies(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(2048, 14);
+  const auto id = object_id(data);
+  ASSERT_TRUE(a.control().put(id, data));
+  std::optional<ControlOffer> offered;
+  {
+    const auto deletion = b.data().claim_locks().deletion(id, [] { return false; });
+    offered = a.store().offer_control({id}, 10s, claim_of(7));
+  }
+  EXPECT_EQ(offered->held_by, 1u);
+  EXPECT_EQ(offered->given_up, std::vector<dannan::identity::NodeId>{b.id()});
+  EXPECT_EQ(offered->objects_sent, 0u);
+  EXPECT_FALSE(offered->put_closed);
+  EXPECT_FALSE(b.control().has(id));
 }
 
 }  // namespace

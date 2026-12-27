@@ -214,6 +214,20 @@ DAGDA_EXPORT bool decode_bool(std::span<const uint8_t> payload);
 DAGDA_EXPORT Bytes encode_ids(std::span<const ObjectId> ids);
 DAGDA_EXPORT std::vector<ObjectId> decode_ids(std::span<const uint8_t> payload, uint32_t maximum = max_presence_batch);
 
+/// have_control_objects from an offer made for a put: the ids, and the claim the peer makes on every
+/// one of them, held there or not, before it answers which it holds.
+struct DAGDA_EXPORT ControlQuestion {
+  /// The objects asked about.
+  std::vector<ObjectId> ids;
+  /// The put they are for; nothing when the question is only whether they are held.
+  std::optional<contract::PutClaim> claim = std::nullopt;
+};
+/// As encode_ids, then the claim as encode_object says one; with none, encode_ids(ids) exactly. Throws
+/// std::invalid_argument for a claim with no space, author or number.
+DAGDA_EXPORT Bytes encode_control_question(std::span<const ObjectId> ids, const std::optional<contract::PutClaim>& claim = std::nullopt);
+/// Throws dannan::net::DecodeError as decode_ids does, and for a claim that is not whole.
+DAGDA_EXPORT ControlQuestion decode_control_question(std::span<const uint8_t> payload);
+
 /// have_objects_reply, have_control_objects_reply: u32 count, then a byte
 /// each. Throws dannan::net::DecodeError unless it answers `expected` ids.
 DAGDA_EXPORT Bytes encode_presence(const std::vector<bool>& present);

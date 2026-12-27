@@ -369,6 +369,8 @@ struct DAGDA_EXPORT ControlOffer {
   size_t held_by = 0;       ///< Nodes holding every object afterwards, the offering node included.
   size_t objects_sent = 0;  ///< Objects sent to peers.
   uint64_t bytes_sent = 0;  ///< Bytes sent to peers.
+  /// A node asked, this one or a peer, had closed the put's number: put again under a new one.
+  bool put_closed = false;
   /// Present nodes asked that had not taken every object by the deadline, sorted
   /// (contract version 9).
   std::vector<dannan::identity::NodeId> given_up;
@@ -1042,7 +1044,10 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// peer is asked at once and the whole offer ends by `deadline`; a peer that
   /// had not taken every object by then is named in ControlOffer::given_up and
   /// owed. On the caller's thread.
-  ControlOffer offer_control(const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline);
+  /// With a claim, every node counted in ControlOffer::held_by has first claimed every object for the
+  /// put, those it held already included.
+  ControlOffer offer_control(const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline,
+                             const std::optional<contract::PutClaim>& claim = std::nullopt);
   /// The same, on the store's workers, its result posted to `executor`, never inline.
   /// The executor must outlive stop(): calls in flight at stop are answered on it.
   void offer_control(std::vector<ObjectId> ids, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,

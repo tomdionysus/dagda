@@ -4331,7 +4331,7 @@ void DistributedStore::offer_control(std::vector<ObjectId> ids, std::chrono::mil
   if (!queued) boost::asio::post(executor, [shared]() mutable { (*shared)(ControlOffer{}); });
 }
 
-ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input, std::chrono::milliseconds deadline) {
+ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input, std::chrono::milliseconds deadline, const std::optional<contract::PutClaim>&) {
   auto ids = input;
   std::sort(ids.begin(), ids.end());
   ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
