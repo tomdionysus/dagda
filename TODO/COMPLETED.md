@@ -9,7 +9,7 @@ shipped and the gate counts.
 Ended before 22:10Z on build-host-2, exit `red7c 1; part7c 1; broken7c 1; green7c 1`. Red 9 failed of 10 ran; the part-built
 step 1 of 1 failed; the broken step 2 of 2 failed. Green 1019 ran, 1016 passed, 3 failed: `NodeDeclaredSpaces.WhatAPeerReplacedGoesHereToo`
 (needs run7d's code, as designed), `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` (the known red) and
-`NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s, cause not known, open in the plan).
+`NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s, every count at 0; cause not known, open in the plan).
 
 ## 2026-12-27: a put's claim travels in its message (runwire.sh)
 
