@@ -6,18 +6,23 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 17:10Z. Nothing of Dagda's runs on a build host and no claim is held. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 17:00Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
-never GitHub. Ilmarinen's index build has ended: ordinary pushes go to both remotes again, and the forge may be cloned, one clone at a time. Kept on the old history on purpose: `build/wt-bounded` (detached, an unresolved
-conflict of 8 files), `build/wt-050`, `build/wt-070`, two worktrees of another session, `refs/backup`. `build/wt-heal085` keeps its uncommitted test edit. Left: my old clones on the build hosts deleted; the forge's
-`github-pull/1` and `/2`, on old history, are with the coordinator.
+never GitHub; apart from them the two are equal, the forge's `github-pull/1` and `/2` having been deleted on the maintainer's word (16:57Z). Ordinary pushes go to both, never forced. Kept on the old history on purpose:
+`build/wt-bounded` (detached, an unresolved conflict of 8 files), `build/wt-050`, `build/wt-070`, two worktrees of another session, `refs/backup`. `build/wt-heal085` keeps its uncommitted test edit. Left: my old clones on the
+build hosts deleted; GitHub's own two merged pull request refs, which only GitHub can remove, are with the coordinator.
 
-**First: stage 1's five green failures, causes found and mended on feature/space-references ("Count a disk offline the moment it goes, and mend three tests"); not compiled.** The reds came out as designed; `named` failed 3 of 15, `green` 5 of 346.
-- A real fault, two pool cases and part of the third: `online_backends()` was a count `refresh()` stored, so a disk just taken offline was still counted. It now moves with the disk, under the disk's lock.
+**Running on build-host-4 since 16:48Z: `runboth.sh`** (it replaces `runclosed.sh`): stage 1's mended tests and slice 1's red in one build, then slice 1's green and the whole store and head suites. Expected `both.exit`:
+"stage1 0; closedred 1; stage1suite 0; closedgreen 0; suite 0;" (17 named; 13 red, all to fail; 13 green). Then the claim is released and stage 1's report goes to LDC. The causes of stage 1's five green failures:
+- A real fault, two pool cases and part of the third: `online_backends()` was a count `refresh()` stored, so a disk just taken offline was still counted. It now moves with the disk, under the disk's lock (`86213c0c`).
 - Test faults, expectations kept: the third pool case copied a file by hand, which no ledger knows; the CONTROL case's 300 KiB object is under the 1 MiB packing size; the merge-declaration case asked a read for the refusal, and
-  a read whose merge fails serves its own head by design, so it asks `Exchange::repair_once`. That last fault recurs in every queued tree on build-host-3 that runs `HeadsDeclaration.*` (run7b's `mended7b` among them) unless its tar is mended.
-Next: `named` and `green` again on build-host-4, then `runclosed.sh` there, then stage 1's report to LDC.
+  a read whose merge fails serves its own head by design, so it asks `Exchange::repair_once`. The 31 queued tars on build-host-3 with that case are mended.
+
+**In hand: stage 2's second slice, the ledger's named claims, on feature/space-references** (red tests `943bb50f` and `d45d86d1`, code `a4c32744`; not compiled, not run). Left in it: the migration keeps and its manifest reads
+`ledger-data-named` and `ledger-control-named` where they exist (`migrate/migrate.cpp`, `migrate/manifest.cpp`, `compare.cpp`'s text for journal operations 5 and 6, `docs/migration.md`). Then its run: red, the 13 cases of `943bb50f` all to
+fail; green, `LedgerNamedClaims.*` 14, `LedgerRetention*`, `Migrate*`. Beside slice 1, R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`). After it: the hold and its number,
+the wire, the holder's question, layout v20; then stage 3, the rule.
 
 **The class placement run has ended** (counts in `COMPLETED.md`); three of its 1043 suite cases failed. `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is a known red. Two are to be looked at:
 `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s; an object dropped stays on `a`; likely the same fault, not shown) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
@@ -1879,6 +1884,12 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+- **The named claims in the ledger, as coded (2026-12-27).** The key is 16 bytes of the object's id, 8 of the space's hash and 8 of the kind and author's; claims whose keys agree share a list of at most 202, refused before it is
+  journalled. A release remembers only the authors whose claim it took, because the mark names every author of the space and a memory of them all would grow for nothing; it journals only the part of the mark it used. A prune works on
+  each claim, and an object counts as unclaimed only when neither trie claims it. Replay depends on each trie alone, so a stop between their saves loses nothing. The marker says "2", written last; an older ledger is upgraded at its first
+  open, and a missing trie is refused, never read as empty. `release_unreferenced` reads the plain claims only until stage 3.
+- **A disk's place in the online count moves with the disk, under its lock (2026-12-27).** A stored count lagged a failure, so a write could count a disk that had gone.
 
 - **A claim that names its space is a record of its own (2026-12-27).** One record per (object, space, kind, author), in a trie beside today's. A list inside the object's record would meet the trie's 16 KiB
   bound at about 200 spaces and fail the next space's commit, a limit from our internals. Today's tries are kept for claims with no space, so an older ledger is read as it is.
