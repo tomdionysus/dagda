@@ -143,7 +143,7 @@ ObjectId TreeChildWriter::build(std::span<const uint8_t> records) {
   }
   flush(count);
   const TreeShape shape(_records, _form);
-  return shape.build_spine(std::move(chunks), _store, false, limits.child_target_fanout, limits.child_max_fanout);
+  return shape.build_spine(std::move(chunks), *_store, false, limits.child_target_fanout, limits.child_max_fanout);
 }
 
 // Spill leaves are filled in order to the byte bound or the count cap, whichever comes
@@ -179,7 +179,7 @@ ObjectId TreeChildWriter::spill(const std::vector<Bytes>& records) {
   }
   flush();
   const TreeShape shape(_records, _form);
-  return shape.build_spine(std::move(chunks), _store, false, limits.child_target_fanout, limits.child_max_fanout);
+  return shape.build_spine(std::move(chunks), *_store, false, limits.child_target_fanout, limits.child_max_fanout);
 }
 
 void TreeChildReader::read(const ObjectId& root, Bytes& out, uint64_t max_records) const { read_node(root, out, max_records, tree_any_level); }
