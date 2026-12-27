@@ -9,6 +9,11 @@ shipped and the gate counts.
 One atomic push, 16:34:48Z to 16:35:01Z, each ref leased on the forge's own value, on the maintainer's yes for this push: 188 forced (175 branches, 13 tags), 19 already equal, none new, none deleted. Read back: every ref as sent, and
 all 226 GitHub entries (peeled tags counted) equal. No target reaches a commit from before the rewrite; every value replaced is in the backup. The mirror's pack went from 56.6 MB to 9.68 MiB.
 
+## Collection rule, stage 2: put numbers and the commit that closes them (runput2.sh, 2026-12-27, build-host-4)
+
+Red, each as designed: put numbers 13 of 13 failed; the commit's closing 3 of 5; the hold 1 of 3; the shared hold 1 of 3; `--reverse` 2 of 2. Green: 21 of 21, and the way back 2 of 2.
+Head suites with the restamp tool and Macha's fixtures: 769 ran, 759 passed, 10 failed, none skipped. That includes the 46 cases and the restamp case stage 1 was waiting for, all passed. The 10 are step 7's `NodeDeclaredSpaces.Sooner*`, open in `ACTIVE.md`.
+
 ## Collection rule, step 7: the tree's CONTROL references (run7a, 2026-12-27, build-host-3)
 
 Red 3 of 3 failed, as designed. Green: 726 ran, 658 passed, 0 failed, 68 skipped for want of Macha's fixtures, which the script did not name (a run fault). The skipped families run again on the same binary with them named: 126 of 126 passed, none skipped.

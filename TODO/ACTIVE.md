@@ -6,14 +6,14 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-27, 20:14Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
+State at 2026-12-27, 20:20Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
 **The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
 never GitHub; apart from them the two are equal, the forge's `github-pull/1` and `/2` having been deleted on the maintainer's word (16:57Z). Ordinary pushes go to both, never forced. Kept on the old history on purpose:
 `build/wt-bounded` (detached, an unresolved conflict of 8 files), `build/wt-050`, `build/wt-070`, two worktrees of another session, `refs/backup`. `build/wt-heal085` keeps its uncommitted test edit. Left: my old clones on the
 build hosts deleted; GitHub's own two merged pull request refs, which only GitHub can remove, are with the coordinator.
 
-**Stage 1 (renewals): its named cases pass** (`COMPLETED.md`), reported to the coordinator. It counts as green only once the 46 fixture cases and the restamp case have run (`runput.sh`'s suites; the coordinator). One condition to hold to: a renewed loose object's time has no barrier of its own, so **stage 1 never reaches a live node without stage 2's put claim**.
+**Stage 1 (renewals): its named cases pass** (`COMPLETED.md`), reported to the coordinator. The 46 fixture cases and the restamp case the coordinator asked for have now run and passed (`runput2.sh`'s head suites, none skipped). One condition to hold to: a renewed loose object's time has no barrier of its own, so **stage 1 never reaches a live node without stage 2's put claim**.
 
 **In hand: stage 2 on feature/space-references** (pushed, tip `445882b4`). Done: the ledger's named claims and their migration (`COMPLETED.md`). Written and not yet green: everything in the table, run one after the other
 on build-host-4 in `/root/dagda-stage1` (one tree, two cores), scripts and trees there. `runtip.sh` ended at 19:54Z: the whole branch at `4ed8423d` builds, 191 of 191, no error; its warnings are mended (`1955f3f8`, `445882b4`), and the fuzz targets compiled in it. `runput2.sh` runs since 19:55Z. The table's other scripts follow it, in order.
@@ -22,7 +22,6 @@ The holder's question is written (red `338491d4`, `b1d2ea12`; code `b8c8fe0c`), 
 
 | Script | What it proves | Expected exit file |
 |---|---|---|
-| `runput2.sh` | the hold's put number, a commit closing it, `--reverse` refusing; then the head suites with the restamp tool and fixtures, which make stage 1 green | `put.exit`: redput 1; redcommit 1 (3 of 5 failed); redhold 1 (1 of 3); loose 1; redback 1 (2 of 2); green 0; greenback 0; suite 0 |
 | `runwire.sh` | the put and the CONTROL question carry the claim, the holder makes it | `wire.exit`: redwire 1 (3 of 3); redclaim 1 (4 of 5); redctl 1 (4 of 4); green 0 (12); suite 0 |
 | `runsync.sh` | a put's claim is durable before its ticket is; the mended moved checkpoint (`9f9aec09`) | `sync.exit`: redsync 1 (8 of 10); greensync 0; suite 0 |
 | `runprobe.sh` | a barrier's probe makes the claim again | `probe.exit`: redprobe 1 (4 of 4); greenprobe 0; suite 0 |
@@ -31,8 +30,13 @@ The holder's question is written (red `338491d4`, `b1d2ea12`; code `b8c8fe0c`), 
 | `runclosed.sh` (trees `b1d2ea12` and `b8c8fe0c`) | which puts a holder may take as closed | `closedq.exit`: redclosedq 1 (9 of 9 of `NodeClosedPuts`); greenclosedq 0 (9, and the messages' cases); suite 0 |
 | `runmark.sh` (trees `94a921e4` and `445882b4`) | the state's marker: v20 before a claim names its space | `mark.exit`: redmark 1 (8 of 8); greenmark 0; suite 0 |
 
-`redput` has run: 13 of 13 failed, as designed. redcommit, redhold and loose have ended 1 as designed; their counts are not read yet. No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are `990be292`, `989c6b5e`, `4ed8423d` and in every shipped tree.
-**Next, in order:** (1) stage 3, the rule: its tests first; the state's v20 marker is written (red `94a921e4`, code `30a00a01`), never compiled, its run last in the table; (2) the runs' counts to `COMPLETED.md` and the coordinator. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
+`runput2.sh` ended at 20:17Z: every named step as designed (`COMPLETED.md`); `runwire.sh` runs since. **Its head suites have 10 failures, all `NodeDeclaredSpaces.Sooner*`** (step 7's cases, run there for the first time): nothing goes sooner, so each
+"is gone" check fails and the two readers' cases have nothing to tell. It errs on the safe side. Cause not found. That tree is from before a holder makes a put's claim, so the finding below does not explain it; a first suspect is stage 1's renewals (what was put again waits the whole grace).
+**A fault found on reading, on the tip, NOT mended: the sooner way knows only plain claims.** `ClaimStore::claims()` gives plain claims alone, and three places judge by it: `unkept_here` (store/unkept.cpp), `control_sooner` and `released_here` (both node.cpp). So a member that holds
+a CONTROL object only by a claim that names its space can answer "nothing here keeps it", and the asker removes its own copy: **unsafe**; and what was claimed and released by name never counts as released, so it never goes sooner, nor at all where there is no owner. The asker's own
+standing claims are asked through `retained` as well; that this counts named claims is to be read. Mend: one question on the claim store for "stands" and "was claimed and is wholly released", over both kinds, used by all three. Red first, in store_unkept_test (a member with only a named claim, a commit's and a put's) and in the node's cases.
+No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are `990be292`, `989c6b5e`, `4ed8423d` and in every shipped tree.
+**Next, in order:** (0) the named-claims fault above, red first, and the cause of the 10 `Sooner*` failures; (1) stage 3, the rule: its tests first; the state's v20 marker is written (red `94a921e4`, code `30a00a01`), never compiled, its run last in the table; (2) the runs' counts to `COMPLETED.md` and the coordinator. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
 
 **The class placement run has ended** (counts in `COMPLETED.md`); three of its 1043 suite cases failed. `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is a known red. Two are to be looked at:
 `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s; an object dropped stays on `a`; likely the same fault, not shown) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
