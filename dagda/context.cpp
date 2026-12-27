@@ -754,7 +754,7 @@ HoldOpened Context::Heads::hold(const heads::SpaceId& space, const heads::SpaceV
           out.why = heads_off;
           return;
         }
-        const auto* found = _node.spaces()->find(space);
+        auto* found = _node.spaces()->find(space);
         if (!found) {
           out.why = space_not_open;
           return;
