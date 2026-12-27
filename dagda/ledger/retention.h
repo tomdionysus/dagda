@@ -148,7 +148,9 @@ DAGDA_EXPORT bool retention_holds_unmoved_checkpoint(const std::filesystem::path
 /// number of claims.
 /// `retention/claims.log` is the write-ahead log: every add, release and
 /// prune is worked out, journaled and fsynced, then applied to the trie in
-/// memory, so a change the trie would refuse is never in the log; a
+/// memory, so a change the trie would refuse is never in the log. A deferred
+/// claim alone is applied before its fsync, which sync_claims() owes it: if the
+/// log gave its frame up meanwhile, the tries are saved instead. A
 /// checkpoint saves the tries and empties the log, at 8,192 changed objects
 /// or a 4 MiB log. Replaying the log over a checkpoint is idempotent. The
 /// file `retention/ledger` ("2\n") says the tries are the claims; tries that
@@ -261,6 +263,8 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   size_t install_locked(RetentionClass, const std::vector<ObjectTrie::Change>&) DANNAN_REQUIRES(_mutex);
   void checkpoint_locked() DANNAN_REQUIRES(_mutex);
   void checkpoint_if_due_locked() DANNAN_REQUIRES(_mutex);
+  // Makes the deferred claims durable. Throws while it cannot, and they stay owed.
+  void settle_claims_locked() DANNAN_REQUIRES(_mutex);
   // Visits records from after `cursor`, wrapping to the first once, until
   // `visit` returns false, `limit` are visited or it is back where it began.
   void scan_locked(const ObjectTrie&, std::optional<ObjectId>& cursor, size_t limit,
@@ -282,6 +286,9 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   uint64_t _changed DANNAN_GUARDED_BY(_mutex) = 0;
   // claims.log: the add, release and prune frames since the last checkpoint.
   SealedJournal _journal DANNAN_GUARDED_BY(_mutex);
+  // Whether a deferred claim may not be durable yet, and the log's losses when the first of them was made.
+  bool _unsynced DANNAN_GUARDED_BY(_mutex) = false;
+  uint64_t _noted_losses DANNAN_GUARDED_BY(_mutex) = 0;
 };
 
 }  // namespace dagda::ledger

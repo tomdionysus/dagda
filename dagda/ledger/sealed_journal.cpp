@@ -272,6 +272,7 @@ void SealedJournal::note_failed(const std::exception& why) noexcept {
 
 void SealedJournal::give_up_unsynced(const std::exception& why) noexcept {
   note_failed(why);
+  if (unsynced()) ++_losses;
   _frames = _durable_frames;
   _bytes = _durable_bytes;
   _gave_up = true;

@@ -2285,6 +2285,16 @@ void DistributedStore::run_barriers(const std::vector<std::shared_ptr<TicketReco
   }
   for (const auto& [key, place] : places) {
     if (place->node != _self) continue;
+    // Apart from the bytes' barrier, whose failure is answered from disk: a claim that is not durable is not.
+    try {
+      _claims.sync_claims();
+    } catch (const std::exception& error) {
+      const std::string why = std::string("the claims cannot be made durable: ") + error.what();
+      _logger.warn("local storage durability barrier failed: " + why);
+      each(place->records, place->node, [&](ReplicaRecord& replica) { transient(replica, why); });
+      place_done();
+      continue;
+    }
     try {
       _data.durability_barrier(place->ticket, DurabilityUrgency::batchable);
       each(place->records, place->node, [](ReplicaRecord& replica) { acknowledge(replica); });

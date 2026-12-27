@@ -478,6 +478,12 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
         advertise();
         return reply(dannan::net::message::ok, message::encode_probe_answer(answer));
       }
+      // The claims first, and apart: a state disk that fails them is no fault of the disk that holds the bytes.
+      try {
+        _claims.sync_claims();
+      } catch (const std::exception& error) {
+        return Handled::failed(500, "barrier_failed", std::string("the claims cannot be made durable: ") + error.what());
+      }
       try {
         _data.durability_barrier(barrier.ticket, DurabilityUrgency::batchable);
       } catch (const std::exception& error) {
@@ -489,7 +495,7 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
     if (type == message::durability_covered) {
       const auto ticket = message::decode_ticket(request.payload);
       if (ticket.epoch != _context.identity().durability_epoch()) return Handled::failed(409, "epoch_changed", "storage durability epoch changed");
-      return reply(message::bool_reply, message::encode_bool(_data.durability_covered(ticket)));
+      return reply(message::bool_reply, message::encode_bool(_claims.claims_synced() && _data.durability_covered(ticket)));
     }
     if (type == message::retain_objects) {
       const auto retain = message::decode_retain(request.payload);

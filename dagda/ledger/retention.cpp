@@ -577,6 +577,7 @@ void RetentionStore::checkpoint_locked() {
   _control.trie->checkpoint();
   _data.named->checkpoint();
   _control.named->checkpoint();
+  _unsynced = false;
   // The tries are durable; replaying the old journal over them would be
   // idempotent had this not happened.
   _journal.reset();
@@ -947,11 +948,24 @@ std::vector<ObjectId> RetentionStore::retain_named_deferred(RetentionClass type,
   return retain_named_locked(type, by_claim, true);
 }
 
-void RetentionStore::sync_claims() {}
+void RetentionStore::sync_claims() {
+  Lock lock(_mutex);
+  settle_claims_locked();
+}
 
 bool RetentionStore::claims_synced() const {
   Lock lock(_mutex);
-  return !_journal.unsynced();
+  return !_unsynced || (_journal.losses() == _noted_losses && !_journal.unsynced());
+}
+
+void RetentionStore::settle_claims_locked() {
+  if (!_unsynced) return;
+  // A claim whose frame was given up is in the tries alone: no sync of the log brings it back.
+  if (_journal.losses() != _noted_losses)
+    checkpoint_locked();
+  else if (_journal.unsynced())
+    _journal.sync();
+  _unsynced = false;
 }
 
 std::vector<ObjectId> RetentionStore::retain_named_locked(RetentionClass type, const std::map<contract::NamedClaim, std::vector<ObjectId>>& by_claim,
@@ -994,14 +1008,24 @@ std::vector<ObjectId> RetentionStore::retain_named_locked(RetentionClass type, c
     }
   }
   refused = sorted_unique(std::move(refused));
-  if (frames.empty()) return refused;
+  if (frames.empty()) {
+    // A claim held already may be one whose sync is still owed.
+    if (!deferred) settle_claims_locked();
+    return refused;
+  }
   // Worked out before any is journalled, as retain_batch's are.
   std::vector<ObjectTrie::Change> changes;
   for (const auto& [key, record] : touched)
     if (record.changed) changes.push_back(change_to(key, record.entries));
   for (const auto& frame : frames) (void)_journal.append_unsynced(frame);
-  if (!deferred) _journal.sync();
+  if (!deferred) {
+    _journal.sync();
+  } else if (!_unsynced) {
+    _unsynced = true;
+    _noted_losses = _journal.losses();
+  }
   install_named_locked(type, changes);
+  if (!deferred) settle_claims_locked();
   checkpoint_if_due_locked();
   return refused;
 }
