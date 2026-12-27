@@ -431,6 +431,15 @@ member is still paid, passes before the code, since today's drain is plain, and 
 Decided while writing it: a number closed at one member does not end the pass, the other members are still given the claim before the debt turns plain; an offer that any peer answered `put_closed` owes all its copies plainly;
 a replica whose barrier is still to be asked for is not refused by a closed number, since its claim was made; a member's probe answers "lacks" for a closed number, and the put that follows is what names it closed.
 
+**The hold fills the claim (designed 19:35Z, nothing written; the next slice of stage 2).**
+- `OperationHold::claim()` gives the whole `contract::PutClaim`: the space of its view, and `number()`. The store keeps taking the claim alone (`WriteOptions::claim`, `offer_control`'s last argument) and knows nothing of holds: the context is where the two meet.
+- `context.h` gains forms that take the writer's hold: `Objects::write` (both), `Control::put`, `Control::offer` (all but the deprecated one). Each adds the ids to the hold first, then takes the claim, then puts. The forms without a hold stay as they are at version 9 and are refused
+  `no_space_named` at version 10, where `ClassedWrite::hold` and `grace_only` say the same two things (`context_v10.h`, fifth revision). A caller that gives a hold and a claim of its own is refused with `std::invalid_argument`.
+- An id `add` returns was marked by a delete already: it is put without asking whether it is here. `Control::put` makes this node's own claim before the bytes, durably, as `offer_control` does for a peer's.
+- A number that cannot be given (`open_put` throws: the state device, or a restored store) puts nothing: the write's evidence says why, and nothing is sent.
+- Tests, red first: a write under a hold stands claimed on every holder counted, this node included; two puts of one hold have one number, two holds have two; a CONTROL put and its offer likewise; the commit given the hold closes the number and the holders release; a hold dropped with no commit
+  releases too; no number, no bytes anywhere; a form without a hold claims nothing, as today; after stop each form answers by name.
+
 **To settle with step 6:** a holder that still has claims of an author R17 dropped: no entry must not read as "never closed" for ever.
 Its red test is named now, by the coordinator's order: `LedgerPutClaims.ADroppedAuthorsPutClaimsStillGo`.
 
