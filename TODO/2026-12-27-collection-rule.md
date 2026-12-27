@@ -303,3 +303,24 @@ yes to an offered head finds its tree nodes, DATA and CONTROL young; b answers n
 - When this node's own head is the offered head's parent both differences are one: `hold_beyond_own(..., introduced_held = true)` then renews nothing a second time. Only the accept handler passes it.
 - `StoragePool::renew` asks each backend once, for all it holds of the batch, so a batch waits once on each disk; one that throws is taken offline and its share is asked of the next.
 - `renew` waits for the touch records to be durable before it answers, as a put does; `touch` still does not wait.
+
+## Stage 2, before its design (2026-12-27, reading only; nothing decided)
+
+The format agreed on 2026-12-21 (`2026-12-21-collection-liveness.md`, "Stage 2, the contract and the formats") was an addition to layout v19. Later rulings change
+it, and the design has to join the two:
+
+- **Layout v20, one way, every node together.** So the parts of the older text that served a mixed cluster (the fallback to the old wire types, the old forms) are
+  likely not needed. Claims already on disk still need their rule: "only where every standing head's clock covers the claim, under an author proven to be that
+  space's own; else 30 days".
+- **The space is named by the put's hold** (`heads::OperationHold`), not by an id beside it.
+- **The put number of D is new.** The older claim is keyed by space and author with the commit's sequence; D's is a separate number, because a later commit may land
+  first. The head carries, for its author, the lowest put number still open.
+- **Journal operation 4 is taken** by `put_again` (`ledger/retention.cpp`), so "4 add with space, 5 release with space" become 5 and 6. A frame of an unknown
+  operation is refused by name.
+- As the ledger stands: a record holds `adds` and `removed` by node and `put_again_ms`, within `ObjectTrie::value_max`; a release removes only what the clock
+  dominates; `ledger::Holds` is this node's memory only, a count for each id.
+- `feature/claim-spaces` holds one red test and no code: `NodeMaintenance.AReferenceACommitEndsLeavesAHolderWithoutTheSpace`. It joins stage 2's red tests.
+
+**Left to read:** `ledger/claim_debts`, `ledger/owed_copies.h`, the put message and its handler (`store/messages.h`, `store/storage_server.cpp`), `ClaimBarrier` and
+`Space::claim` (`heads/space.cpp`), `heads::OperationHold`, the head's encoding, the abstentions in `heads/register_reachability.cpp`, and "The delete rule: the
+cases" in `2026-12-26-cluster-design-dagda-half.md`.
