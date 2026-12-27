@@ -335,5 +335,104 @@ TEST(StorePutClaim, AClaimThatCannotBeMadeDurableLeavesTheCopyPending) {
   EXPECT_TRUE(met->met);
 }
 
+// A holder that restarted can have the bytes and not the claim: asked again, it makes the claim before it
+// says it holds the object, and one it can no longer claim is not held.
+TEST(StorePutClaim, AProbeMakesTheClaimAgainBeforeTheObjectCounts) {
+  Cluster cluster;
+  auto& a = cluster.add("a", copies(2));
+  auto& b = cluster.add("b", copies(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  WriteOptions plain;
+  plain.ack_level = Durability::durable;
+  const auto unclaimed = pattern(4096, 24);
+  const auto closed = pattern(4096, 25);
+  const auto claim = claim_of(7);
+  for (const auto& data : {unclaimed, closed}) ASSERT_TRUE(a.store().write(object_id(data), data, plain).met);
+  ASSERT_TRUE(b.claims().retain_named(RetentionClass::data, {{claim.claim(), {object_id(closed)}}}).empty());
+  close(b.claims(), object_id(closed), claim);
+
+  const auto peers = a.context().nodes().active();
+  const auto peer = std::find_if(peers.begin(), peers.end(), [&](const auto& record) { return record.id == b.id(); });
+  ASSERT_NE(peer, peers.end());
+  // The ticket of a process that is gone.
+  message::BarrierRequest probe;
+  probe.ticket.epoch.bytes.fill(0xee);
+  probe.probe = {object_id(unclaimed), object_id(closed)};
+  probe.claim = claim;
+  const auto outcome =
+      a.context().routes().call_and_wait(*peer, message::object_durability_barrier, message::encode_barrier(probe), dannan::sched::FrameType::loader, 10s);
+  ASSERT_TRUE(outcome.reply) << outcome.failure;
+  ASSERT_EQ(outcome.reply->type, dannan::net::message::ok);
+  const auto answer = message::decode_probe_answer(outcome.reply->payload);
+  ASSERT_EQ(answer.present.size(), 1u);
+  EXPECT_EQ(answer.present[0].first, object_id(unclaimed));
+  EXPECT_EQ(b.claims().named_claims(RetentionClass::data, object_id(unclaimed)), standing(claim));
+  EXPECT_TRUE(b.claims().claims_synced());
+  EXPECT_TRUE(b.data().has(object_id(closed)));
+}
+
+// The writer asks under the claim each object was put under, several in one wait: the number closed there
+// since is refused and the other counts.
+TEST(StorePutClaim, ABarrierAcrossAPeersRestartAsksUnderEachClaim) {
+  Cluster cluster;
+  auto& a = cluster.add("a", copies(2));
+  auto& b = cluster.add("b", copies(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto kept = pattern(4096, 26);
+  const auto ended = pattern(4096, 27);
+  auto options = under(claim_of(8));
+  options.deferred = true;
+  const auto first = a.store().write(object_id(kept), kept, options);
+  options.claim = claim_of(7);
+  const auto second = a.store().write(object_id(ended), ended, options);
+  ASSERT_EQ(first.holders(), 2u);
+  ASSERT_EQ(second.holders(), 2u);
+  b.restart();
+  ASSERT_TRUE(cluster.converged());
+  close(b.claims(), object_id(ended), claim_of(7));
+
+  std::vector<WriteEvidence> settled;
+  ASSERT_TRUE(test::wait_until(
+      [&] {
+        settled = a.store().wait(std::vector{first.ticket, second.ticket}, 2s);
+        return settled.size() == 2 && settled[0].settled && settled[1].settled;
+      },
+      30s));
+  EXPECT_EQ(settled[0].on(b.id())->state, ReplicaState::acknowledged) << settled[0].on(b.id())->why;
+  EXPECT_EQ(b.claims().named_claims(RetentionClass::data, object_id(kept)), standing(claim_of(8)));
+  EXPECT_EQ(settled[1].on(b.id())->state, ReplicaState::refused) << settled[1].on(b.id())->why;
+}
+
+// A member dead when the object was put is brought it on its return under the same claim; a copy that
+// reached it by another way, with no claim, does not count for the put.
+TEST(StorePutClaim, AMemberCaughtUpHoldsTheClaimBeforeItCounts) {
+  Cluster cluster;
+  auto& a = cluster.add("a", copies(3));
+  cluster.add("b", copies(3));
+  auto& dead = cluster.add("c", copies(3));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto dead_id = dead.id();
+  dead.stop();
+  ASSERT_TRUE(cluster.dead_to(a, dead_id));
+  const auto data = pattern(4096, 28);
+  const auto claim = claim_of(7);
+  const auto wrote = a.store().write(object_id(data), data, under(claim));
+  ASSERT_NE(wrote.on(dead_id), nullptr);
+  ASSERT_EQ(wrote.on(dead_id)->state, ReplicaState::pending);
+
+  dead.start();
+  std::optional<WriteEvidence> back;
+  ASSERT_TRUE(test::wait_until(
+      [&] {
+        back = a.store().status(wrote.ticket);
+        return back && back->on(dead_id)->state == ReplicaState::acknowledged;
+      },
+      30s));
+  EXPECT_EQ(dead.claims().named_claims(RetentionClass::data, object_id(data)), standing(claim));
+}
+
 }  // namespace
 }  // namespace dagda::store

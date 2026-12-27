@@ -263,14 +263,22 @@ DAGDA_EXPORT Bytes encode_ticket(const DurabilityTicket& ticket);
 DAGDA_EXPORT DurabilityTicket decode_ticket(std::span<const uint8_t> payload);
 
 /// object_durability_barrier: the ticket, then, to ask again after the
-/// peer's process changed, u32 count and the ids (at most max_barrier_probe).
+/// peer's process changed, u32 count and the ids (at most max_barrier_probe),
+/// then, when they were put under a claim, that claim as encode_object says one.
 struct DAGDA_EXPORT BarrierRequest {
   /// What the barrier is to cover.
   DurabilityTicket ticket;
   /// The objects to look for afresh; empty for a first ask.
   std::vector<ObjectId> probe;
+  /// The claim every one of them was put under, which the peer makes again, durably, before it says it
+  /// holds one: a restart can keep the bytes and lose the claim. Nothing for objects put under none.
+  std::optional<contract::PutClaim> claim = std::nullopt;
 };
+/// With no claim the bytes are what they were before a probe could carry one. Throws
+/// std::invalid_argument for a claim with no ids, or with no space, author or number.
 DAGDA_EXPORT Bytes encode_barrier(const BarrierRequest& request);
+/// Throws dannan::net::DecodeError for too many ids, fewer than the count, a claim with no ids or one
+/// that is not whole, and anything after it.
 DAGDA_EXPORT BarrierRequest decode_barrier(std::span<const uint8_t> payload);
 
 /// The reply to a probe: the peer's current epoch, u32 count, then each id it

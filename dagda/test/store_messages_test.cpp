@@ -223,6 +223,37 @@ TEST(StoreMessages, ABarrierProbeAndItsAnswer) {
                dannan::net::DecodeError);
 }
 
+// A probe for objects put under a claim says it after the ids, as a put does; without one the bytes are
+// what they were.
+TEST(StoreMessages, ABarrierProbeCarriesTheClaimItsObjectsWerePutUnder) {
+  contract::PutClaim claim;
+  claim.space.bytes.fill(0x51);
+  claim.author.bytes.fill(0xa1);
+  claim.number = 7;
+  BarrierRequest request{ticket_of(0, 3, 7, 2), {id_a, id_b}};
+  const auto without = hex(encode_barrier(request));
+  request.claim = claim;
+  const auto with = without + "fe" + hex(claim.space.bytes) + hex(claim.author.bytes) + "0000000000000007";
+  EXPECT_EQ(hex(encode_barrier(request)), with);
+  EXPECT_FALSE(decode_barrier(unhex(without)).claim);
+  std::optional<BarrierRequest> back;
+  ASSERT_NO_THROW(back = decode_barrier(unhex(with)));
+  EXPECT_EQ(back->ticket, request.ticket);
+  EXPECT_EQ(back->probe, request.probe);
+  EXPECT_EQ(back->claim, std::optional(claim));
+
+  EXPECT_THROW(decode_barrier(unhex(with + "00")), dannan::net::DecodeError);
+  EXPECT_THROW(decode_barrier(unhex(with.substr(0, with.size() - 2))), dannan::net::DecodeError);
+  EXPECT_THROW(decode_barrier(unhex(without + "01")), dannan::net::DecodeError);
+  // A number of zero, on either side.
+  EXPECT_THROW(decode_barrier(unhex(with.substr(0, with.size() - 1) + "0")), dannan::net::DecodeError);
+  request.claim->number = 0;
+  EXPECT_THROW(encode_barrier(request), std::invalid_argument);
+  // A first ask names no object, so it has no claim to make.
+  EXPECT_THROW(encode_barrier({request.ticket, {}, claim}), std::invalid_argument);
+  EXPECT_THROW(decode_barrier(unhex(hex(encode_ticket(request.ticket)) + "00000000" + with.substr(without.size()))), dannan::net::DecodeError);
+}
+
 // retain_objects: class, origin, sequence, count, ids.
 TEST(StoreMessages, AClaimIsClassDotThenIds) {
   RetainRequest request;
