@@ -119,8 +119,9 @@ and got back as held, or one that a current head still names. An object retained
 `unheld` must be written again before it is named.
 
 Each of these starts the object's grace again on the node that says yes: a write of bytes it already
-holds, a claim, and a head it accepts whose changed keys hold the object. The time is durable before the
-answer. A node that cannot set it does not say yes: the write fails, or the object is answered as not
+holds, a claim, and a head it accepts whose changed keys hold the object. For a packed
+object the new time is on the disk before the answer; for one in a file of its own, a power loss just
+after may lose it. A node that cannot set it does not say yes: the write fails, or the object is answered as not
 held. A key written again with the same object counts as changed.
 
 `Context::Objects::copies` says how far an object has got. It asks every hosting node present at

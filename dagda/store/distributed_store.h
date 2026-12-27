@@ -813,7 +813,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// Claims here whichever of `ids` this node holds, and returns the rest, sorted
   /// and unique (Macha's retain_data_here).
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot);
-  /// Makes each of these DATA objects held here young, durably, and returns, sorted and unique, those this
+  /// Makes each of these DATA objects held here young, as LocalStore::renew does, and returns, sorted and unique, those this
   /// node does not hold: absent, marked by a delete, or on a disk that could not mark it, which goes
   /// offline. Asks no peer. Waits on the device, under each object's claim stripe.
   std::vector<ObjectId> renew_data_here(const std::vector<ObjectId>& ids);

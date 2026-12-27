@@ -235,7 +235,7 @@ class DAGDA_EXPORT StoragePool final : public contract::ObjectStore {
   /// takes it (LocalStore::put_sealed); either role. Throws
   /// std::invalid_argument for a record whose sizes disagree.
   bool put_sealed(const ObjectId& id, const LocalStore::SealedObject& sealed, const ledger::PutClasses& classes = {});
-  /// Makes each of `ids` young on one online backend that holds it, durably (LocalStore::renew), and
+  /// Makes each of `ids` young on one online backend that holds it, as LocalStore::renew does, and
   /// returns, sorted, those none did: not here, or here only where it could not be marked. A backend that
   /// cannot mark one goes offline, as for any failed write, and the next is asked.
   std::vector<ObjectId> renew(std::span<const ObjectId> ids);
