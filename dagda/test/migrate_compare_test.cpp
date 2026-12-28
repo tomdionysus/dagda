@@ -928,6 +928,29 @@ TEST(MigrateComparePass, APassWritesNothingUnderAnyStore) {
   EXPECT_EQ(listing(), migrated);
 }
 
+// What a running node has under way looks like what a crash left: a temporary not yet renamed, and a
+// record whose header is written and whose body is not. Opening a store removes the one and cuts the
+// other, so a pass must open none. In every store, the two are there afterwards, byte for byte.
+TEST(MigrateComparePass, APassLeavesATemporaryAndATornPackTailInEveryStore) {
+  Bed bed;
+  std::map<std::filesystem::path, Bytes> planted;
+  for (const auto& root : {bed.v18.backend, bed.v18.control, bed.v18.cache}) {
+    std::filesystem::create_directories(root / "objects");
+    std::filesystem::create_directories(root / "packs");
+    legacy::write_file(root / "objects" / "0123.tmp.4242.1", bytes_of("half of an object"));
+    legacy::write_file(root / "packs" / ".compact-9.tmp", bytes_of("half of a pack"));
+    legacy::write_file(legacy::pack_path(root, 9), Bytes(40, 0x5a), true);
+    for (const auto& path : {root / "objects" / "0123.tmp.4242.1", root / "packs" / ".compact-9.tmp", legacy::pack_path(root, 9)})
+      planted[path] = legacy::read_file(path);
+  }
+  ASSERT_EQ(planted.size(), 9u);
+  (void)bed.pass("before");
+  for (const auto& [path, bytes] : planted) {
+    ASSERT_TRUE(std::filesystem::exists(path)) << path;
+    EXPECT_EQ(legacy::read_file(path), bytes) << path;
+  }
+}
+
 // A manifest reads a migrated state in either marker: v20 as the migration leaves it, v19 as an
 // older one did.
 TEST(MigrateComparePass, AMigratedStateIsReadUnderEitherMarker) {
