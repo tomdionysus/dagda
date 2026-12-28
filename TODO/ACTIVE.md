@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 20:35Z).** Repair of what nothing names is closed (`d68ae862`, pin `f84d4f5f`; the whole suite in `COMPLETED.md`).
+**Now (28 December, 20:26Z).** Repair of what nothing names is closed (`d68ae862`, pin `f84d4f5f`; the whole suite in `COMPLETED.md`).
 
 Running:
 - build-host-2, three cores, claim `lanes`: the full build of `b75b9b42` (lanes and memory waits) is **clean, 255 of 255, no errors** (`/srv/dagda-mends`). The first start (20:22Z) was a run fault: the test directories in the new tree were not the test user's, so 286 cases stopped before their bodies; it counts for nothing. Started again: the 287 named cases of the owed pass and the memory waits (`run.sh named1`, filter in `build/scratch/lanes/filter1.txt`, `named1.exit`, `named1.log`). `LedgerShadowClaims`' and other due reds are not among them. Then the breaks (`breaks.sh`), then the claim is released.
