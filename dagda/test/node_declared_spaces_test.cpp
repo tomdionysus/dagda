@@ -489,6 +489,40 @@ TEST(NodeDeclaredSpaces, AReplacedHeadIsNotHeld) {
   a.stop();
 }
 
+// A put with no hold is kept by the grace alone. Gone before its commit, the commit is refused, saying which object
+// is missing, and nothing is published; put again, the same commit stands. No head ever names what no node holds.
+void a_commit_over_a_missing_object_is_refused(bool control) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  const auto put_it = [&] { return control ? control_object(a, 101) : data_object(a, 101); };
+  const auto id = put_it();
+  ASSERT_TRUE(control ? a.control().remove(id) : a.data().remove(id));
+  ASSERT_FALSE(control ? a.control().has(id) : a.data().has(id));
+  const auto& replica = a.dagda_node().spaces()->find(space)->replica();
+  const auto before = replica.committed_identity();
+  const auto commit = [&] {
+    return a.api().heads().mutate_delta(space, test::neutral_mutation([&](test::NeutralEditing& editing) {
+                                          auto item = test::make_group(1);
+                                          item.refs = {ref_to(id, control)};
+                                          editing.delta.upsert_keys["k"] = item;
+                                        }),
+                                        call_deadline);
+  };
+  const auto refused = commit();
+  EXPECT_FALSE(refused.finished) << "committed over an object no node holds";
+  EXPECT_NE(refused.why.find(store::to_string(id)), std::string::npos) << "does not say which object: " << refused.why;
+  EXPECT_EQ(replica.committed_identity(), before) << "a head that names it was published";
+  ASSERT_EQ(put_it(), id);
+  const auto stands = commit();
+  EXPECT_TRUE(stands.finished) << stands.why;
+  a.stop();
+}
+TEST(NodeDeclaredSpaces, ACommitOverAMissingDataObjectIsRefusedAndSaysWhich) { a_commit_over_a_missing_object_is_refused(false); }
+TEST(NodeDeclaredSpaces, ACommitOverAMissingControlObjectIsRefusedAndSaysWhich) { a_commit_over_a_missing_object_is_refused(true); }
+
 // Forced test 11e: what a merge brings that no commit here put. While the merge is made, a peer's own merge of
 // the same two heads arrives with a change that lets the object go, and every wait runs out. The merge is published
 // all the same, beside the peer's, and what it names is here until a later merge drops it.
