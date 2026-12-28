@@ -4,6 +4,21 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+
+## The owed lanes' breaks (28 December, 20:54Z, build-host-2, `b75b9b42`, pin `f84d4f5f`)
+
+Each guard taken out by itself, its own cases run once, the sources then restored and built again (exit "done").
+
+| Break | Ran | Red |
+|---|---|---|
+| `since` | 2 | 2 |
+| `renew` | 2 | 2 |
+| `serial` | 6 | 5 |
+| `cursor` | 1 | 1 (the one `serial` leaves green, `OwedPastASilentCheck.AnObjectNeverAnsweredForDoesNotHoldBackTheRest`) |
+| `quiet` | 1 | 1 |
+| `back` | 1 | 1 |
+| `firstyes` | 2 | 2 |
+
 ## 28 December: the owed lanes and the memory waits, their named cases (`b75b9b42`)
 
 build-host-2, arm64, release, three cores, pin `f84d4f5f`; the full build clean, 255 of 255. Read 20:31Z: **287 ran, 286 passed, 1 failed, 0 skipped.**
