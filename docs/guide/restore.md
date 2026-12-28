@@ -32,6 +32,11 @@ from before 0.9.0. Those only a peer can show, and only where it knows a number 
 one the restored files had set aside. So `own_unchecked` can turn into `restored` later: register with
 `watch_restored` first, then ask.
 
+The node's record of which authors are proved to be which space's own
+(@ref registers_trust "Whose word a claim is judged on") goes the same way. In a directory known to be a copy it is
+dropped and proved again. After a snapshot or a whole machine put back, on a file system with no birth time, or in a
+backup from before 0.9.0, the old record is believed until something read later contradicts it.
+
 A mark stands over restarts until the host clears it by its id, with `clear_restored` or
 `clear_state_restored`. Status shows the count as `dagda.restored.marks` and
 `dagda.heads.<space>.restored_marks`, and each restore found is a warning in the log.

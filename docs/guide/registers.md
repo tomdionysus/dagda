@@ -118,8 +118,10 @@ accepted, with a reason that says the record is full; it takes a member that run
 such claims. The member's return, or its retirement, frees them.
 
 A copy this node places on another member, by a write, prompt replication or repair, carries this node's claims on the
-object: the member is marked before the copy goes, and the claims are made there once it has landed. So a member that
-joins later, and was owed nothing, does not keep a copy that no claim lets go of. A member that does
+object: the member is marked before the copy goes. A copy this node sends of its own accord, as repair does, takes the
+claims with it in the same message, and the member judges them first: where every one is over there, the copy is not
+stored and nothing more is owed. After a host's own write, which is stored whatever older claims say, the claims are
+made once it has landed. So a member that joins later, and was owed nothing, does not keep a copy that no claim lets go of. A member that does
 not answer holds back no other: each has its own lane. If the claims cannot be made then, or more copies than
 `StoreOptions::placed_claims` wait for theirs, the member is walked.
 
@@ -161,6 +163,18 @@ space's own, nothing says whose claim it is, and the copy is kept:
   none.
 
 All three are as the collector's last look through all the claims found them.
+
+### Whose word a claim is judged on {#registers_trust}
+
+An author is taken as a space's own on what this node knows itself: the author file it keeps for the space, or a commit
+here that shows it, checked against its hash. In a declared space it is also taken on a present member's word about the
+authors that member made itself, over the authenticated session between the two nodes, and only for authors that the
+heads here list. What was proved so is kept in a file sealed under this node's own key.
+
+**An authenticated member is trusted on its own authors.** Nothing here checks that answer further. A member that lies,
+and gives as one space's own an author that claims in another too, can make a claim look covered when it is not, and so
+get a copy freed early. That gives it nothing new: a member can already delete any object. What keeps
+such a node out is the cluster's admission, not this check.
 
 A store that has no such record yet, as every store has at its first open on 0.9.0, marks every member once, since
 nothing says which claims an earlier version lost.
