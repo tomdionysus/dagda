@@ -2693,6 +2693,55 @@ TEST(NodeDeclaredSpaces, ACopyRepairPlacesIsNotClaimedWhereTheHeadsArePastItsCla
   at.stop();
 }
 
+// A copy recorded as owed goes with its claims, and the member calls each of them over: it is owed no copy, so the
+// debt ends there instead of being tried for ever. The writer starts again first, since a write's own ticket brings its
+// copy whatever became of older claims.
+TEST(NodeDeclaredSpaces, AnOwedCopyWhoseClaimsAreOverThereClosesItsDebtAndBringsNothing) {
+  MemberPastTheClaim at;
+  ASSERT_NO_FATAL_FAILURE(at.collected_there(136));
+  store::WriteOptions durable;
+  durable.ack_level = store::Durability::durable;
+  (void)at.a.store().write(at.id, test::numbered(136), durable);
+  at.a.restart();
+  ASSERT_TRUE(at.bed.cluster.converged());
+  ASSERT_EQ(at.a.store().owed_count(), 1u) << "no copy is owed, so nothing is tested";
+  ASSERT_FALSE(at.b.data().has(at.id));
+  const auto sent = at.b.calls_of(store::message::repeat_object);
+  at.held_back->store(false);
+  EXPECT_TRUE(test::wait_until([&] { return at.a.store().owed_count() == 0; })) << "a copy nobody is owed is tried for ever";
+  EXPECT_GT(at.b.calls_of(store::message::repeat_object), sent) << "the debt ended and the member was never asked";
+  EXPECT_FALSE(at.b.data().has(at.id)) << "brought back where its heads let it go";
+  EXPECT_FALSE(at.b.claims().retained(RetentionClass::data, at.id)) << "claimed under a claim that is over there";
+  at.stop();
+}
+
+// The claims that went with a copy are made: the member is not sent them again once it has landed.
+TEST(NodeDeclaredSpaces, TheClaimsMadeWithAPlacedCopyAreNotSentAgain) {
+  RepeatPair at;
+  at.a.options().store.owed_retry = 1s;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  const auto id = data_object(at.a, 137);
+  ASSERT_EQ(data_object(at.b, 137), id);
+  const auto named = put(at.a, at.space, "k", {ref_to(id)});
+  ASSERT_TRUE(named);
+  ASSERT_TRUE(at.repeated(at.space));
+  ASSERT_TRUE(at.b_follows(at.space));
+  const auto nobody_behind = [&] { return test::wait_until([&] { return at.a.store().claims_owed().behind.empty(); }); };
+  ASSERT_TRUE(nobody_behind());
+  ASSERT_TRUE(at.b.data().remove(id));
+  const auto copies = at.b.calls_of(store::message::repeat_object);
+  const auto claims = [&] { return at.b.calls_of(store::message::repeat_claims) + at.b.calls_of(store::message::retain_objects); };
+  const auto before = claims();
+  (void)at.a.run_maintenance_once();
+  ASSERT_TRUE(test::wait_until([&] { return at.b.data().has(id); })) << "repair sent the member nothing, so nothing is tested";
+  ASSERT_TRUE(nobody_behind()) << "the claim of the placed copy was never settled";
+  EXPECT_EQ(at.b.calls_of(store::message::repeat_object), copies + 1);
+  EXPECT_EQ(claims(), before) << "claims the copy brought were sent a second time";
+  EXPECT_TRUE(at.b.claims().claims(RetentionClass::data, id).adds.contains(named.author));
+  at.a.stop();
+  at.b.stop();
+}
+
 // A delete ends only the claims its clock covers. A later commit names the object again while no listing there
 // covers what the delete left: it is owed under its own number, and paid.
 TEST(NodeDeclaredSpaces, ALaterCommitIsStillPaidWhereADeleteCameBeforeItsHead) {
