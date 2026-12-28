@@ -4,6 +4,15 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 28 December: the owed lanes and the memory waits, their named cases (`b75b9b42`)
+
+build-host-2, arm64, release, three cores, pin `f84d4f5f`; the full build clean, 255 of 255. Read 20:31Z: **287 ran, 286 passed, 1 failed, 0 skipped.**
+
+- Green now: the seven lane cases (`OwedPastASilentPeer` 3, `OwedPastASilentCheck` 2, `OwedPastASilentClaim` 1, `OwedToAQuietPeer` 1) and the eight due `StoreMemoryWait` cases.
+- Red, due: `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (test 18 of the collection rethink; `finish_push` reads the claim before it waits).
+- An earlier start counts for nothing: the new tree's test directories were not the test user's, so 286 cases stopped before their bodies.
+- Still owed: the breaks, one for each guard.
+
 ## 28 December: the owed lanes' cases seen red, and the suite's three mended cases green
 
 build-host-3, arm64, release, pin `f84d4f5f`: the test files of `4e6defb9` over the code of `d68ae862`, which has no lanes. Read 19:33Z: **9 ran, 4 passed, 5 failed.**
