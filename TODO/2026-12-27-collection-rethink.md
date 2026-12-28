@@ -141,7 +141,13 @@ freed only when it is known to belong to no live space anywhere.
   3. Every member this node knows now has answered or was retired. One that joined since the round
      began must answer too.
 
-  This is enough because a commit that counts this copy claims it here before it is published (for
+  **Not enough by itself (28 December, by reading; the coordinator's change):** a claim can pass from a
+  member not asked yet to one that has answered, and condition 1 sees only what reaches this node. So
+  the members are asked twice, the second time after every first answer is in, each watching from the
+  first for such a claim coming in; the object goes only when every one said no both times. The same
+  round ends a delete's record (`ACTIVE.md`). Its own red test.
+
+  For what reaches this node the three are enough, because a commit that counts this copy claims it here before it is published (for
   CONTROL only once the fault below is mended): it
   came before the free and keeps the object, or comes after, finds no copy here and may not count one.
 - **A put in progress:** under a hold, its copy carries the put's claim (seen by every reader through

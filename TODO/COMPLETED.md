@@ -13,6 +13,14 @@ Dannan `f84d4f5f`, Release, 255 steps, no compile error. Unbroken: owed 4 of 4 g
 - *Red under their breaks, by their own assertions:* `factshead` 1 of 1, `acceptlate` 3 of 3. The three unsteady cases are forced, and count.
 - *Red on the unbroken tree, 8:* 7 by design (`FactsMissingOr...`, a commit over a missing object 2, `WhatAMergeBringsStaysWithThePeersHeadThePrimary`, the late repeat 3) and `WhatAMergeBringsBackStays...`, a test fault, mended in `d50d8887`. `mergehold` stopped at the same fault and proves nothing here.
 
+## 2026-12-28 - The merge case and a delete that comes first (named3.sh, build-host-4)
+
+Tree `a3942985` with the test file of `e5785635`; a first start ended at a compile error in the new test. 04:00Z.
+
+- `WhatAMergeBringsBackStaysThoughThisNodeHadLetItGo` green; red under `mergehold`, among its failures "swept while the merge that brings it is made" and "collected under the merge that brings it".
+- `ALateRepeatOfAClaimDoesNotBringWhatADeleteNamedBeforeTheObjectCame` red as wanted: the object is placed and claimed at the member after the delete.
+- The other two of that kind stopped at their premise (the member held the claim already): no result.
+
 ## 2026-12-28 - The mends and their breaks on 66dc8acf (runmends.sh, build-host-3), suite stopped at 823
 
 Two earlier starts gave no counts (a compile error; test-tmp not writable by `nobody`). Third start, 03:12Z. Suite: 823 of 2307 ran, 65 red, stopped by hand at about 03:21Z because every failure in all 65 was `the store sent dagda/have_control_objects as loader`; in Context 2, ThreeInARow 1, HeadsCaughtUp, HeadsExchange, HeadsSpace, HeadsPolicy, HeadsMessages, HeadsReconcile, HeadsSurvey, HeadsOfflineRestamp, NodeHeads 2, NodeHeadsRestored 2. Cases after that point did not run.
