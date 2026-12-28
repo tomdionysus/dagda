@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 21:50Z).** The late claimer is written whole on `feature/space-references` (local tip `8619f7d0`), senders and migration tools included; its second compile is running.
+**Now (28 December, 21:45Z).** The late claimer is written whole on `feature/space-references` (local tip `8619f7d0`), senders and migration tools included; its second compile is running.
 
 Running:
 - build-host-2, three cores, claim `lanes`, until 22:54Z at most: the compile alone of `4c1f5ed2` (`compile.sh tip3`; `tip3-build.log`, `tip3.exit`). `tip2` (`e3b9ed05`) failed on two causes in the library, both mended there: `RepeatHere` took a logger type that does not exist, and a `std::min` of two types. The tests were not reached, so more errors may follow. `a0deb14d` adds test cases and guide text only and is not shipped. The guide names the delete record's three figures (docs/guide/registers.md).
