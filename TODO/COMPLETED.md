@@ -4,6 +4,10 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 2026-12-28: a fetched CONTROL copy takes no claims: the red tests seen red (`e4941f72` on the unmended `eeac9ce2`, build-host-3, Dannan `f84d4f5f`)
+
+2 ran, 2 failed, each at its own assertions, on a tree compiled first: `StoreControlFetch.AFetchedCopyTakesItsSendersClaims` (the copy's claims are empty where the sender holds two) and `.AReplyThatDoesNotSayItsClaimsIsRefusedByName` (the reply is taken, the copy stored and called held). The mend is `d6d36da0`.
+
 ## 2026-12-28: two tests mended, one more seen red (`1830d1ad`, build-host-4, Dannan `f84d4f5f`)
 
 small.sh, 10:54Z to 11:02Z, one process a case, each filter ran exactly one case:
