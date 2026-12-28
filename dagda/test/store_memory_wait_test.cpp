@@ -16,9 +16,11 @@
 #include <chrono>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "dagda/store/distributed_store.h"
@@ -53,10 +55,9 @@ Leases fill(ClusterNode& node, WorkClass work) {
 
 uint64_t waits(ClusterNode& node, WorkClass work) { return node.context().budget().stats().waits[static_cast<size_t>(work)]; }
 
-// An extent larger than background work may ever hold on this node, though the node itself has the
-// room: the read is refused at once, whatever deadline it was given, says that memory is why, and
-// is counted and logged. Foreground, whose class can hold it, still reads.
-TEST(StoreMemoryWait, AReadThatCanNeverFitItsClassIsRefusedAtOnceAndByName) {
+// A node whose background work can never hold an extent; every other class can. Background has what
+// the control, foreground and loader reserves leave: 2 MiB and half an extent.
+ClusterNodeOptions too_small_for_background() {
   ClusterNodeOptions options;
   const uint64_t extent = options.store.extent_size;
   options.configure = [extent](dannan::NodeConfig& config) {
@@ -66,6 +67,14 @@ TEST(StoreMemoryWait, AReadThatCanNeverFitItsClassIsRefusedAtOnceAndByName) {
     config.reassembly_reserve_bytes = 2ull << 20;
     config.memory_bytes = (18ull << 20) + extent + extent / 2;
   };
+  return options;
+}
+
+// An extent larger than background work may ever hold on this node, though the node itself has the
+// room: the read is refused at once, whatever deadline it was given, says that memory is why, and
+// is counted and logged. Foreground, whose class can hold it, still reads.
+TEST(StoreMemoryWait, AReadThatCanNeverFitItsClassIsRefusedAtOnceAndByName) {
+  const auto options = too_small_for_background();
   Cluster cluster;
   auto& node = cluster.add("node", options);
   cluster.start_all();
@@ -89,6 +98,48 @@ TEST(StoreMemoryWait, AReadThatCanNeverFitItsClassIsRefusedAtOnceAndByName) {
   playback.frame = FrameType::foreground;
   playback.deadline = 30s;
   EXPECT_NE(node.store().read(id, playback).object, nullptr);
+}
+
+// What the operator is told of a class that can never hold an extent; nothing published is no answer.
+std::optional<std::string> never_fits(ClusterNode& node) {
+  node.dagda_node().publish_status();
+  const auto snapshot = node.context().status().snapshot();
+  const auto found = snapshot.values.find("dagda.store.memory_never_fits");
+  if (found == snapshot.values.end()) return std::nullopt;
+  return std::get<std::string>(found->second);
+}
+
+// The same node says so when it opens, before any read asks: it runs and serves what it can, and
+// names the class, the extent and the room once as an error and in its status for as long as it
+// stands. Refusing to open would leave a small node down after an upgrade that found it running.
+TEST(StoreMemoryWait, ANodeWhoseMemoryCannotHoldAnExtentOfAClassOpensAndSaysSo) {
+  const auto options = too_small_for_background();
+  const uint64_t extent = options.store.extent_size;
+  Cluster cluster;
+  auto& node = cluster.add("node", options);
+  ASSERT_NO_THROW(cluster.start_all());
+  ASSERT_TRUE(cluster.converged());
+  const std::string said = "background extent_bytes=" + std::to_string(extent) + " room_bytes=" + std::to_string((2ull << 20) + extent / 2);
+  EXPECT_EQ(node.log().count(dannan::status::LogLevel::error, said), 1u);
+  EXPECT_EQ(never_fits(node), said);
+
+  const auto bytes = pattern(64 * 1024, 23);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(node.data().put(id, bytes));
+  ReadOptions playback;
+  playback.frame = FrameType::foreground;
+  playback.deadline = 30s;
+  EXPECT_NE(node.store().read(id, playback).object, nullptr);
+}
+
+// A node with room for every class says there is none, and logs nothing of it.
+TEST(StoreMemoryWait, ANodeWithRoomForEveryClassSaysNoneIsShort) {
+  Cluster cluster;
+  auto& node = cluster.add("node");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  EXPECT_EQ(never_fits(node), "");
+  EXPECT_FALSE(test::saw(node.log(), dannan::status::LogLevel::error, "room_bytes="));
 }
 
 // A read whose class is full until its deadline says that memory is why: an operator who sees only
