@@ -30,6 +30,7 @@
 #include "dagda/store/offer_book.h"
 #include "dagda/store/persistent_cache.h"
 #include "dagda/store/remove.h"
+#include "dagda/store/repeated_claim.h"
 #include "dagda/store/storage_pool.h"
 #include "dagda/store/unkept.h"
 #include "dannan/context.h"
@@ -113,6 +114,10 @@ struct DAGDA_EXPORT StorageServerAdmission {
 // A put of DATA is refused 507 storage_full when no online disk has the room, and 503
 // storage_unavailable when no disk is online at all.
 //
+// A claim made again (repeat_claims, repeat_object) is made only while it may still be needed
+// (repeated_claim.h), and answered for each object. One whose sender has given up is refused 408
+// too_late; what was made before that stands.
+//
 // The trie questions (requirement L7): a root question pins the node's
 // current held union under its hash, at most four, each dropped two minutes
 // after it was last asked about; later questions name it. 503
@@ -151,6 +156,9 @@ class DAGDA_EXPORT StorageServer {
     // What this node answers unkept_objects from. None: it answers none of them
     // (503 unkept_unknown), and the asker's objects wait their whole grace.
     std::optional<UnkeptReplica> unkept{};
+    // How far a space's heads here have come, for a claim made again (repeat_claims,
+    // repeat_object). None, or no ledger: every such claim is made.
+    ReadSpaceHeads space_heads{};
   };
 
   StorageServer(dannan::Context& context, Stores stores, StorageServerOptions options = {}, StorageServerAdmission admission = {});
@@ -179,6 +187,9 @@ class DAGDA_EXPORT StorageServer {
   // payload, when the request is the handler's to spend; empty, from a copy.
   dannan::net::Handled handle_put(const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, const dannan::net::Message& request,
                                   std::span<uint8_t> writable);
+  // repeat_claims and repeat_object: judges each claim by this node's heads and last listing, and makes
+  // those that may still be needed, the bytes with them, under the objects' claim stripes.
+  dannan::net::Handled handle_repeat(const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, const dannan::net::Message& request);
   // DATA admission, tried once or waited for up to data_wait.
   std::optional<DataAdmission> admit_data(dannan::sched::FrameType frame, uint64_t bytes, bool wait);
   // A waited admission refused: storage_busy, try later, once data_wait has passed
@@ -199,6 +210,7 @@ class DAGDA_EXPORT StorageServer {
   const contract::ObjectLedger* const _ledger;
   const InventoryCurrency* const _currency;
   const std::optional<UnkeptReplica> _unkept;
+  const ReadSpaceHeads _space_heads;
   OfferBook* const _offers;
   const StorageServerOptions _options;
   const StorageServerAdmission _admission;

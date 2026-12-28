@@ -8,6 +8,7 @@
 #include "dagda/store/repeated_claim.h"
 
 #include <exception>
+#include <utility>
 
 namespace dagda::store {
 namespace {
@@ -36,9 +37,9 @@ std::optional<SpaceId> owner_of(const ReleaseHorizon* listing, const contract::N
 
 }  // namespace
 
-RepeatedClaimCheck::RepeatedClaimCheck(const contract::ObjectLedger& ledger, const ReadSpaceHeads& heads, const std::optional<SpaceId>& named,
-                                       const RetentionDot& dot)
-    : _ledger(ledger), _dot(dot), _named(named.has_value()), _before(ledger.release()), _space(named ? named : owner_of(_before.get(), dot.origin)) {
+RepeatedClaimCheck::RepeatedClaimCheck(const contract::ObjectLedger& ledger, contract::ObjectLedger::ReleaseHandle before, const ReadSpaceHeads& heads,
+                                       const std::optional<SpaceId>& named, const RetentionDot& dot)
+    : _ledger(ledger), _dot(dot), _named(named.has_value()), _before(std::move(before)), _space(named ? named : owner_of(_before.get(), dot.origin)) {
   if (!_space || !heads) return;
   try {
     _heads = heads(*_space);
@@ -53,7 +54,7 @@ ClaimJudgement RepeatedClaimCheck::judge(contract::RetentionClass object_class, 
   if (!_heads || !_heads->listed) return ClaimJudgement::write;
   const auto listing = _ledger.release();
   // Another space may have come to give the author as its own since.
-  if (!_named && owner_of(listing.get(), _dot.origin) != _space) return ClaimJudgement::write;
+  if (!_named && listing != _before && owner_of(listing.get(), _dot.origin) != _space) return ClaimJudgement::write;
   const contract::SpaceCoverage* coverage = nullptr;
   if (listing)
     if (const auto found = listing->spaces().find(*_space); found != listing->spaces().end()) coverage = &found->second;

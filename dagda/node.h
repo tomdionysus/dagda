@@ -806,6 +806,9 @@ class DAGDA_EXPORT Node {
   uint64_t convergence_events() const;
   // What this node answers from when asked whether it keeps a CONTROL object, its own collector included.
   store::UnkeptReplica unkept_replica() const;
+  // How far a space's heads here have come, for the server's claims made again. Throws while the
+  // spaces are not open, or when a head cannot be read.
+  std::optional<contract::SpaceHeads> space_heads(const contract::SpaceId& space) const;
   // One GC pass on the provider registered now. `forced`: due whatever the node's
   // activity and quiet window; `metadata_dirty` holds garbage marking either way
   // (Macha's !metadata_dirty). Whether the collector is settled: its sweep complete

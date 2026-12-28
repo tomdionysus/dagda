@@ -79,7 +79,7 @@ ReadSpaceHeads at(uint64_t sequence, bool listed = true) {
 
 struct StoreRepeatedClaim : ::testing::Test {
   ClaimJudgement judged(const ReadSpaceHeads& heads, const std::optional<SpaceId>& named = space, RetentionClass object_class = RetentionClass::data) {
-    return RepeatedClaimCheck(ledger, heads, named, fifth).judge(object_class, object);
+    return RepeatedClaimCheck(ledger, ledger.release(), heads, named, fifth).judge(object_class, object);
   }
   Published ledger;
 };
@@ -120,7 +120,7 @@ TEST_F(StoreRepeatedClaim, IsUncheckedWhileTheLastListingIsBehindTheHeads) {
 
 TEST_F(StoreRepeatedClaim, IsUncheckedWhenItsCommitCameAfterTheHeadsWereRead) {
   ledger.list({{space, SpaceCoverage{{{author, 4}}, {}, true}}});
-  const RepeatedClaimCheck check(ledger, at(4), space, fifth);
+  const RepeatedClaimCheck check(ledger, ledger.release(), at(4), space, fifth);
   ledger.list({{space, SpaceCoverage{{{author, 5}}, {}, true}}});
   EXPECT_EQ(check.judge(RetentionClass::data, object), ClaimJudgement::unchecked);
 }
@@ -153,7 +153,7 @@ TEST_F(StoreRepeatedClaim, ThatNamesNoSpaceIsJudgedByTheOneItsAuthorBelongsTo) {
 TEST_F(StoreRepeatedClaim, ThatNamesNoSpaceIsMadeWhenAnotherComesToListItsAuthorMeanwhile) {
   const SpaceCoverage owned{{{author, 5}}, {author}, true};
   ledger.list({{space, owned}});
-  const RepeatedClaimCheck check(ledger, at(5), std::nullopt, fifth);
+  const RepeatedClaimCheck check(ledger, ledger.release(), at(5), std::nullopt, fifth);
   ledger.list({{space, owned}, {other, owned}});
   EXPECT_EQ(check.judge(RetentionClass::data, object), ClaimJudgement::write);
 }

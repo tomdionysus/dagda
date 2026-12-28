@@ -40,11 +40,12 @@ enum class ClaimJudgement : uint8_t {
 /// One claim made again, with what was read of its space before any claim stripe was taken.
 class DAGDA_EXPORT RepeatedClaimCheck {
  public:
-  /// `named` is the space the claim names, or nothing when its sender could not tell: then the one space
-  /// `ledger`'s last listing gives the author as its own, if there is one. Reads that space's heads. Throws nothing
+  /// `before` is `ledger`'s last listing, taken before `heads` read anything it answers: one taken for a whole
+  /// message, whose claims may share what was read. `named` is the space the claim names, or nothing when its sender could not tell: then the one space
+  /// `before` gives the author as its own, if there is one. Reads that space's heads. Throws nothing
   /// that `heads` throws: a claim whose heads cannot be read is unchecked. `ledger` must outlive this.
-  RepeatedClaimCheck(const contract::ObjectLedger& ledger, const ReadSpaceHeads& heads, const std::optional<contract::SpaceId>& named,
-                     const contract::RetentionDot& dot);
+  RepeatedClaimCheck(const contract::ObjectLedger& ledger, contract::ObjectLedger::ReleaseHandle before, const ReadSpaceHeads& heads,
+                     const std::optional<contract::SpaceId>& named, const contract::RetentionDot& dot);
 
   /// What to do with the claim on `id`. Called under the object's claim stripe, which no sweep or delete
   /// of it passes meanwhile. Reads the ledger's published horizons, never a head.
@@ -54,7 +55,6 @@ class DAGDA_EXPORT RepeatedClaimCheck {
   const contract::ObjectLedger& _ledger;
   const contract::RetentionDot _dot;
   const bool _named;
-  // The listing the heads were read after.
   const contract::ObjectLedger::ReleaseHandle _before;
   const std::optional<contract::SpaceId> _space;
   std::optional<contract::SpaceHeads> _heads;

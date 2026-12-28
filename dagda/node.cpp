@@ -685,7 +685,8 @@ void Node::open() {
   server.domain = _options.domain;
   _server = std::make_unique<store::StorageServer>(
       _context,
-      store::StorageServer::Stores{*_data, *_control, *_claims, _cache.get(), _ledger.get(), _activity.get(), &_store->offers(), &_currency, unkept_replica()},
+      store::StorageServer::Stores{*_data, *_control, *_claims, _cache.get(), _ledger.get(), _activity.get(), &_store->offers(), &_currency, unkept_replica(),
+                                   [this](const contract::SpaceId& space) { return space_heads(space); }},
       server, store::StorageServerAdmission{_credit.get(), _io.get()});
   if (_options.front) {
     // The server outlives its routes: its destructor unbinds them, waiting
@@ -985,6 +986,12 @@ bool Node::Currency::by_claims() const {
 }
 
 bool Node::reachability_present_locked() const { return _reachability && (_reachability->has_owner() || _register_reachability->open_spaces() > 0); }
+
+std::optional<contract::SpaceHeads> Node::space_heads(const contract::SpaceId& space) const {
+  dannan::contract::Lock currency(_currency_mutex);
+  if (!_currency_open) throw std::runtime_error("the node's spaces are not open");
+  return heads::space_heads(_register_spaces, _spaces.get(), space);
+}
 
 store::UnkeptReplica Node::unkept_replica() const {
   return {*_claims, *_ledger, _currency, [holds = _holds.get()](const store::ObjectId& id) { return holds->held(id); }, _options.garbage_grace, pass_wall()};
