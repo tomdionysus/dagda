@@ -18,7 +18,7 @@ The fix goes on that line, beside the CONTROL refill. Points 1 to 4 stand. Point
 
 Tests, red first, none compiled on this line yet: the three `StoreRepair.AReplacedNode*`, `SmallClaimedObjects.*`, `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim`,
 `.AHolderBackAfterTheReleaseLeavesNoCopyBehind`, `StoreRepair.ANodeThatJoinsASmallClusterGetsWhatNothingNames` (`3f393cc9`), and for the refill
-`NodeDeclaredSpaces.AControlObjectRepairBroughtGoesOnceNothingNamesIt` (`3384d5a6`). To write: a CONTROL copy the push brought goes after its release; one sender for CONTROL among several holders.
+`NodeDeclaredSpaces.AControlObjectRepairBroughtGoesOnceNothingNamesIt` (`3384d5a6`). Written, not compiled: `NodeDeclaredSpaces.AControlObjectAPeersRepairSentGoesOnceNothingNamesIt`, `StoreRepair.OneHolderSendsAReplacedNodeEachControlObject`, `StoreRepair.APeerThatRefusesTheControlQuestionStillGetsItsData`. The last two refuse or count `put_control_object` and must follow the push when it moves to the bytes-and-claim message.
 
 **Accepted 2026-12-11, about 11:20Z** (conditions in `ACTIVE.md`; a copy left unclaimed is documented, no wire change); CONTROL's share of the link (point 6) was settled after. No code of the fix. The survey's cost is measured (below) and the coordinator has it (2026-12-11).
 
