@@ -4,6 +4,14 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 28 December: the mend for undeclared spaces, first run
+
+`0fa90e3c` with a fuller failure message in `sim_store_test.cpp`, pin `f84d4f5f`, build-host-3, read 14:18Z: 15 ran, 13 passed, 2 failed.
+
+- Green: the three undeclared CONTROL-gap cases that were red without the mend (a member that joins later, an author stopped before it delivers, an object a member lacks), the declared forms of the first two, both cases of a member that was away, `NodeDeclaredSpaces.AMissingTreeNodeOfAnUndeclaredHeadHidesOnlyWhatIsUnderIt`, and `StoreControlRefill.*` (5).
+- Red: the declared form of the object a member lacks (a product fault), and `NodeDeclaredSpaces.WhatAnUndeclaredHeadNamesIsCountedMissingAndTheCollectorIsToldNothing` at :353 (cause not known). Both are open in `ACTIVE.md`.
+- Not yet done: the two new `NodeDeclaredSpaces` cases seen red under a break.
+
 ## 28 December: the eight CONTROL-gap cases before the mend for undeclared spaces
 
 `7c2afd4a`, pin `f84d4f5f`, build-host-3: 8 ran, 4 red. A member that joins later (holds 4 of 8) and an author stopped before it delivers (1 of 9): red undeclared, green declared, as the finding says. A member that was away: green in both, by the owed pass. `AControlObjectAMemberLacks...`: red in both (counts 1, not 2), not explained by the finding; open in `ACTIVE.md`.
