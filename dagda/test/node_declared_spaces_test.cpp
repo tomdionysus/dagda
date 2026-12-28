@@ -2339,8 +2339,9 @@ TEST(NodeDeclaredSpaces, ALateRepeatOfAClaimDoesNotPlaceAgainTheDataAMemberRemov
 }
 
 // No head reaches `node` from `source`: neither offered to it, nor answered when it asks. What `also` picks is
-// refused at `node` besides.
-void keep_heads_from(ClusterNode& node, ClusterNode& source, std::function<bool(const dannan::net::Message&)> also = {}) {
+// refused at `node` besides, and what `also_at_source` picks at `source`.
+void keep_heads_from(ClusterNode& node, ClusterNode& source, std::function<bool(const dannan::net::Message&)> also = {},
+                     std::function<bool(const dannan::net::Message&)> also_at_source = {}) {
   const auto& numbers = source.options().exchange.types;
   const std::set<dannan::net::MessageType> offers{numbers.put_history_entry, numbers.put_commit, numbers.accept_commit, numbers.notice};
   const std::set<dannan::net::MessageType> reads{numbers.get_heads,    numbers.get_committed,     numbers.get_current,
@@ -2351,8 +2352,9 @@ void keep_heads_from(ClusterNode& node, ClusterNode& source, std::function<bool(
         return offers.contains(type) || (also && also(message)) ? std::optional(refused()) : std::nullopt;
       });
   source.interpose([=, id = node.id()](dannan::net::MessageType type, const dannan::membership::NodeRecord& peer,
-                                       const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-    return peer.id == id && reads.contains(type) ? std::optional(refused()) : std::nullopt;
+                                       const dannan::net::Message& message) -> std::optional<dannan::net::Handled> {
+    const bool kept = (peer.id == id && reads.contains(type)) || (also_at_source && also_at_source(message));
+    return kept ? std::optional(refused()) : std::nullopt;
   });
 }
 
@@ -2444,6 +2446,72 @@ TEST(NodeDeclaredSpaces, ALateRepeatOfAClaimDoesNotBringWhatADeleteNamedBeforeTh
   ASSERT_TRUE(at.b.data().remove(at.id));
   ASSERT_NO_FATAL_FAILURE(at.delete_there(store::RemoveState::absent));
   at.expect_it_stays_away();
+}
+
+// A member whose heads are past a claim that another node still stands by: `b` followed the commit that named the
+// object, dropped it in its own and collected it, and `a` has not heard of that. The claim `a` owes `b` is over
+// there, and reaches it by none of the paths that repeat it later: neither the walk of a member behind, nor the
+// claim that follows a copy placed on it.
+struct MemberPastTheClaim : RepeatPair {
+  store::ObjectId id;
+  std::shared_ptr<std::atomic<bool>> held_back = std::make_shared<std::atomic<bool>>(true);
+  std::shared_ptr<std::atomic<int>> brought = std::make_shared<std::atomic<int>>(0);
+
+  MemberPastTheClaim() { a.options().store.owed_retry = 1s; }
+  bool b_is_behind() { return !a.store().claims_owed().behind.empty(); }
+  bool nobody_behind() {
+    return test::wait_until([&] { return !b_is_behind(); });
+  }
+  void collected_there(int n) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    id = data_object(a, n);
+    ASSERT_EQ(data_object(b, n), id);
+    ASSERT_TRUE(repeated(space));
+    ASSERT_TRUE(b_follows(space));
+    keep_heads_from(a, b, {}, [held = held_back, count = brought, what = id](const dannan::net::Message& message) {
+      if (!brings(message, what)) return false;
+      if (!held->load()) count->fetch_add(1);
+      return held->load();
+    });
+    ASSERT_TRUE(put(a, space, "k", {ref_to(id)}));
+    ASSERT_TRUE(b_follows(space));
+    ASSERT_TRUE(test::wait_until([&] { return b_is_behind(); })) << "the claim is not owed, so nothing is tested";
+    ASSERT_TRUE(put(b, space, "k", {}));
+    ASSERT_NO_FATAL_FAILURE(collect_beside_a_commit(b, bed.wall));
+    ASSERT_FALSE(b.data().has(id)) << "not collected there, so nothing is tested";
+    ASSERT_TRUE(a.claims().retained(RetentionClass::data, id)) << "a has heard of the release, so nothing is tested";
+  }
+  void stop() {
+    a.stop();
+    b.stop();
+  }
+};
+
+// The bytes are put there again by somebody else, under no claim: the walk finds the object, and must not claim it
+// under a number the member's heads are past, which no later head there would release.
+TEST(NodeDeclaredSpaces, TheWalkOfAMemberBehindMakesNoClaimItsHeadsArePast) {
+  MemberPastTheClaim at;
+  ASSERT_NO_FATAL_FAILURE(at.collected_there(103));
+  ASSERT_EQ(data_object(at.b, 103), at.id);
+  at.held_back->store(false);
+  ASSERT_TRUE(at.nobody_behind()) << "never walked to the end";
+  EXPECT_FALSE(at.b.claims().retained(RetentionClass::data, at.id)) << "claimed by the walk under a claim that is over there";
+  at.stop();
+}
+
+// Repair finds the member short of the object and sends it: neither the copy nor its claim is due there.
+TEST(NodeDeclaredSpaces, ACopyRepairPlacesIsNotClaimedWhereTheHeadsArePastItsClaim) {
+  MemberPastTheClaim at;
+  ASSERT_NO_FATAL_FAILURE(at.collected_there(104));
+  at.held_back->store(false);
+  ASSERT_TRUE(at.nobody_behind()) << "never walked to the end, so the walk may claim the copy and not its placing";
+  at.brought->store(0);
+  (void)at.a.run_maintenance_once();
+  ASSERT_TRUE(test::wait_until([&] { return at.brought->load() > 0; })) << "repair sent the member nothing, so nothing is tested";
+  ASSERT_TRUE(at.nobody_behind()) << "the claim of the placed copy was never settled";
+  EXPECT_FALSE(at.b.claims().retained(RetentionClass::data, at.id)) << "claimed under a claim that is over there";
+  EXPECT_FALSE(at.b.data().has(at.id)) << "brought back where its heads let it go";
+  at.stop();
 }
 
 // A delete ends only the claims its clock covers. A later commit names the object again while no listing there
