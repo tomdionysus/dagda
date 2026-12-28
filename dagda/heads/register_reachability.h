@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "dagda/contract/horizon.h"
 #include "dagda/contract/reachability.h"
 #include "dagda/export.h"
 #include "dagda/heads/record.h"
@@ -253,5 +254,10 @@ std::optional<std::string> registers_behind(const RegisterSpaces& registers, con
 /// How many of the register spaces `registers` names are open in `spaces`, and how many declared
 /// spaces beside them (none with null `spaces`), as RegisterReachability::open_spaces() counts them. Thread-safe, as registers_behind().
 size_t open_register_spaces(const RegisterSpaces& registers, const Spaces* spaces);
+
+/// How far the usable heads of `id` have come, and whether RegisterReachability lists the space; nothing for one not
+/// open in `spaces`. By the heads' records alone: no tree is read. Thread-safe; waits on the spaces' locks and the state
+/// device. Throws when a head cannot be read.
+std::optional<contract::SpaceHeads> space_heads(const RegisterSpaces& registers, const Spaces* spaces, const SpaceId& id);
 
 }  // namespace dagda::heads

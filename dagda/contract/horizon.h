@@ -142,6 +142,13 @@ struct DAGDA_EXPORT SpaceCoverage {
   /// Equal when all three are.
   bool operator==(const SpaceCoverage&) const = default;
 };
+/// How far one space's usable heads have come on this node now, whatever the last listing read.
+struct DAGDA_EXPORT SpaceHeads {
+  /// Each author at the highest commit any usable head lists.
+  RetentionClock commits;
+  /// Whether a listing covers the space: a register space, or one whose every head names all it references.
+  bool listed = false;
+};
 /// The coverage of each space a listing read; one it does not name says nothing.
 using Coverage = std::map<SpaceId, SpaceCoverage>;
 

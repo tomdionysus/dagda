@@ -97,6 +97,7 @@ add_library(dagda SHARED
   store/put_claim.cpp
   store/remove.cpp
   store/repair.cpp
+  store/repeated_claim.cpp
   store/replica_selector.cpp
   store/sealing.cpp
   store/state_layout.cpp

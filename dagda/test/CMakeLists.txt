@@ -131,6 +131,7 @@ add_executable(dagda_tests
   store_put_claim_test.cpp
   store_remove_test.cpp
   store_repair_test.cpp
+  store_repeated_claim_test.cpp
   store_replica_selector_test.cpp
   store_scope_test.cpp
   store_sealing_test.cpp

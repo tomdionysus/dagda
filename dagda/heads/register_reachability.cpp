@@ -210,6 +210,24 @@ std::optional<std::string> registers_behind(const RegisterSpaces& registers, con
 
 size_t open_register_spaces(const RegisterSpaces& registers, const Spaces* spaces) { return answered(registers, spaces).size(); }
 
+std::optional<contract::SpaceHeads> space_heads(const RegisterSpaces& registers, const Spaces* spaces, const SpaceId& id) {
+  const auto* space = spaces ? spaces->find(id) : nullptr;
+  if (!space) return std::nullopt;
+  const auto heads = space->usable_heads();
+  contract::SpaceHeads out;
+  bool says = space->spec().tree && !heads.empty();
+  for (const auto& head : heads) {
+    const auto fields = space->fields(viewed(*space, head));
+    if (!fields.values_say_references) says = false;
+    for (const auto& [author, sequence] : fields.clock) {
+      auto& highest = out.commits[author];
+      highest = std::max(highest, sequence);
+    }
+  }
+  out.listed = says || registers.find(id) != nullptr;
+  return out;
+}
+
 RegisterReachability::RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes,
                                            const dannan::contract::TimeSource* time, std::chrono::milliseconds epoch_window)
     : _registers(registers), _spaces(spaces), _nodes(std::move(nodes)), _time(time), _epoch_window(epoch_window) {
