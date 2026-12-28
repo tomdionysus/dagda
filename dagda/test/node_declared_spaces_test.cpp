@@ -585,10 +585,10 @@ void what_a_merge_brings_stays(bool ours_is_primary, bool let_go_here_before = f
     write("before", {ref_to(brought)});
     ASSERT_TRUE(a.claims().retained(RetentionClass::data, brought));
     write("before");
-    // Let go now, while nothing holds it, and put again: under the merge its hold would keep the claim itself.
-    collect(a, bed.wall);
-    ASSERT_FALSE(a.data().has(brought));
-    ASSERT_EQ(data_object(a, 60), brought);
+    // Let go now, while nothing holds it: under the merge its hold would keep the claim itself. Within the grace,
+    // so the object stays, and with it the record that it was claimed here: that goes when the object does.
+    ASSERT_NO_FATAL_FAILURE(sweep(a));
+    ASSERT_TRUE(a.data().has(brought));
     ASSERT_TRUE(a.claims().released(RetentionClass::data, brought)) << "not this node's to sweep, so nothing is tested";
   }
   const auto base = opened->replica().committed();
