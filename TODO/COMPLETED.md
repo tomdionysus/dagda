@@ -4,6 +4,15 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 2026-12-28 - The frame class mend on a3942985 (named2.sh, build-host-4)
+
+Dannan `f84d4f5f`, Release, 255 steps, no compile error. Unbroken: owed 4 of 4 green, frame class 1 of 1 green, facts 14 of 15 green, declared 41 of 48 green. The refused class is reported nowhere.
+
+- *The 14 that were red by the frame class alone are all green,* compared by name with the run on `66dc8acf` (two more, of the late repeat, had it beside their own red).
+- *Under `heldon` (that line alone put back):* `WhatAPeerReplacedGoesHereToo` and `SoonerWhatNoMemberKeepsGoesOnEach` red by the refused class. `NothingIsAskedWhileTheHeadsCoverTheClaims`, one of the 14, stayed green; cause not known, so it is no proof of the mend.
+- *Red under their breaks, by their own assertions:* `factshead` 1 of 1, `acceptlate` 3 of 3. The three unsteady cases are forced, and count.
+- *Red on the unbroken tree, 8:* 7 by design (`FactsMissingOr...`, a commit over a missing object 2, `WhatAMergeBringsStaysWithThePeersHeadThePrimary`, the late repeat 3) and `WhatAMergeBringsBackStays...`, a test fault, mended in `d50d8887`. `mergehold` stopped at the same fault and proves nothing here.
+
 ## 2026-12-28 - The mends and their breaks on 66dc8acf (runmends.sh, build-host-3), suite stopped at 823
 
 Two earlier starts gave no counts (a compile error; test-tmp not writable by `nobody`). Third start, 03:12Z. Suite: 823 of 2307 ran, 65 red, stopped by hand at about 03:21Z because every failure in all 65 was `the store sent dagda/have_control_objects as loader`; in Context 2, ThreeInARow 1, HeadsCaughtUp, HeadsExchange, HeadsSpace, HeadsPolicy, HeadsMessages, HeadsReconcile, HeadsSurvey, HeadsOfflineRestamp, NodeHeads 2, NodeHeadsRestored 2. Cases after that point did not run.
