@@ -33,6 +33,7 @@
 
 #include "dagda/contract/stopping.h"
 #include "dagda/domain/wrap.h"
+#include "dagda/ledger/trie_diff.h"
 #include "dagda/node.h"
 #include "dagda/store/messages.h"
 #include "dagda/store/slow_stage.h"
@@ -218,6 +219,36 @@ TEST(NodeSeams, TheSurveyRunsOnTheInjectedClock) {
   };
   survey_on([](ClusterNodeOptions& options, const dannan::contract::TimeSource& time) { options.availability.time = &time; });
   survey_on([](ClusterNodeOptions& options, const dannan::contract::TimeSource& time) { options.maintenance.time = &time; });
+}
+
+// Repair keeps two surveys, DATA's and CONTROL's, and either may have a peer to ask again:
+// here one that answers for DATA and not for CONTROL. An owner of the passes that waits by
+// repair's due time is woken for it, though DATA's survey has nothing due.
+TEST(NodeSeams, RepairsSurveyIsDueWhenEitherOfItsTwoIs) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.store.replication = 2;
+  auto& peer = cluster.add("peer", options);
+  options.availability.time = &time;
+  auto& node = cluster.add("node", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(test::wait_until([&] { return node.data().held_view().identity.complete; }));
+  peer.interpose(
+      [](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message& request) -> std::optional<dannan::net::Handled> {
+        if (type != store::message::trie_diff || ledger::decode_trie_question(request.payload).trie == ledger::TrieName::held_data) return std::nullopt;
+        return dannan::net::Handled::failed(400, "bad_request", "unknown trie");
+      });
+  test::TestProvider provider;
+  provider.answer.complete = true;
+  node.publish_inventory(provider);
+
+  ASSERT_TRUE(node.repair().survey());
+  EXPECT_FALSE(node.availability().due().has_value());
+  ASSERT_TRUE(node.repair().survey_due().has_value());
+  EXPECT_EQ(*node.repair().survey_due(), time.now() + store::AvailabilityOptions{}.retry_floor);
+  peer.interpose({});
 }
 
 // Macha's idle_for runs on its pass's clock: past the quiet window on that clock
