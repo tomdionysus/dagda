@@ -11,8 +11,8 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 2. three breaks, each alone, on the four new or mended cases (`break-<name>.exit`, `.log`): `overdue` is to turn `StoreRepair.AnotherHolderSendsWhatTheFirstCannotDeliver` red, `owner` to turn `.TheSurveyGoesThroughTheProvider` and `.AReplacedNodeIsNotSentWhatTheOwnerLetGo` red, `due` to turn `NodeSeams.RepairsSurveyIsDueWhenEitherOfItsTwoIs` red;
 3. the tree whole again (`push3-all.exit`). Then release the claim.
 
-- Due green in the named cases: all that needed the CONTROL push (`OneHolderSends...`, `APeerThatRefuses...`, `AReplacedNodeGetsBack...`, `ANodeThatJoinsASmallCluster...`) and `SmallClaimedObjects.ComeBackForWhatTheyWeigh`.
-- Due red: `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (test 18), and what waits on the collection rule (names in COMPLETED.md).
+- **The named cases are read (18:18Z): 307 ran, 296 passed, 11 failed, all 11 due** (ten in `NodeDeclaredSpaces` that wait on the collection rule, and test 18). Green: all that needed the CONTROL push, the second fault's case, the two owner cases, the `survey_due()` case, `StepsBed`.
+- `SmallClaimedObjects.ComeBackForWhatTheyWeigh` did not run: its name begins `StoreRepair/`, which the filter missed. Queued after the rebuild, same core (`small.exit`, two cases, due green).
 - Slices two and three compiled whole at `a8210843` (134 of 134). Slice one's named cases are read (COMPLETED.md).
 
 **`feature/space-references` is pushed as far as `60fa9a88`.** Local until the run above is read: slices one to three, the restore's charge, the push's second fault with its test, the two owner cases' mend, the `survey_due()` test, and the guide (`2a52607f` to `65da5a06`).
