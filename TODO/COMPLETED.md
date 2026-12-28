@@ -4,6 +4,10 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 28 December: the eight CONTROL-gap cases before the mend for undeclared spaces
+
+`7c2afd4a`, pin `f84d4f5f`, build-host-3: 8 ran, 4 red. A member that joins later (holds 4 of 8) and an author stopped before it delivers (1 of 9): red undeclared, green declared, as the finding says. A member that was away: green in both, by the owed pass. `AControlObjectAMemberLacks...`: red in both (counts 1, not 2), not explained by the finding; open in `ACTIVE.md`.
+
 ## 28 December: the 547 named cases of the CONTROL refill branch
 
 `f8257c55` of `feature/space-references`, pin `f84d4f5f`, build-host-3, one process at a time, ended 13:15Z. 547 ran, 34 red.
