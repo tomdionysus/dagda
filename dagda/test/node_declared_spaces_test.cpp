@@ -495,7 +495,9 @@ TEST(NodeDeclaredSpaces, AReplacedHeadIsNotHeld) {
 //
 // Whichever of the two heads is the merge's primary, the lower hash: with the peer's the merge changes nothing the
 // object is named by, and what the peer's head brought is claimed here all the same.
-void what_a_merge_brings_stays(bool ours_is_primary) {
+// Nor may it matter that this node had let the object go before: only then may a node with no owner sweep it, so only
+// then does nothing but the merge's hold on its two heads keep it through the sweeps.
+void what_a_merge_brings_stays(bool ours_is_primary, bool let_go_here_before = false) {
   Bed bed;
   auto options = bed.options();
   options.exchange.write_copies = 1;
@@ -506,10 +508,10 @@ void what_a_merge_brings_stays(bool ours_is_primary) {
   const auto space = open_space(a, test::reconciling_spec(space_name, merge));
   auto* opened = a.dagda_node().spaces()->find(space);
   ASSERT_TRUE(declare(a, space));
-  const auto write = [&](const std::string& key) {
-    const auto change = test::stamped_mutation([key](test::NeutralEditing& editing) {
+  const auto write = [&](const std::string& key, std::vector<test::NeutralRef> refs = {}) {
+    const auto change = test::stamped_mutation([key, refs](test::NeutralEditing& editing) {
       auto item = test::make_group(1);
-      item.refs.clear();
+      item.refs = refs;
       editing.delta.upsert_keys[key] = item;
     });
     const auto evidence = a.api().heads().mutate_delta(space, change, call_deadline);
@@ -520,11 +522,16 @@ void what_a_merge_brings_stays(bool ours_is_primary) {
     EXPECT_TRUE(opened->accept(heads::Acceptance{record.generation, record.hash, 1, {a.id()}}));
   };
   const auto brought = data_object(a, 60);
+  if (let_go_here_before) {
+    write("before", {ref_to(brought)});
+    ASSERT_TRUE(a.claims().retained(RetentionClass::data, brought));
+    write("before");
+  }
   const auto base = opened->replica().committed();
   write("mine");
   const auto mine = opened->replica().committed();
 
-  // The peer's head, the only one to name the object, which nothing on this node ever claimed.
+  // The peer's head, the only one to name the object, which nothing on this node claims.
   auto nodes = heads::ControlTreeNodeStore::for_commit(a.control(), a.store());
   auto named = test::make_group(2);
   named.refs = {ref_to(brought)};
@@ -556,6 +563,10 @@ void what_a_merge_brings_stays(bool ours_is_primary) {
     // One head, so that the sweep has no merge of its own to wait for.
     EXPECT_EQ(opened->usable_heads().size(), 1u);
     collect(a, bed.wall);
+    if (let_go_here_before) {
+      EXPECT_TRUE(a.claims().released(RetentionClass::data, brought)) << "not this node's to sweep, so nothing is tested";
+    }
+    EXPECT_TRUE(a.data().has(brought)) << "swept while the merge that brings it is made";
   };
   ASSERT_TRUE(a.api().heads().read(space, HeadRead::converged, call_deadline).finished);
   EXPECT_EQ(merges, 2) << "the merge in hand was not published beside the peer's";
@@ -573,6 +584,7 @@ void what_a_merge_brings_stays(bool ours_is_primary) {
 }
 TEST(NodeDeclaredSpaces, WhatAMergeBringsStaysThoughItsHeadIsReplacedMeanwhile) { what_a_merge_brings_stays(true); }
 TEST(NodeDeclaredSpaces, WhatAMergeBringsStaysWithThePeersHeadThePrimary) { what_a_merge_brings_stays(false); }
+TEST(NodeDeclaredSpaces, WhatAMergeBringsBackStaysThoughThisNodeHadLetItGo) { what_a_merge_brings_stays(true, true); }
 
 // A DATA and a CONTROL object a value named and names no longer, put again since.
 struct PutAgain {
