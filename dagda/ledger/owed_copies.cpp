@@ -8,6 +8,8 @@
 #include "dagda/ledger/owed_copies.h"
 
 #include <algorithm>
+#include <limits>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -167,7 +169,7 @@ void OwedCopies::apply(std::span<const uint8_t> frame) {
     debt.put = claim;
     _control_frames = true;
     if (op == op_owe_claimed)
-      _control.insert_or_assign(key_of(debt), std::move(debt));
+      _control.insert_or_assign(key_of(debt), HeldControl{std::move(debt), _mark});
     else
       _control.erase(key_of(debt));
     return;
@@ -176,7 +178,7 @@ void OwedCopies::apply(std::span<const uint8_t> frame) {
   auto debt = parse_control(frame);
   _control_frames = true;
   if (op == op_owe_control)
-    _control.insert_or_assign(key_of(debt), std::move(debt));
+    _control.insert_or_assign(key_of(debt), HeldControl{std::move(debt), _mark});
   else
     _control.erase(key_of(debt));
 }
@@ -190,21 +192,29 @@ size_t OwedCopies::owe_control(const std::vector<ControlDebt>& debts) {
   Lock lock(_mutex);
   std::vector<const ControlDebt*> fresh;
   std::set<ControlKey> seen;
-  for (const auto& debt : debts)
-    if (!_control.contains(key_of(debt)) && seen.insert(key_of(debt)).second) fresh.push_back(&debt);
+  ++_mark;
+  for (const auto& debt : debts) {
+    const auto held = _control.find(key_of(debt));
+    if (held != _control.end())
+      held->second.recorded = _mark;
+    else if (seen.insert(key_of(debt)).second)
+      fresh.push_back(&debt);
+  }
   if (fresh.empty()) return 0;
   for (const auto* debt : fresh) (void)_journal->append_unsynced(control_frame(op_owe_control, *debt));
   _journal->sync();
   _control_frames = true;
   _frames += fresh.size();
-  for (const auto* debt : fresh) _control.insert_or_assign(key_of(*debt), *debt);
+  for (const auto* debt : fresh) _control.insert_or_assign(key_of(*debt), HeldControl{*debt, _mark});
   return fresh.size();
 }
 
-bool OwedCopies::paid_control(const ControlDebt& debt) {
+bool OwedCopies::paid_control(const ControlDebt& debt) { return paid_control(debt, std::numeric_limits<uint64_t>::max()); }
+
+bool OwedCopies::paid_control(const ControlDebt& debt, uint64_t since) {
   Lock lock(_mutex);
   const auto found = _control.find(key_of(debt));
-  if (found == _control.end()) return false;
+  if (found == _control.end() || found->second.recorded > since) return false;
   _journal->append(control_frame(op_paid_control, debt));
   ++_frames;
   _control.erase(found);
@@ -221,7 +231,7 @@ size_t OwedCopies::forget_control(const std::vector<store::ObjectId>& ids, const
     for (; found != _control.end() && std::get<0>(found->first) == id; ++found) voided.insert(found->first);
   }
   if (voided.empty()) return 0;
-  for (const auto& key : voided) (void)_journal->append_unsynced(control_frame(op_paid_control, _control.at(key)));
+  for (const auto& key : voided) (void)_journal->append_unsynced(control_frame(op_paid_control, _control.at(key).debt));
   _journal->sync();
   _frames += voided.size();
   for (const auto& key : voided) _control.erase(key);
@@ -233,7 +243,7 @@ std::vector<ControlDebt> OwedCopies::owed_control() const {
   Lock lock(_mutex);
   std::vector<ControlDebt> out;
   out.reserve(_control.size());
-  for (const auto& [key, debt] : _control) out.push_back(debt);
+  for (const auto& [key, held] : _control) out.push_back(held.debt);
   return out;
 }
 
@@ -249,7 +259,7 @@ size_t OwedCopies::control_size() const {
 }
 
 void OwedCopies::add(const DataDebt& debt) {
-  if (_owed[debt.id].insert(debt.claim).second) ++_data_debts;
+  if (_owed[debt.id].insert_or_assign(debt.claim, _mark).second) ++_data_debts;
 }
 
 void OwedCopies::remove(const DataDebt& debt) {
@@ -268,16 +278,26 @@ bool OwedCopies::owe(const store::ObjectId& id, const std::optional<contract::Pu
   if (claim && !whole(*claim)) throw std::invalid_argument("a claimed debt names its space, author and number");
   const DataDebt debt{id, claim};
   Lock lock(_mutex);
-  if (holds(debt)) return false;
-  append(data_frame(true, debt));
+  ++_mark;
+  const bool fresh = !holds(debt);
+  if (fresh) append(data_frame(true, debt));
   add(debt);
-  return true;
+  return fresh;
+}
+
+uint64_t OwedCopies::mark() const {
+  Lock lock(_mutex);
+  return _mark;
 }
 
 bool OwedCopies::paid(const store::ObjectId& id, const std::optional<contract::PutClaim>& claim) {
+  return paid(id, claim, std::numeric_limits<uint64_t>::max());
+}
+
+bool OwedCopies::paid(const store::ObjectId& id, const std::optional<contract::PutClaim>& claim, uint64_t since) {
   const DataDebt debt{id, claim};
   Lock lock(_mutex);
-  if (!holds(debt)) return false;
+  if (!holds(debt) || _owed.at(id).at(claim) > since) return false;
   append(data_frame(false, debt));
   remove(debt);
   compact_if_due();
@@ -289,7 +309,7 @@ std::vector<DataDebt> OwedCopies::debts() const {
   std::vector<DataDebt> out;
   out.reserve(_data_debts);
   for (const auto& [id, claims] : _owed)
-    for (const auto& claim : claims) out.push_back({id, claim});
+    for (const auto& [claim, recorded] : claims) out.push_back({id, claim});
   return out;
 }
 
@@ -347,8 +367,8 @@ void OwedCopies::compact() {
       std::filesystem::remove(next, ignored);
       SealedJournal fresh(next, _key, aad, max_frame, _logger, _files);
       for (const auto& [id, claims] : _owed)
-        for (const auto& claim : claims) (void)fresh.append_unsynced(data_frame(true, {id, claim}));
-      for (const auto& [key, debt] : _control) (void)fresh.append_unsynced(control_frame(op_owe_control, debt));
+        for (const auto& [claim, recorded] : claims) (void)fresh.append_unsynced(data_frame(true, {id, claim}));
+      for (const auto& [key, held] : _control) (void)fresh.append_unsynced(control_frame(op_owe_control, held.debt));
       fresh.sync();
     }
     _journal.reset();

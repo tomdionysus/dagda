@@ -267,6 +267,53 @@ TEST_F(LedgerOwedCopies, TheDebtsOfOneObjectUnderEachClaimAreKeptAndPaidApart) {
   EXPECT_EQ(owed.size(), 0u);
 }
 
+// What a member said before a debt was recorded says nothing of it: an object deleted and written
+// again while a pass is out owes its copies again, and the pass's older answers do not pay them.
+TEST_F(LedgerOwedCopies, ADebtRecordedAgainAfterTheMarkIsNotPaidByOlderAnswers) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "owed-copies.bin";
+  const auto under = put(0x11, 0x22, 5);
+  {
+    OwedCopies owed(path, key(), quiet(), files());
+    ASSERT_TRUE(owed.owe(id(1)));
+    ASSERT_TRUE(owed.owe(id(1), under));
+    ASSERT_TRUE(owed.owe(id(2)));
+    const auto since = owed.mark();
+    EXPECT_FALSE(owed.owe(id(1))) << "held already, so nothing is written";
+    ASSERT_TRUE(owed.owe(id(3)));
+    EXPECT_EQ(owed.frames(), 4u);
+    EXPECT_FALSE(owed.paid(id(1), std::nullopt, since)) << "recorded again since";
+    EXPECT_FALSE(owed.paid(id(3), std::nullopt, since)) << "recorded since";
+    EXPECT_TRUE(owed.paid(id(1), under, since)) << "its debt under the claim is another";
+    EXPECT_TRUE(owed.paid(id(2), std::nullopt, since));
+    EXPECT_FALSE(owed.paid(id(2), std::nullopt, since)) << "paid once";
+    EXPECT_EQ(owed.owed(), (std::vector<store::ObjectId>{id(1), id(3)}));
+    EXPECT_TRUE(owed.paid(id(1), std::nullopt, owed.mark())) << "a later pass's answers pay it";
+  }
+  OwedCopies owed(path, key(), quiet(), files());
+  EXPECT_EQ(owed.owed(), std::vector<store::ObjectId>{id(3)});
+  EXPECT_TRUE(owed.paid(id(3), std::nullopt, owed.mark())) << "a debt kept from before a restart is older than any mark";
+}
+
+TEST_F(LedgerOwedCopies, AControlDebtRecordedAgainAfterTheMarkIsNotPaidByOlderAnswers) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "owed-copies.bin";
+  {
+    OwedCopies owed(path, key(), quiet(), files());
+    ASSERT_EQ(owed.owe_control({offer(1), claim(1, 10, 3), offer(2)}), 3u);
+    const auto since = owed.mark();
+    EXPECT_EQ(owed.owe_control({offer(1), offer(3)}), 1u);
+    EXPECT_FALSE(owed.paid_control(offer(1), since)) << "recorded again since";
+    EXPECT_FALSE(owed.paid_control(offer(3), since)) << "recorded since";
+    EXPECT_TRUE(owed.paid_control(claim(1, 10, 3), since)) << "the claim's debt is another";
+    EXPECT_TRUE(owed.paid_control(offer(2), since));
+    EXPECT_EQ(owed.owed_control(), (std::vector<ControlDebt>{offer(1), offer(3)}));
+    EXPECT_TRUE(owed.paid_control(offer(1), owed.mark())) << "a later pass's answers pay it";
+  }
+  OwedCopies owed(path, key(), quiet(), files());
+  EXPECT_TRUE(owed.paid_control(offer(3), owed.mark())) << "a debt kept from before a restart is older than any mark";
+}
+
 TEST_F(LedgerOwedCopies, ACompactionKeepsTheClaimsCopiesAreOwedUnder) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "owed-copies.bin";

@@ -15,7 +15,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <span>
 #include <tuple>
 #include <vector>
@@ -89,6 +88,10 @@ struct DAGDA_EXPORT DataDebt {
 /// out: at once while 1024 DATA debts or fewer are held, or else by a later payment or the next
 /// open. A DATA debt under a put's claim has a frame that a node older than layout v20 refuses.
 ///
+/// What a member said before a debt was recorded says nothing of it. So who asks the members takes
+/// mark() before it reads the debts, and pays with it: a debt recorded after the mark, again or for
+/// the first time, stands. Marks are of this process and are not kept in the journal.
+///
 /// Thread-safe. owe(), paid(), owe_control(), paid_control() and forget_control() wait on the
 /// state device when they change something; the reads wait on nothing.
 class DAGDA_EXPORT OwedCopies {
@@ -114,6 +117,10 @@ class DAGDA_EXPORT OwedCopies {
   /// Its debt under `claim`, or its plain one, is paid, or can no longer be: forgotten, durably. Its
   /// other debts stand. False when there was none. Throws std::runtime_error when the write fails.
   bool paid(const store::ObjectId& id, const std::optional<contract::PutClaim>& claim = std::nullopt) DANNAN_EXCLUDES(_mutex);
+  /// Where the record stands: every debt recorded from now on, one it holds already included, comes after it.
+  uint64_t mark() const DANNAN_EXCLUDES(_mutex);
+  /// paid(), unless the debt was recorded, or recorded again, after `since`: it then stands, and the answer is false.
+  bool paid(const store::ObjectId& id, const std::optional<contract::PutClaim>& claim, uint64_t since) DANNAN_EXCLUDES(_mutex);
   /// Every DATA debt, by id, the plain one of an object first.
   std::vector<DataDebt> debts() const DANNAN_EXCLUDES(_mutex);
   /// Every object that owes copies, in id order.
@@ -134,6 +141,8 @@ class DAGDA_EXPORT OwedCopies {
   /// The debt of `debt`'s id, kind, dot and put is paid, or can no longer be: forgotten, durably.
   /// False when there was none. Throws std::runtime_error when the write fails.
   bool paid_control(const ControlDebt& debt) DANNAN_EXCLUDES(_mutex);
+  /// paid_control(), unless the debt was recorded, or recorded again, after `since`: it then stands, and the answer is false.
+  bool paid_control(const ControlDebt& debt, uint64_t since) DANNAN_EXCLUDES(_mutex);
   /// Every CONTROL debt of each of `ids` that `gone` answers true for is void, its object being
   /// gone: forgotten, durably, with one sync for them all; how many were. `gone` is asked under
   /// this record's lock, so a debt recorded after the object was put again stands: it takes only
@@ -170,10 +179,15 @@ class DAGDA_EXPORT OwedCopies {
   const JournalRead _read;
   mutable dannan::contract::Mutex _mutex;
   std::unique_ptr<SealedJournal> _journal DANNAN_GUARDED_BY(_mutex);
-  // Each object's debts, never empty: the claims they are owed under, none for the plain one.
-  std::map<store::ObjectId, std::set<std::optional<contract::PutClaim>>> _owed DANNAN_GUARDED_BY(_mutex);
+  // The mark each debt was last recorded at. Each object's are never empty: the claims they are owed under, none for the plain one.
+  uint64_t _mark DANNAN_GUARDED_BY(_mutex) = 0;
+  std::map<store::ObjectId, std::map<std::optional<contract::PutClaim>, uint64_t>> _owed DANNAN_GUARDED_BY(_mutex);
   size_t _data_debts DANNAN_GUARDED_BY(_mutex) = 0;
-  std::map<ControlKey, ControlDebt> _control DANNAN_GUARDED_BY(_mutex);
+  struct HeldControl {
+    ControlDebt debt;
+    uint64_t recorded = 0;
+  };
+  std::map<ControlKey, HeldControl> _control DANNAN_GUARDED_BY(_mutex);
   size_t _frames DANNAN_GUARDED_BY(_mutex) = 0;
   // Whether the journal holds a frame of a CONTROL debt, paid ones included.
   bool _control_frames DANNAN_GUARDED_BY(_mutex) = false;
