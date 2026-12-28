@@ -61,3 +61,4 @@ their state as of 2026-12-11:
 |---|---|
 | `2026-11-05-second-cutover.md` | Macha's cutover stopped being Dagda's concern (2026-11-20) |
 | `2026-11-10-dagda-capabilities.md` | The capability report at 0.1.3, for the port's review |
+| `2026-12-26-working-notes.md` | Working notes to 26 December, moved out of `ACTIVE.md`; the detail behind items still open there |
