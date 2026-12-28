@@ -6,18 +6,22 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 23:15Z).** The late claimer is written whole on `feature/space-references` (local tip `6166a458`), compiles clean, and its named cases have run once on build-host-2: **819 ran, 799 passed, 20 failed** (`COMPLETED.md`). Six are due. Fourteen are being settled, each against the design's words.
+**Now (28 December, 23:20Z).** The late claimer is written whole on `feature/space-references` (local tip `b063a7eb`). Its named cases ran once on `6166a458`: **819 ran, 799 passed, 20 failed** (`COMPLETED.md`). Six are due. The fourteen are settled by reading and mended as below, **not yet run**.
 
-Running: nothing. No claim is held.
+Running: the compile of `b063a7eb` on build-host-2 (claim `lanes`, 3 cores), then the 20 names once, with `LedgerDeleteRecords.*` and `NodeDeclaredSpaces.*` since their fixture changed.
 
-The fourteen, and what reading has shown:
-- *A fault in the product:* `LedgerDeleteRecords.AClockOfEveryAuthorADeleteMayNameIsKeptWhole`. The numbered keys share a long prefix, so the trie builds its leaves at depth 32, and `decode` refuses that depth (ledger/object_trie.cpp:250). Mend: the number goes in the key's first bytes. The format was never released.
-- *The tests' gate, four:* `HeadsExchange` `AReadDoesNotAdoptAHeadWhoseTreeNodesItCannotHave`, `AHeadLeftForItsTreeIsTakenOnceTheTreeCanBeHad`, `AHeadWhoseControlCannotBeMadeYoungIsNotTaken`, `AReadDoesNotAdoptAHeadWhoseTreeLacksANodeOfACommitItMissed`. The reader is meant to take no push, and refuses `put_control_object` only (heads_messages_test.cpp:1050); a commit's CONTROL now comes with its claims.
-- *The tests' setup, five:* `NodeDeclaredSpaces` ids 97, 103, 104, 136, 138 stop at "not collected there": the member never claimed its copy, and a node with no owner sweeps only what was claimed there and released. Mend as in id 96: a first commit whose claim lands. For 97, first what claimed it on `d68ae862`.
-- *The test counts the wrong message, one:* id 140. A CONTROL push goes by `repeat_claims`, with the bytes; `repeat_object` is for DATA alone.
-- *To read, three:* id 100 (the delete answered `kept_referenced`; its twin 102 passed), id 137 (repair sent nothing), and `SimStore.ACopyPlacedByANodeStoppedBeforeItsClaimIsClaimedAfterTheRestart` (the claim now goes with the copy, so the gap it needs may be gone).
+The fourteen, cause and mend:
+- *A fault in the product, one:* `LedgerDeleteRecords.AClockOfEveryAuthorADeleteMayNameIsKeptWhole`. The numbered keys differed only in their last byte, so the trie built leaves at depth 32, which `decode` refuses (ledger/object_trie.cpp:250). The number and the page now go lowest byte first (`clock_key`). The format was never released.
+- *The tests' gate, four:* `HeadsExchange.*`: the reader is meant to take no push, and now refuses `repeat_claims` too, since a commit's CONTROL comes with its claims.
+- *The tests' setup, five (ids 97, 103, 104, 136, 138):* the member never claimed its copy, and a node with no owner collects only what was claimed there and released. A first commit's claim now lands before the gate (`claim_on_b`), as in id 96.
+- *The wrong message counted, one (id 140):* a CONTROL push goes by `repeat_claims`.
+- *Id 100:* the test refused the notice and every head read, but the member still learned of the newer generation from the roster's advert, so it rightly kept the copy (`kept_referenced`). Its twin 102 passed by a race. The writer now adverts under a name the member does not read (`generation_advert`), and the failure text gives the removal's `why`.
+- *Id 137 (and 104):* one repair pass was run where the working case loops until its survey has found the member short. Now looped. Still red with the loop means a finding to trace.
+- *`SimStore.ACopyPlacedByANodeStoppedBeforeItsClaimIsClaimedAfterTheRestart`:* a copy the node sends itself now carries its claim, so the gap is gone there. The case now uses a durable write's own copy, which goes plainly and is claimed after. To name to the coordinator as a changed setup, not a changed assertion.
 
-Then: compile, the failed names once, and the breaks, `build/scratch/lateb/` (`breaks.py`, 47, all matching the tree; `lateb.sh`), in four runs by filter:
+*Latent, found on the way:* `ObjectTrie::build` can write a leaf at depth 32 that `decode` then refuses. Hashed object ids never reach it. A refusal by name at the write would not change the format; not scheduled.
+
+Then the breaks, `build/scratch/lateb/` (`breaks.py`, 47, all matching the tree; `lateb.sh`), in four runs by filter:
 - the default filter: `j-*`, `m-*`, `d-*`, `p-owed`, `p-made`, `p-prompt`, `p-control`, `c-*`, `u-*`. Cases 98, 99 and 102 guard what must still be paid, and are to be seen red under `j-anynumber`, `j-names` and `d-anynumber`;
 - `StoreMemoryWait.*`: `w-*`;
 - `OwedPast*`: `p-silent`;
