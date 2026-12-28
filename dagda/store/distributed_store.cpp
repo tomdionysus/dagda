@@ -1009,7 +1009,7 @@ class DistributedStore::OwedLanes {
         found->second.next = pass;
         continue;
       }
-      if (_quiet.contains(peer)) continue;
+      if (const auto quiet = _quiet.find(peer); quiet != _quiet.end() && quiet->second == record.incarnation) continue;
       auto& lane = _lanes[peer];
       try {
         lane.thread = std::jthread([body, peer, pass](std::stop_token stop) { body(stop, peer, pass); });
@@ -1021,13 +1021,14 @@ class DistributedStore::OwedLanes {
   }
 
   // The lane's own last word on a pass: the next one to work through, or nothing when it has ended.
-  Pass done(const NodeId& peer, bool silent) DANNAN_EXCLUDES(_mutex) {
+  // `silent` for the peer as it ran under `incarnation`.
+  Pass done(const NodeId& peer, bool silent, const NodeId& incarnation) DANNAN_EXCLUDES(_mutex) {
     Lock lock(_mutex);
     auto& lane = _lanes.at(peer);
     auto next = std::move(lane.next);
     lane.next.reset();
     if (silent && !lane.back) {
-      _quiet.insert(peer);
+      _quiet.insert_or_assign(peer, incarnation);
       next.reset();
     }
     lane.back = false;
@@ -1096,8 +1097,8 @@ class DistributedStore::OwedLanes {
   std::condition_variable_any _body_free;
   size_t _bodies DANNAN_GUARDED_BY(_mutex) = 0;
   std::map<NodeId, Lane> _lanes DANNAN_GUARDED_BY(_mutex);
-  // The peers whose last lane ended in silence.
-  std::set<NodeId> _quiet DANNAN_GUARDED_BY(_mutex);
+  // The peers whose last lane ended in silence, and the incarnation that was silent.
+  std::map<NodeId, NodeId> _quiet DANNAN_GUARDED_BY(_mutex);
   std::map<NodeId, ledger::DataDebt> _data_after DANNAN_GUARDED_BY(_mutex);
   std::map<NodeId, ledger::ControlDebt> _control_after DANNAN_GUARDED_BY(_mutex);
 };
@@ -2614,7 +2615,8 @@ bool DistributedStore::released_here(contract::RetentionClass object_class, cons
 
 void DistributedStore::on_roster(const dannan::RosterChange& change) {
   if (change.kind == dannan::RosterChange::Kind::left) return;
-  _owed_lanes->back(change.node.id);
+  // A changed record is most often an advert's; one that restarted is told by its incarnation.
+  if (change.kind == dannan::RosterChange::Kind::joined) _owed_lanes->back(change.node.id);
   // A node back, or new: what is owed may now be paid.
   if ((_owed && (_owed->size() || _owed->control_size())) || (_claim_debts && !_claim_debts->behind().empty())) wake_owed();
   // A member a durable write found dead is back: its ticket brings it the
@@ -2913,7 +2915,7 @@ void DistributedStore::owed_lane(const std::stop_token& stop, const NodeId& peer
         walk_claims(stop, target, pass->apart);
         return true;
       });
-    pass = _owed_lanes->done(peer, silent);
+    pass = _owed_lanes->done(peer, silent, target.incarnation);
     if (stopping(stop)) return;
   }
 }
