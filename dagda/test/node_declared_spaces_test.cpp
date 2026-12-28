@@ -583,6 +583,11 @@ void what_a_merge_brings_stays(bool ours_is_primary, bool let_go_here_before = f
     write("before", {ref_to(brought)});
     ASSERT_TRUE(a.claims().retained(RetentionClass::data, brought));
     write("before");
+    // Let go now, while nothing holds it, and put again: under the merge its hold would keep the claim itself.
+    collect(a, bed.wall);
+    ASSERT_FALSE(a.data().has(brought));
+    ASSERT_EQ(data_object(a, 60), brought);
+    ASSERT_TRUE(a.claims().released(RetentionClass::data, brought)) << "not this node's to sweep, so nothing is tested";
   }
   const auto base = opened->replica().committed();
   write("mine");
@@ -1224,10 +1229,12 @@ TEST(NodeHeldPuts, SeveralThreadsAddToOneHold) {
 // The holder's question (the collection rule, stage 2): up to which put number a holder may take an author's puts
 // as closed. `a` puts and `b` holds.
 struct ClosedPair : Pair {
-  // `a`'s one commit after the declaration, read by `b`, so that both know the same heads.
+  // `a`'s one commit after the declaration, read by `b` and accepted there, so that both know the same heads. The read
+  // may end on the commit's history alone, before the message that has `b` accept it.
   void open() {
     ASSERT_NO_FATAL_FAILURE(Pair::open());
     ASSERT_TRUE(b.api().heads().read(space, HeadRead::converged, call_deadline).finished);
+    ASSERT_TRUE(test::wait_until([&] { return accepted_head(b, space) == accepted_head(a, space); })) << "the peer never accepted the head";
   }
   heads::Exchange& exchange(ClusterNode& node) { return *node.dagda_node().spaces()->exchange(space); }
   heads::HeadClock closed_at(ClusterNode& node, const heads::HeadClock& wanted) {
