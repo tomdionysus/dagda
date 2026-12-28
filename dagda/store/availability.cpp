@@ -32,9 +32,9 @@ using ledger::TrieQuestionKind;
 // snapshot its root question pinned there.
 class RemoteTrie final : public ledger::TrieSource {
  public:
-  RemoteTrie(dannan::Context& context, const dannan::contract::TimeSource& time, contract::InFlightCalls& calls, NodeRecord peer,
+  RemoteTrie(dannan::Context& context, const dannan::contract::TimeSource& time, contract::InFlightCalls& calls, NodeRecord peer, ledger::TrieName trie,
              std::chrono::milliseconds deadline, std::chrono::milliseconds no_progress)
-      : _context(context), _time(time), _calls(calls), _peer(std::move(peer)), _deadline(deadline), _watch{no_progress, std::nullopt} {}
+      : _context(context), _time(time), _calls(calls), _peer(std::move(peer)), _trie(trie), _deadline(deadline), _watch{no_progress, std::nullopt} {}
 
   ObjectTrie::Summary root() override {
     const auto summary = ledger::decode_trie_root(ask(question(TrieQuestionKind::root, {})));
@@ -69,6 +69,7 @@ class RemoteTrie final : public ledger::TrieSource {
   TrieQuestion question(TrieQuestionKind kind, std::span<const ObjectTrie::Prefix> p) const {
     TrieQuestion out;
     out.kind = kind;
+    out.trie = _trie;
     out.at = _at;
     out.prefixes.assign(p.begin(), p.end());
     return out;
@@ -93,6 +94,7 @@ class RemoteTrie final : public ledger::TrieSource {
   const dannan::contract::TimeSource& _time;
   contract::InFlightCalls& _calls;
   const NodeRecord _peer;
+  const ledger::TrieName _trie;
   const std::chrono::milliseconds _deadline;
   const dannan::net::CallWatch _watch;
   dannan::identity::Hash256 _at{};
@@ -104,12 +106,13 @@ class RemoteTrie final : public ledger::TrieSource {
 }  // namespace
 
 AvailabilityService::AvailabilityService(dannan::Context& context, const contract::ObjectLedger& ledger, LearnClasses learn, AvailabilityOptions options,
-                                         Unowned unowned)
+                                         Unowned unowned, contract::RetentionClass surveyed)
     : _context(context),
       _ledger(ledger),
       _learn(std::move(learn)),
       _options(options),
       _unowned(std::move(unowned)),
+      _class(surveyed),
       _time(options.time ? *options.time : context.time().source()),
       _logger(context.logger("dagda.availability")) {}
 
@@ -127,7 +130,7 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
   const auto now = _time.now();
   const auto membership = _context.events().count(dannan::status::NodeEvents::membership);
   const auto inventory = _ledger.inventory();
-  auto view = _ledger.held_view(contract::RetentionClass::data);
+  auto view = _ledger.held_view(_class);
   const auto later = [&](TimePoint at) { _due = _due ? std::min(*_due, at) : at; };
   // A retry still ahead stays due; one whose time has come is this refresh's to make,
   // and what it leads to (a new retry, or none) is set below. Kept from a passed
@@ -149,12 +152,15 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
   const bool gained_only = _surveyed && changed && !lost && inventory == _joined_inventory;
 
   const auto self = _context.identity().id();
+  const bool control = _class == contract::RetentionClass::control;
+  const std::string what = control ? "CONTROL " : "";
   std::vector<NodeRecord> hosts;
   std::vector<std::pair<NodeId, uint64_t>> peers;
   for (const auto& peer : _context.nodes().active()) {
-    if (peer.id == self || !peer.advert(extents_advert)) continue;
+    if (peer.id == self || !(control ? shows_dagda(peer) : peer.advert(extents_advert).has_value())) continue;
     hosts.push_back(peer);
-    peers.emplace_back(peer.id, used_of(peer));
+    // A peer's figure is of its DATA: it says nothing of what CONTROL it lost or gained.
+    peers.emplace_back(peer.id, control ? 0 : used_of(peer));
   }
   std::sort(peers.begin(), peers.end());
   const auto previous = _snapshot.handle();
@@ -187,16 +193,16 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
   const bool ask = must_ask || !gained_only || (grew && missing);
 
   if (changed) {
-    _missing.publish(inventory ? inventory->not_held(contract::RetentionClass::data, view.trie->parts(), pause) : std::vector<ObjectId>{});
+    _missing.publish(inventory ? inventory->not_held(_class, view.trie->parts(), pause) : std::vector<ObjectId>{});
     _joined_inventory = inventory;
     _joined_identity = view.identity;
   }
   const auto missing_here = _missing.handle();
   AvailabilitySnapshot next;
   next.generation = inventory ? inventory->generation() : 0;
-  const auto counted = everything ? contract::IdLookup([](const ObjectId&) { return true; }) : inventory->lookup(contract::RetentionClass::data);
+  const auto counted = everything ? contract::IdLookup([](const ObjectId&) { return true; }) : inventory->lookup(_class);
   // Held here and lacking here: what the lists are about.
-  const auto objects = everything ? view.trie->size() + missing_here->size() : inventory->size(contract::RetentionClass::data);
+  const auto objects = everything ? view.trie->size() + missing_here->size() : inventory->size(_class);
   next.surveyed_unix_ms = _context.time().unix_ms();
   bool retry_needed = false;
   if (ask) {
@@ -205,7 +211,9 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     std::vector<RemoteTrie> tries;
     tries.reserve(hosts.size());
     std::vector<ledger::TrieSource*> sources;
-    for (const auto& host : hosts) sources.push_back(&tries.emplace_back(_context, _time, _calls, host, _options.call, _options.call_no_progress));
+    for (const auto& host : hosts)
+      sources.push_back(&tries.emplace_back(_context, _time, _calls, host, control ? ledger::TrieName::held_control : ledger::TrieName::held_data,
+                                            _options.call, _options.call_no_progress));
     std::vector<ledger::PeerDiff> diffs;
     std::vector<ledger::ObjectClasses> learnt;
     const auto tell = [&] {
@@ -214,6 +222,7 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     };
     next.survey = ledger::survey_by_diff(view.trie, *missing_here, counted, sources, diffs, pause, _options.diff,
                                          [&](const ObjectId& id, const ledger::HeldClasses& classes) {
+                                           if (!_learn) return;
                                            learnt.push_back({id, classes});
                                            if (learnt.size() >= learn_batch) tell();
                                          });
@@ -228,9 +237,9 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     // Macha's lines (ledger/availability.cpp:101, service/availability_service.cpp:473-479
     // at 98b816d): each peer that could not finish, then each diff.
     for (size_t i = 0; i < hosts.size(); ++i)
-      if (!diffs[i].answered) _logger.debug("availability: a peer could not finish a trie diff: " + diffs[i].why);
+      if (!diffs[i].answered) _logger.debug("availability: a peer could not finish a " + what + "trie diff: " + diffs[i].why);
     for (size_t i = 0; i < hosts.size(); ++i) {
-      _logger.debug("availability diff " + std::string(diffs[i].answered ? "done" : "failed") +
+      _logger.debug("availability " + what + "diff " + std::string(diffs[i].answered ? "done" : "failed") +
                     " peer=" + dannan::identity::to_string(hosts[i].id).substr(0, 12) + " questions=" + std::to_string(tries[i].questions()) +
                     " reply_bytes=" + std::to_string(tries[i].reply_bytes()) + " waited_ms=" + std::to_string(tries[i].waited().count()));
       if (!diffs[i].answered) {
@@ -263,7 +272,7 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
   _surveyed_at = now;
   _surveyed_cost = _time.now() - refresh_started;
   // Macha's line but its path table's word (table=), which stays in Macha's.
-  _logger.debug("availability surveyed generation=" + std::to_string(next.generation) + (everything ? " everything=" : " referenced=") +
+  _logger.debug("availability " + what + "surveyed generation=" + std::to_string(next.generation) + (everything ? " everything=" : " referenced=") +
                 std::to_string(objects) + " local=" + std::to_string(objects - std::min<size_t>(objects, missing_here->size())) +
                 " unavailable=" + std::to_string(next.survey.unavailable.size()) + " unknown=" + std::to_string(next.survey.unknown.size()) +
                 " below_copies=" + std::to_string(next.copies.below) + " last_copy=" + std::to_string(next.copies.last_copy) +

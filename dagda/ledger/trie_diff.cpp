@@ -208,7 +208,7 @@ TrieQuestion decode_trie_question(std::span<const uint8_t> encoded) {
   if (kind > static_cast<uint8_t>(TrieQuestionKind::records)) throw DecodeError("unknown trie question");
   question.kind = static_cast<TrieQuestionKind>(kind);
   const auto trie = reader.u8();
-  if (trie != static_cast<uint8_t>(TrieName::held_data)) throw DecodeError("unknown trie");
+  if (trie > static_cast<uint8_t>(TrieName::held_control)) throw DecodeError("unknown trie");
   question.trie = static_cast<TrieName>(trie);
   question.at.bytes = reader.fixed<32>();
   const auto count = read_count(reader, trie_question_limit(question.kind), "prefixes in one trie question");

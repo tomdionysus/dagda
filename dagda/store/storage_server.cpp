@@ -178,14 +178,16 @@ Handled StorageServer::answer_trie(const Message& request) {
   const auto question = ledger::decode_trie_question(request.payload);
   const auto now = _context.time().source().now();
   if (question.kind == ledger::TrieQuestionKind::root) {
-    auto view = _data.held_view();
+    auto view = question.trie == ledger::TrieName::held_control ? _control.held_view() : _data.held_view();
     if (!view.identity.complete || !view.trie) return Handled::failed(503, "holdings_seeding", "this node is still listing what it holds");
     const auto summary = view.trie->root();
     {
       dannan::contract::Lock lock(_pins_mutex);
-      std::erase_if(_pins, [&](const Pinned& pinned) { return pinned.hash == summary.hash || now - pinned.used > pinned_for; });
-      if (_pins.size() >= pinned_max) _pins.erase(_pins.begin());
-      _pins.push_back({summary.hash, std::move(view.trie), now});
+      std::erase_if(_pins,
+                    [&](const Pinned& pinned) { return (pinned.name == question.trie && pinned.hash == summary.hash) || now - pinned.used > pinned_for; });
+      const auto of_trie = [&](const Pinned& pinned) { return pinned.name == question.trie; };
+      if (static_cast<size_t>(std::count_if(_pins.begin(), _pins.end(), of_trie)) >= pinned_max) _pins.erase(std::find_if(_pins.begin(), _pins.end(), of_trie));
+      _pins.push_back({question.trie, summary.hash, std::move(view.trie), now});
     }
     return reply(message::trie_diff_reply, ledger::encode_trie_root(summary));
   }
@@ -194,7 +196,7 @@ Handled StorageServer::answer_trie(const Message& request) {
     dannan::contract::Lock lock(_pins_mutex);
     std::erase_if(_pins, [&](const Pinned& pinned) { return now - pinned.used > pinned_for; });
     for (auto& pinned : _pins)
-      if (pinned.hash == question.at) {
+      if (pinned.name == question.trie && pinned.hash == question.at) {
         pinned.used = now;
         trie = pinned.trie;
       }

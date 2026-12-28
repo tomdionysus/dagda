@@ -209,8 +209,10 @@ class DAGDA_EXPORT StorageServer {
   std::atomic_bool _hosts_extents;
 
   // The held unions pinned for peers' diffs, newest last, aged on the node's
-  // time source (Macha reads the real clock here).
+  // time source (Macha reads the real clock here). At most pinned_max of each trie, so questions
+  // about one class never push out the snapshot a diff of the other is reading.
   struct Pinned {
+    ledger::TrieName name = ledger::TrieName::held_data;
     dannan::identity::Hash256 hash{};
     std::shared_ptr<const ledger::TrieUnion> trie;
     dannan::contract::TimePoint used{};

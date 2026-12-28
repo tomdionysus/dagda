@@ -109,8 +109,9 @@ DAGDA_EXPORT void records_not_held(const ObjectTrie::Snapshot& wanted, std::span
 // children and trie_records_max for records, each below at most a leaf's
 // worth. Decoding throws dannan::net::DecodeError.
 enum class TrieQuestionKind : uint8_t { root = 0, children = 1, records = 2 };
-// Which trie a question names. One today; L7 generalises it at step 3.
-enum class TrieName : uint8_t { held_data = 0 };
+// Which of the peer's held tries a question names: the class whose objects it lists. A build that
+// knows no CONTROL trie refuses the question, and is surveyed for DATA alone.
+enum class TrieName : uint8_t { held_data = 0, held_control = 1 };
 inline constexpr size_t trie_question_max = 64;
 inline constexpr size_t trie_records_max = 512;
 // The most prefixes one question of this kind carries.

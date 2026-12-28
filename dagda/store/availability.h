@@ -76,18 +76,22 @@ struct DAGDA_EXPORT AvailabilitySnapshot {
   ledger::CopyCount copies;
 };
 
-/// The availability survey (requirement L8; Macha's service/availability_
+/// The availability survey of one class (requirement L8; Macha's service/availability_
 /// service.cpp, its path table left to Macha): what is referenced, as the
 /// inventory the collector built from the owner's ReachabilityProvider says,
 /// joined against this node's held trie for what it lacks (missing_here), and
-/// diffed against each extent-hosting peer's held trie over the network for
+/// diffed against the held trie of each peer that should hold the class over the network for
 /// what each peer lacks (peer_lacks) and what no reachable node holds
 /// (unavailable). Each diff runs its rounds against the one snapshot its root
 /// question pinned on the peer (the storage server answers them). Repair
 /// works from these lists: it never walks the store or probes a peer.
 ///
+/// DATA is surveyed against the peers that host extents. CONTROL is held by every member, so it is
+/// surveyed against every one that runs Dagda; there what a peer lacks is what it has still to be
+/// sent, and the copies counted short are those under the copy count, not under every member.
+///
 /// Peers are asked again when the membership changed, a hosting peer joined
-/// or left, a peer's storage shrank, or after a backoff when one could not
+/// or left, a peer's DATA shrank (for the DATA survey), or after a backoff when one could not
 /// answer. What the inventory or this node's holdings changed, or a peer's
 /// storage growing while something is missing, waits for the duty share. A
 /// gain alone asks nobody: what this node gained was already available.
@@ -115,7 +119,7 @@ class DAGDA_EXPORT AvailabilityService {
 
   /// Records what other holders say of the classes of objects held here (StoragePool::learn_classes).
   using LearnClasses = std::function<void(std::span<const ledger::ObjectClasses>)>;
-  /// What DATA counts while no owner's provider says what is referenced: everything held, but for
+  /// What the class counts while no owner's provider says what is referenced: everything held, but for
   /// what was claimed here and is wholly released, which the collector may take.
   struct Unowned {
     /// Whether there is no owner now. Thread-safe; waits on nothing.
@@ -127,10 +131,11 @@ class DAGDA_EXPORT AvailabilityService {
   static constexpr size_t learn_batch = 256;
 
   /// `ledger` supplies the inventory and this node's held view; both outlive
-  /// the service. `learn` is called within refresh(), and may wait on the state device.
+  /// the service. `learn` is called within refresh(), and may wait on the state device; none, and
+  /// nothing is learnt. `surveyed`: the class whose objects the survey is of.
   /// `unowned`: none, and only what an inventory names is ever surveyed.
   AvailabilityService(dannan::Context& context, const contract::ObjectLedger& ledger, LearnClasses learn, AvailabilityOptions options = {},
-                      Unowned unowned = {});
+                      Unowned unowned = {}, contract::RetentionClass surveyed = contract::RetentionClass::data);
   /// Not copied: it is one node's.
   AvailabilityService(const AvailabilityService&) = delete;
   /// Not assigned.
@@ -176,6 +181,7 @@ class DAGDA_EXPORT AvailabilityService {
   const LearnClasses _learn;
   const AvailabilityOptions _options;
   const Unowned _unowned;
+  const contract::RetentionClass _class;
   const dannan::contract::TimeSource& _time;
   const dannan::status::ScopedLogger _logger;
   // The questions refresh() waits on, which the stop ends.
@@ -200,7 +206,7 @@ class DAGDA_EXPORT AvailabilityService {
   // NodeEvents::membership at the last survey: joins, leaves, place,
   // capabilities, path class and incarnation, never an advert.
   uint64_t _surveyed_membership = 0;
-  // Each extent-hosting peer and the storage it advertised.
+  // Each peer asked and, for DATA, the storage it advertised.
   std::vector<std::pair<dannan::identity::NodeId, uint64_t>> _surveyed_peers;
 };
 
