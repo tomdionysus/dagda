@@ -6,17 +6,21 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 14:58Z).** build-host-3, two cores (claimed to 16:09Z), pin `f84d4f5f`, the content of `bd71d068`: the neighbours are running (`gap-near`: `NodeDeclaredSpaces.*`, register reachability, `StoreRepair`, `StoreControl*`, `NodeMaintenance.*`), then the four breaks (`breaks.sh`), each compiled and run by itself. Release the claim when `breaks.exit` exists.
+**Now (28 December, 15:01Z).** build-host-3, two cores (claimed to 16:09Z), pin `f84d4f5f`, the content of `bd71d068`: the neighbours are running (`gap-near`: `NodeDeclaredSpaces.*`, register reachability, `StoreRepair`, `StoreControl*`, `NodeMaintenance.*`), then the four breaks (`breaks.sh`), each compiled and run by itself. Release the claim when `breaks.exit` exists.
 
 **The CONTROL-gap mends are committed, local** (`54f16bc3`, `bd71d068` on `feature/space-references`): the 15 cases ran, 15 passed (`COMPLETED.md`). `54f16bc3` may not compile alone (repair.cpp uses the source's wider signature, which `bd71d068` brings in repair.h): squash the two before the push.
 
 Next, in order:
-1. Read the neighbours by name against the due list. Eleven are red so far: the late claimer's (the two late paths, the five late repeats), two late deletes (`ALateDeleteDoesNotRemoveACopyPutAgain`, `ADeleteThatAPutOvertookDoesNotRemoveItsCopy`: believed the unclaimed put's, to be checked), `WhatAMergeBringsStaysWithThePeersHeadThePrimary` (by design until the arrival walk) and `AControlObjectAPeersRepairSentGoesOnceNothingNamesIt` (repair of what nothing names).
+1. Read the neighbours' end by name against the due list. At 15:01Z 270 cases had started and 13 were red, all due: the two late paths, the five late repeats, the two late deletes on an unclaimed put (checked in the test file), `WhatAMergeBringsStaysWithThePeersHeadThePrimary` (by design until the arrival walk), `AControlObjectAPeersRepairSentGoesOnceNothingNamesIt` and `StoreRepair.AReplacedNodeGetsBackWhatNothingNames` (both repair of what nothing names) and `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (test 18).
 2. Read the four breaks. `nolist` (node.cpp hands repair no function) must redden `WhatAnUndeclaredHeadNames*`, `AMissing*` and `AControlObjectAMemberLacks*`; `firstmissing` (the walk ends at the first missing node) `AMissing*`; `noclaims` (the reply's claims left out) `AControlObjectRepairBrought*`; `carried` (carried objects checked too) `ACommitThatStillNames*`. "patch" in an exit file means the edit did not apply, "build" that it did not compile.
 3. Tell the coordinator: the repair group's end (127 ran, 5 red, all due), the sim reds after the mend, the declared-space finding and its mend (the second list reads register and declared spaces too while the inventory is missing or incomplete), the stale count, the breaks.
 4. Push `feature/space-references` (fast-forward, after a scan for names and hosts), then the code for repair of what nothing names (`2026-12-11-repair-unnamed.md`): its four red cases are seen red. Slices: DATA without an inventory (a survey with no filter and its own mark, the filter at the push); the class through `owe_placed`, `note_placed` and `claim_placed`; CONTROL's trie.
 
-Read for slice one (28 December, no code yet; `build/wt-spacerefs`): the push tests `live.contains` in three places of `DistributedStore::repair_step` besides `push_some` (the redo list, the push retries, the walk), and all must use the one filter; `finish_push` drops the local copy when the owners keep it and no claim here does, so what nothing names must not be dropped by a filter that is absent; `Repair::quiet_on` compares the inventory, the pull list, the lacks and the CONTROL list, so it goes quiet without an inventory too once the lacks stand still.
+Read for slice one (28 December, no code yet; `build/wt-spacerefs`):
+- `AvailabilityService::refresh` (store/availability.cpp:133) returns with no inventory; `survey_by_diff` (ledger/availability.cpp:119) filters by it. Both must run without one, and the lists need a mark of their own beside the inventory's generation (`push_generation`, distributed_store.cpp:5672 to 5692).
+- The push tests `live.contains` in three places of `DistributedStore::repair_step` besides `push_some` (the redo list, the push retries, the walk): all use the one filter. `RepairLists` is built by position in the tests, so a new field goes last.
+- `Repair::quiet_on` compares the handles of the lists, so it is right without an inventory once the lists stand still.
+- *The local drop (`finish_push`, distributed_store.cpp:5445): decided, see Decisions.*
 
 In hand on `feature/space-references`, all local, nothing pushed past `eeac9ce2`:
 - *The mend for a fetched CONTROL copy recorded with no claim* (`d6d36da0`, compiles). Its red tests `e4941f72` are proven red at their own assertions on the unmended tree (2 ran, 2 failed; `COMPLETED.md`). It must turn them and `NodeMaintenance.ATreeNodeFetchedByAReadGoesOnceNoHeadNamesIt` green.
@@ -2087,6 +2091,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **Repair drops a surplus local copy only of what an inventory names (Dagda, 28 December 2026).** With no inventory, or for an object the inventory does not name, the push may send copies and never removes the one here. Reason: with the filter gone from the survey, objects nothing names reach `finish_push`, and the design says that with no inventory nothing is removed. Cost: a surplus copy of an unnamed object stays, as it does today.
 - **Repair's second list reads register and declared spaces too while the inventory is missing or incomplete** (28 December, Dagda's own; the coordinator to be told). Chosen over having the inventory name a tree in part: it asks no peer, leaves the collector's inventory as it is, and costs nothing when the inventory is whole.
 
 - **A fetched CONTROL copy takes its sender's claims from the reply that carries it** (the coordinator, 28 December). `control_object_reply`
