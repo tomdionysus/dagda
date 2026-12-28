@@ -2855,6 +2855,53 @@ TEST(NodeDeclaredSpaces, TheClaimsMadeWithAPlacedCopyAreNotSentAgain) {
   at.b.stop();
 }
 
+// The operator sees the deletes recorded on a member: how many, how many past the grace, and since when. One that names
+// a commit the member's heads have not come to stays until they have and a listing there has read them.
+TEST(NodeDeclaredSpaces, TheDeletesAMemberKeepsOnRecordShowInItsStatusUntilAListingCoversThem) {
+  RepeatPair at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  const auto figure = [&](const std::string& name) {
+    at.b.dagda_node().publish_status();
+    const auto snapshot = at.b.context().status().snapshot();
+    const auto found = snapshot.values.find("dagda.store." + name);
+    if (found == snapshot.values.end()) {
+      ADD_FAILURE() << name << " not published";
+      return uint64_t{0};
+    }
+    return std::get<uint64_t>(found->second);
+  };
+  const auto last = put(at.a, at.space, "k", {});
+  ASSERT_TRUE(last);
+  ASSERT_TRUE(at.b_follows(at.space));
+  ASSERT_NO_FATAL_FAILURE(sweep(at.b));
+  EXPECT_EQ(figure("delete_records"), 0u);
+  EXPECT_EQ(figure("delete_records_past_grace"), 0u);
+  EXPECT_EQ(figure("delete_records_oldest_ms"), 0u);
+
+  const auto noted = at.bed.wall.unix_ms();
+  ASSERT_TRUE(delete_on(at.a, at.b, store::object_id(test::numbered(141)), {{last.author, last.sequence + 1}}));
+  ASSERT_NO_FATAL_FAILURE(sweep(at.b));
+  EXPECT_EQ(figure("delete_records"), 1u);
+  EXPECT_EQ(figure("delete_records_past_grace"), 0u);
+  EXPECT_EQ(figure("delete_records_oldest_ms"), static_cast<uint64_t>(noted));
+  at.bed.wall.advance(2min);
+  ASSERT_NO_FATAL_FAILURE(sweep(at.b));
+  EXPECT_EQ(figure("delete_records"), 1u) << "ended by time alone";
+  EXPECT_EQ(figure("delete_records_past_grace"), 1u);
+
+  const auto next = put(at.a, at.space, "k", {});
+  ASSERT_TRUE(next);
+  ASSERT_EQ(next.author, last.author);
+  ASSERT_GT(next.sequence, last.sequence);
+  ASSERT_TRUE(at.b_follows(at.space));
+  ASSERT_NO_FATAL_FAILURE(sweep(at.b));
+  EXPECT_EQ(figure("delete_records"), 0u) << "a listing covers it";
+  EXPECT_EQ(figure("delete_records_past_grace"), 0u);
+  EXPECT_EQ(figure("delete_records_oldest_ms"), 0u);
+  at.a.stop();
+  at.b.stop();
+}
+
 // A delete ends only the claims its clock covers. A later commit names the object again while no listing there
 // covers what the delete left: it is owed under its own number, and paid.
 TEST(NodeDeclaredSpaces, ALaterCommitIsStillPaidWhereADeleteCameBeforeItsHead) {
