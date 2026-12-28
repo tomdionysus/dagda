@@ -467,6 +467,48 @@ TEST(StoreRepair, APushWorksFromWhatPeersHoldWithoutAsking) {
   EXPECT_EQ(peer.calls_of(message::put_object), 1u);
 }
 
+// A member that says every claim on a copy is over there wants no copy: it is asked once for each survey's lists, not
+// at every step, and no node past the object's owners is sent one in its place. The copy here is not surplus for it.
+TEST(StoreRepair, ACopyWhoseClaimsAreOverThereIsAskedOnceASurvey) {
+  Cluster cluster;
+  auto& writer = cluster.add("writer", options(2));
+  std::vector<ClusterNode*> others{&cluster.add("second", options(2)), &cluster.add("third", options(2))};
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto bytes = preferred_for(writer, writer.id(), 64 * 1024, 61);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(writer.data().put(id, bytes));
+  writer.claims().retain(contract::RetentionClass::data, id, {writer.id(), 1});
+  const auto ranked = writer.store().ranked(id);
+  ASSERT_EQ(ranked.size(), 3u);
+  if (others.front()->id() != ranked[1].id) std::swap(others[0], others[1]);
+  auto& owner = *others[0];
+  auto& past_the_owners = *others[1];
+  owner.interpose([](MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (type != message::repeat_object) return std::nullopt;
+    return Handled::processed(dannan::net::Message{message::repeat_reply, message::encode_repeated({message::Repeated::over}), {}});
+  });
+  constexpr uint64_t budget = 64ULL * 1024 * 1024;
+  const auto inventory = inventory_of({id});
+  const std::map<NodeId, std::vector<ObjectId>> both{{owner.id(), {id}}, {past_the_owners.id(), {id}}};
+
+  const RepairLists lists{inventory, {}, lacks_of(both), {}};
+  RepairResult last;
+  for (int step = 0; step < 10; ++step) last = landed_step(writer.store(), lists, budget);
+  EXPECT_EQ(owner.calls_of(message::repeat_object), 1u) << "the whole object went again to a member that had answered";
+  EXPECT_TRUE(last.complete) << "a pass that waits for ever on a copy nobody is owed";
+
+  const RepairLists surveyed{inventory, {}, lacks_of(both), {}};
+  for (int step = 0; step < 10; ++step) (void)landed_step(writer.store(), surveyed, budget);
+  EXPECT_EQ(owner.calls_of(message::repeat_object), 2u) << "its heads may have moved since, so a new survey asks again, once";
+
+  EXPECT_EQ(past_the_owners.calls_of(message::repeat_object) + past_the_owners.calls_of(message::put_object), 0u) << "sent past the object's owners";
+  EXPECT_FALSE(past_the_owners.data().has(id));
+  EXPECT_TRUE(writer.data().has(id)) << "dropped as surplus with no other copy";
+  for (auto* node : others) node->stop();
+  writer.stop();
+}
+
 // A pass that ended whole with nothing left to do is not made again step after step (Macha's
 // finding on forge node 1, 2026-12-25: 28 to 33 passes a minute over the same 27,220 listed objects
 // while the claim walk ran, a step for every sixteen claims). The same lists stepped again
