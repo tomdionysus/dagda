@@ -12,6 +12,7 @@ build-host-3, arm64, release, pin `f84d4f5f`, on `feature/space-references`, pus
 - Green now: the four cases that needed the CONTROL push, `AnotherHolderSendsWhatTheFirstCannotDeliver`, `RepairsSurveyIsDueWhenEitherOfItsTwoIs`, and the two owner cases mended after slice one.
 - `StoreRepair/SmallClaimedObjects.ComeBackForWhatTheyWeigh` (the restore's charge), missed by the first filter and run after it: 2 ran, 2 passed.
 - Breaks, 4 ran each, each alone: `overdue` (no holder but the nearest sends) 1 red, `AnotherHolderSends...`; `owner` (the owner ignored) 2 red, `TheSurveyGoesThroughTheProvider` and `AReplacedNodeIsNotSentWhatTheOwnerLetGo`; `due` (CONTROL's survey not counted) 1 red, `RepairsSurveyIsDue...`. Nothing else went red. The tree was built whole again after them.
+- Break `noclaim` (a copy repair places is left with no claim, though its ids are told made), read 18:30Z: 2 ran, 2 red, `ARepairedCopyGoesWithItsRegistersClaim` and `AHolderBackAfterTheReleaseLeavesNoCopyBehind`, each because the copy is never collected. The second had not been seen red before. The tree was built whole again.
 
 ## 2026-12-28: repair of what nothing names, slice one's named cases (`2a52607f`)
 

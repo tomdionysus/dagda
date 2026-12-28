@@ -6,13 +6,15 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 18:26Z).** Repair of what nothing names is written, its named cases read, and pushed (`feature/space-references` at `65da5a06`, pin `f84d4f5f`; counts and breaks in `COMPLETED.md`). The coordinator accepted it and says what closes the item (below).
+**Now (28 December, 18:31Z).** Repair of what nothing names is written, its named cases read, and pushed (`feature/space-references` at `65da5a06`, pin `f84d4f5f`; counts and breaks in `COMPLETED.md`). The coordinator accepted it and says what closes the item (below).
 
-Running: build-host-3, one core, claim `noclaim` to 19:10Z: `noclaim.sh` leaves the claims off a repaired copy (`claim_step` skipped in `claim_placed`) and runs `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` and `.ARepairedCopyGoesWithItsRegistersClaim`; both due red (`break-noclaim.exit`, `.log`). Then it rebuilds (`noclaim-all.exit`); then release the claim. If the first stays green it does not guard the claims, and is to be mended against the design's words.
+The last break (a repaired copy with no claim) is read: both its cases red, `COMPLETED.md`.
+
+Running: build-host-3, one core, claim `noclaim` to 19:15Z: `survey.sh` compiles `BenchSurvey.DISABLED_EverythingHeld` (`d68ae862`) and runs it once at each size (`survey.exit`, `survey.log`, `survey-build.log`). Release the claim when it ends.
 
 Next, in order:
-1. Read that break.
-2. The survey's cost at 10,000, 100,000 and 1,000,000 claimed, on a Pi. An older run stands in `2026-12-11-repair-unnamed.md` ("Measured", from `survey-cost` 9b737bb3 on the old branch, no network, CONTROL not apart). Owed: the same on this code, CONTROL apart, and the memory of the lists a lane keeps (`earlier` and `overdue`). The case is written: `BenchSurvey.DISABLED_EverythingHeld` (`dagda/test/bench_survey_test.cpp`, `DAGDA_SURVEY_OBJECTS=<n>`; the node's own survey over a connection, then what `unnamed()` costs for each object listed, with claims made beside it). Committed on `feature/space-references`, not yet compiled or pushed. Run it once at each size when the break's tree is whole again, and put the table under "Measured" beside the old one.
+1. Read the survey's figures (2).
+2. The survey's cost at 10,000, 100,000 and 1,000,000 claimed, on a Pi. An older run stands in `2026-12-11-repair-unnamed.md` ("Measured", from `survey-cost` 9b737bb3 on the old branch, no network, CONTROL not apart). Owed: the same on this code, CONTROL apart, and the memory of the lists a lane keeps (`earlier` and `overdue`). The case is written: `BenchSurvey.DISABLED_EverythingHeld` (`dagda/test/bench_survey_test.cpp`, `DAGDA_SURVEY_OBJECTS=<n>`; the node's own survey over a connection, then what `unnamed()` costs for each object listed, with claims made beside it). Committed on `feature/space-references`, pushed once it compiles. Put the table under "Measured" beside the old one.
 3. **The whole suite once on this item's final commit, every simulator case included** (the coordinator, 28 December). Compile it as its own claimed step first. Due red: the 11 named in `COMPLETED.md` and what else is red by design in the tree.
 4. Report 1 to 3 together to the coordinator. That closes the item.
 5. (d) one owed lane for each peer; then (e) the collection rule. Both below.
