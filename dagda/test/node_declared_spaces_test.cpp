@@ -1674,43 +1674,50 @@ TEST(NodeSpaceFacts, FactsMissingOrOfAnEarlierHeadAreRebuiltByTheNodeItself) {
 }
 
 // The dangerous way round: the facts are newer than the head this node stands on. Taken for that head's, they would
-// call closed a put whose commit is not here, and its object would go.
+// call closed a put whose commit is not here, and its object would go. The state is put back file by file, which the node sees and drops the facts for; and
+// with its birth times, as a whole file system is, where only what the facts say of themselves is left to tell.
 TEST(NodeSpaceFacts, FactsOfALaterHeadAreNotTakenForAnEarlierOne) {
-  Bed bed;
-  auto& a = bed.cluster.add("a", bed.options());
-  a.start();
-  const auto space = open_space(a);
-  ASSERT_TRUE(declare(a, space));
-  const auto before = head_now(a, space);
-  a.stop();
-  const auto directory = heads::space_directory(a.state(), space);
-  dannan::test::TempDir saved;
-  std::filesystem::copy(directory, saved.path() / "space", std::filesystem::copy_options::recursive);
+  for (const bool births_too : {false, true}) {
+    SCOPED_TRACE(births_too ? "with its birth times" : "file by file");
+    Bed bed;
+    auto options = bed.options();
+    if (births_too) options.file_identity = [](const std::filesystem::path&) { return std::optional(heads::FileIdentity{1, 1}); };
+    auto& a = bed.cluster.add("a", options);
+    a.start();
+    const auto space = open_space(a);
+    ASSERT_TRUE(declare(a, space));
+    const auto before = head_now(a, space);
+    a.stop();
+    const auto directory = heads::space_directory(a.state(), space);
+    dannan::test::TempDir saved;
+    std::filesystem::copy(directory, saved.path() / "space", std::filesystem::copy_options::recursive);
 
-  a.start();
-  ASSERT_EQ(open_space(a), space);
-  auto hold = hold_on(a, space);
-  ASSERT_TRUE(hold);
-  const auto claim = hold->claim();
-  ASSERT_TRUE(commit_under(a, space, "k", {}, std::move(hold)));
-  a.stop();
-  const auto facts = facts_of(a, space);
-  ASSERT_TRUE(std::filesystem::exists(facts)) << "no facts are kept, so nothing is tested";
-  std::filesystem::copy_file(facts, saved.path() / "facts.meta");
-  std::filesystem::remove_all(directory);
-  std::filesystem::copy(saved.path() / "space", directory, std::filesystem::copy_options::recursive);
-  std::filesystem::copy_file(saved.path() / "facts.meta", facts, std::filesystem::copy_options::overwrite_existing);
+    a.start();
+    ASSERT_EQ(open_space(a), space);
+    auto hold = hold_on(a, space);
+    ASSERT_TRUE(hold);
+    const auto claim = hold->claim();
+    ASSERT_TRUE(commit_under(a, space, "k", {}, std::move(hold)));
+    a.stop();
+    const auto facts = facts_of(a, space);
+    ASSERT_TRUE(std::filesystem::exists(facts)) << "no facts are kept, so nothing is tested";
+    std::filesystem::copy_file(facts, saved.path() / "facts.meta");
+    std::filesystem::remove_all(directory);
+    std::filesystem::copy(saved.path() / "space", directory, std::filesystem::copy_options::recursive);
+    std::filesystem::copy_file(saved.path() / "facts.meta", facts, std::filesystem::copy_options::overwrite_existing);
 
-  // Opened and not read, as a read would bring the head up to date.
-  a.start();
-  auto spec = test::founded_spec(space_name);
-  spec.values_say_references = true;
-  const auto opened = a.api().heads().open(std::move(spec), call_deadline);
-  ASSERT_TRUE(opened.opened) << opened.why;
-  ASSERT_EQ(accepted_head(a, space), before) << "not the earlier head, so nothing is tested";
-  const auto known = a.dagda_node().spaces()->find(space)->replica().closed_facts(before.hash);
-  EXPECT_TRUE(!known || !known->contains(claim.author) || known->at(claim.author) < claim.number) << "a later head's facts were taken for this one's";
-  a.stop();
+    // Opened and not read, as a read would bring the head up to date.
+    a.start();
+    auto spec = test::founded_spec(space_name);
+    spec.values_say_references = true;
+    const auto opened = a.api().heads().open(std::move(spec), call_deadline);
+    ASSERT_TRUE(opened.opened) << opened.why;
+    ASSERT_EQ(accepted_head(a, space), before) << "not the earlier head, so nothing is tested";
+    if (births_too) ASSERT_TRUE(std::filesystem::exists(facts)) << "dropped as a copy's, so nothing is tested";
+    const auto known = a.dagda_node().spaces()->find(space)->replica().closed_facts(before.hash);
+    EXPECT_TRUE(!known || !known->contains(claim.author) || known->at(claim.author) < claim.number) << "a later head's facts were taken for this one's";
+    a.stop();
+  }
 }
 
 // A value names no writer, so a peer's author is proven by that peer's own answer: what the peer

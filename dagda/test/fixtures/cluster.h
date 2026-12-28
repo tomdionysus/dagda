@@ -131,6 +131,8 @@ struct ClusterNodeOptions {
   store::CacheOptions cache;
   // NodeOptions::claims_sync, for a case whose state device fails.
   ledger::JournalSync claims_sync = ledger::sync_journal_file;
+  // NodeOptions::file_identity, for a case whose state comes back with its birth times.
+  heads::FileIdentityReader file_identity = heads::host_file_identity;
   store::DistributedStoreOptions store;
   // StorageServerOptions::serve_timing, for the harness's trace.
   std::function<void(std::string_view event)> serve_timing;
@@ -570,6 +572,7 @@ inline dagda::NodeOptions ClusterNode::node_options() {
   out.garbage_grace = _options.garbage_grace;
   out.wall = _options.wall ? _options.wall : &_cluster.ports().wall();
   out.files = &_cluster.ports().files();
+  out.file_identity = _options.file_identity;
   out.store_files = &_cluster.ports().store_files();
   if (_options.store_files) out.store_files = _options.store_files;
   out.status_interval = _options.status_interval;
