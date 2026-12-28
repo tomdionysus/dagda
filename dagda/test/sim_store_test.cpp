@@ -3294,8 +3294,11 @@ TEST(SimStore, ACopyPlacedByANodeStoppedBeforeItsClaimIsClaimedAfterTheRestart) 
 // Three nodes and a space whose values name CONTROL objects, for what becomes of the CONTROL objects a commit
 // makes or names. Maintenance runs; no case reads the space on the node it asks about.
 struct CommittedControl {
-  explicit CommittedControl(uint64_t seed, bool every_node = true) : world(seed), nodes(world, 3, ClaimsOwed::faults(), 0, 0, false), stores(nodes, options()) {
-    spec.values_say_references = true;
+  // `declares`: the space's heads record that its values say all they reference, so the collector answers for it.
+  // A host need not, and one on a live cluster does not: its members are owed what its heads name all the same.
+  CommittedControl(uint64_t seed, bool declares, bool every_node = true)
+      : world(seed), nodes(world, 3, ClaimsOwed::faults(), 0, 0, false), stores(nodes, options()), _to_declare(declares) {
+    spec.values_say_references = declares;
     if (!every_node) starts_from_node_1(nodes);
     if (every_node) nodes.start(0);
     nodes.start(1);
@@ -3316,18 +3319,17 @@ struct CommittedControl {
     ASSERT_TRUE(opened && opened->opened) << "on node " << i << ": " << (opened ? opened->why : "never answered");
     space = opened->space;
   }
-  // The spec only lets a commit say that the values name all they reference. Until a head does, the space is not
-  // answered for (RegisterReachability), and nothing here knows what its values name.
+  // The spec only lets a commit say it; a head that says it is what declares the space (RegisterReachability).
   void declare() {
     const auto change = test::neutral_mutation([](test::NeutralEditing& editing) { editing.set_note(test::declared_note, "yes"); });
     const auto made =
         call<MutationEvidence>(world, [&](auto executor, auto done) { stores.api(2).heads().mutate_delta(space, change, deadline, executor, done); });
     ASSERT_TRUE(made && made->finished) << "the declaration: " << (made ? made->why : "never answered");
-    _declared = true;
+    _to_declare = false;
   }
   // `count` commits on node 2, each of one key whose value names a CONTROL object only node 2 has.
   void commit(size_t count) {
-    if (!_declared) ASSERT_NO_FATAL_FAILURE(declare());
+    if (_to_declare) ASSERT_NO_FATAL_FAILURE(declare());
     for (size_t k = 0; k < count; ++k) {
       const auto number = std::to_string(_made++);
       const auto data = bytes("named by the value of key " + number);
@@ -3399,13 +3401,13 @@ struct CommittedControl {
 
  private:
   size_t _made = 0;
-  bool _declared = false;
+  bool _to_declare;
 };
 
 // The gap found on a live cluster (the coordinator, 2026-12-27): a commit's CONTROL objects were sent once, to
 // the peers present, and a peer that was away held the head and not what it names.
-TEST(SimStore, TheControlObjectsOfCommitsReachAMemberThatWasAway) {
-  CommittedControl c(91);
+void control_reaches_a_member_that_was_away(bool declares) {
+  CommittedControl c(91, declares);
   ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
   for (size_t i = 0; i < 3; ++i) ASSERT_NO_FATAL_FAILURE(c.open(i));
   ASSERT_NO_FATAL_FAILURE(c.commit(1));
@@ -3417,9 +3419,11 @@ TEST(SimStore, TheControlObjectsOfCommitsReachAMemberThatWasAway) {
   ASSERT_NO_FATAL_FAILURE(c.open(0));
   c.reaches(0);
 }
+TEST(SimStore, TheControlObjectsOfCommitsReachAMemberThatWasAway) { control_reaches_a_member_that_was_away(false); }
+TEST(SimStore, TheControlObjectsOfCommitsReachAMemberThatWasAwayInADeclaredSpace) { control_reaches_a_member_that_was_away(true); }
 
-TEST(SimStore, AMemberThatJoinsAfterTheCommitsGetsEveryControlObjectTheHeadNames) {
-  CommittedControl c(92, false);
+void control_reaches_a_member_that_joins(bool declares) {
+  CommittedControl c(92, declares, false);
   ASSERT_TRUE(c.until([&] { return sees_live(c.nodes, 2, 1, true) && sees_live(c.nodes, 1, 2, true); }));
   ASSERT_NO_FATAL_FAILURE(c.open(1));
   ASSERT_NO_FATAL_FAILURE(c.open(2));
@@ -3431,9 +3435,11 @@ TEST(SimStore, AMemberThatJoinsAfterTheCommitsGetsEveryControlObjectTheHeadNames
   ASSERT_NO_FATAL_FAILURE(c.open(0));
   c.reaches(0);
 }
+TEST(SimStore, AMemberThatJoinsAfterTheCommitsGetsEveryControlObjectTheHeadNames) { control_reaches_a_member_that_joins(false); }
+TEST(SimStore, AMemberThatJoinsAfterTheCommitsGetsEveryControlObjectTheHeadNamesInADeclaredSpace) { control_reaches_a_member_that_joins(true); }
 
-TEST(SimStore, AnAuthorStoppedBeforeItDeliversLeavesNoPeerWithoutItsControlObjects) {
-  CommittedControl c(93);
+void control_reaches_the_peers_of_a_stopped_author(bool declares) {
+  CommittedControl c(93, declares);
   ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
   for (size_t i = 0; i < 3; ++i) ASSERT_NO_FATAL_FAILURE(c.open(i));
   ASSERT_NO_FATAL_FAILURE(c.commit(1));
@@ -3455,10 +3461,12 @@ TEST(SimStore, AnAuthorStoppedBeforeItDeliversLeavesNoPeerWithoutItsControlObjec
   c.reaches(0);
   c.reaches(1);
 }
+TEST(SimStore, AnAuthorStoppedBeforeItDeliversLeavesNoPeerWithoutItsControlObjects) { control_reaches_the_peers_of_a_stopped_author(false); }
+TEST(SimStore, AnAuthorStoppedBeforeItDeliversLeavesNoPeerWithoutItsControlObjectsInADeclaredSpace) { control_reaches_the_peers_of_a_stopped_author(true); }
 
 // What a member lacks is counted while it lacks it, so an operator sees it, and repair brings it with no read.
-TEST(SimStore, AControlObjectAMemberLacksIsCountedAndRepairedWithNoRead) {
-  CommittedControl c(94);
+void control_lacked_is_counted_and_repaired(bool declares) {
+  CommittedControl c(94, declares);
   ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
   for (size_t i = 0; i < 3; ++i) ASSERT_NO_FATAL_FAILURE(c.open(i));
   ASSERT_NO_FATAL_FAILURE(c.commit(4));
@@ -3474,10 +3482,12 @@ TEST(SimStore, AControlObjectAMemberLacksIsCountedAndRepairedWithNoRead) {
   EXPECT_TRUE(c.until([&] { return c.held_on(0, {node, value}) == 2; })) << "node " << c.held_on(0, {node}) << ", value " << c.held_on(0, {value});
   EXPECT_TRUE(c.until([&] { return c.count(0, "store.control_missing") == 0u; })) << "still counted once here";
 }
+TEST(SimStore, AControlObjectAMemberLacksIsCountedAndRepairedWithNoRead) { control_lacked_is_counted_and_repaired(false); }
+TEST(SimStore, AControlObjectAMemberLacksIsCountedAndRepairedWithNoReadInADeclaredSpace) { control_lacked_is_counted_and_repaired(true); }
 
 // A peer that does not take a head's offer was only ever noted at debug. It is counted, for the operator.
 TEST(SimStore, AHeadOfferAPeerDoesNotTakeIsCounted) {
-  CommittedControl c(95);
+  CommittedControl c(95, false);
   ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
   for (size_t i = 0; i < 3; ++i) ASSERT_NO_FATAL_FAILURE(c.open(i));
   ASSERT_NO_FATAL_FAILURE(c.commit(1));
