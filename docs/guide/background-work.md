@@ -59,8 +59,18 @@ copies the store keeps is dropped only of what the inventory names.
 
 CONTROL objects belong on every node. Of the nodes that hold one that a peer lacks, only the one whose id is nearest the
 object's sends it, so a new node is not sent the same object by all of them. What the peer still lacks five to ten
-minutes later, any holder sends. Those with fewer copies than the store keeps
-go before DATA, the rest after it. A peer that refuses an object, or does not answer when asked what it lacks, is tried
+minutes later, any holder sends.
+
+Repair sends CONTROL in two turns, one each side of DATA's:
+
+1. CONTROL objects with fewer copies than the store keeps, ahead of all DATA. CONTROL names the DATA, so a CONTROL
+   object lost costs every object it names.
+2. DATA.
+3. The rest of CONTROL, which has its copies and is only not on every node yet.
+
+CONTROL has turns of its own, not places in DATA's queue, because one id can be an object of both classes.
+
+A peer that refuses an object, or does not answer when asked what it lacks, is tried
 again after a second, doubling to five minutes, and at once when a member joins or leaves; the others are served meanwhile.
 
 Register the provider before the node starts to do its rounds, or as soon after as can be: until then the node counts
@@ -88,7 +98,9 @@ Repair's own lines tell work from waiting:
   missing. `incomplete`: some part of a head could not be read, or a tree space is open here that
   does not declare that its values say all they reference (`SpaceSpec::values_say_references`), so
   there may be more. Of such a space the count has the tree nodes and what its codec reports; an
-  object a value names and the codec does not report is not found. `none`: nothing
+  object a value names and the codec does not report is not found. While the inventory is missing or
+  incomplete, repair reads the register spaces and the declared ones for itself, so what they lack is
+  still counted and fetched; the collector does not use that reading. `none`: nothing
   has been counted yet.
 - `dagda.heads.<space>.head_offers_deferred` counts the times a member present did not take a new head
   offered to it. It gets the head by its own repair. A figure that keeps rising is a member that is
