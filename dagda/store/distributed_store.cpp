@@ -4423,6 +4423,10 @@ bool DistributedStore::ensure_control_local(const ObjectId& id) {
   return _control_fetch.pull(id, [this](uint64_t bytes, std::chrono::steady_clock::duration elapsed) { note_network(bytes, elapsed); });
 }
 
+ControlLocal DistributedStore::ensure_control_local_in_turn(const ObjectId& id, std::chrono::milliseconds deadline) {
+  return _control_fetch.pull_in_turn(id, deadline, [this](uint64_t bytes, std::chrono::steady_clock::duration elapsed) { note_network(bytes, elapsed); });
+}
+
 // Every peer asked at once, the work ended by the caller's deadline (deadline item 2, 2026-12-14:
 // asked in turn, a one-way cut held the caller the per-peer bound once per peer).
 ControlLocal DistributedStore::ensure_control_local(const ObjectId& id, std::chrono::milliseconds deadline) {

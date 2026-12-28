@@ -48,29 +48,63 @@ std::string ControlObjectFetch::keep(const message::ControlObject& object) {
 }
 
 bool ControlObjectFetch::pull(const ObjectId& id, const Observer& observe) {
-  if (_control.valid(id)) return true;
+  const auto out = ask_in_turn(id, std::nullopt, observe);
+  if (!out.held && !_calls.stopped())
+    _logger.warn("control object unavailable id=" + to_string(id) + " peers_asked=" + std::to_string(out.asked.size()) + " last_failure=" + out.why);
+  return out.held;
+}
+
+ControlLocal ControlObjectFetch::pull_in_turn(const ObjectId& id, std::chrono::milliseconds bound, const Observer& observe) {
+  auto out = ask_in_turn(id, bound, observe);
+  if (!out.held)
+    _logger.debug("control object unavailable id=" + to_string(id) + " peers_asked=" + std::to_string(out.asked.size()) +
+                  " bound_ms=" + std::to_string(bound.count()) + " last_failure=" + out.why);
+  return out;
+}
+
+ControlLocal ControlObjectFetch::ask_in_turn(const ObjectId& id, std::optional<std::chrono::milliseconds> bound, const Observer& observe) {
+  ControlLocal out;
+  if (_control.valid(id)) {
+    out.held = true;
+    return out;
+  }
   const auto payload = message::encode_id(id);
   const auto self = _context.identity().id();
-  size_t asked = 0;
-  std::string last_failure = "no active peer";
-  for (const auto& target : _context.nodes().active()) {
-    if (target.id == self) continue;
-    if (_calls.stopped()) return false;
-    ++asked;
+  auto targets = _context.nodes().active();
+  std::erase_if(targets, [&](const auto& target) { return target.id == self; });
+  const auto begun = _context.time().now();
+  out.why = "no active peer";
+  for (size_t index = 0; index < targets.size(); ++index) {
+    const auto& target = targets[index];
+    if (_calls.stopped()) {
+      out.why = "the store is stopping";
+      break;
+    }
     // Timed on the node's clock, as the estimate it teaches is spent.
     const auto started = _context.time().now();
-    const auto outcome =
-        call_and_wait(_context, _calls, target, message::get_control_object, payload, dannan::sched::FrameType::speculative, _per_peer, _watch);
+    auto allowed = _per_peer;
+    if (bound) {
+      const auto left = *bound - std::chrono::duration_cast<std::chrono::milliseconds>(started - begun);
+      allowed = std::min(allowed, left / static_cast<int64_t>(targets.size() - index));
+      if (allowed <= std::chrono::milliseconds::zero()) {
+        out.why = "no time left to ask " + target.host;
+        break;
+      }
+    }
+    out.asked.push_back(target.id);
+    const auto outcome = call_and_wait(_context, _calls, target, message::get_control_object, payload, dannan::sched::FrameType::speculative, allowed, _watch);
     if (!outcome.reply) {
       // Macha's transport threw here, and its catch said so (control_objects.cpp:56).
       _logger.debug("control object read " + target.host + ": " + outcome.failure);
-      last_failure = target.host + ": " + outcome.failure;
+      out.why = target.host + ": " + outcome.failure;
+      out.given_up.push_back(target.id);
       continue;
     }
     if (outcome.reply->type != message::control_object_reply) {
       // Macha names the reply's type: a refusal is its "error" (control_objects.cpp:37).
       const auto refusal = dannan::net::refusal_of(*outcome.reply);
-      last_failure =
+      if (refusal && refusal->status == 404 && refusal->code == "not_found") out.lacking.push_back(target.id);
+      out.why =
           target.host + ": " + (refusal ? std::string("error") : "reply type " + dannan::contract::number_text(static_cast<uint64_t>(outcome.reply->type)));
       continue;
     }
@@ -78,19 +112,27 @@ bool ControlObjectFetch::pull(const ObjectId& id, const Observer& observe) {
       const auto object = message::decode_control_object(outcome.reply->payload);
       if (object.id != id || object_id(object.data) != id) {
         _logger.debug("control object read " + target.host + ": integrity failure");
-        last_failure = target.host + ": integrity failure";
+        out.why = target.host + ": integrity failure";
         continue;
       }
+      out.bytes += object.data.size();
       if (observe) observe(object.data.size(), _context.time().now() - started);
-      last_failure = keep(object);
-      if (last_failure.empty()) return true;
+      out.why = keep(object);
+      if (out.why.empty()) {
+        out.held = true;
+        out.given_up.clear();
+        out.lacking.clear();
+        break;
+      }
     } catch (const std::exception& error) {
       _logger.debug("control object read " + target.host + ": " + error.what());
-      last_failure = target.host + ": " + error.what();
+      out.why = target.host + ": " + error.what();
     }
   }
-  _logger.warn("control object unavailable id=" + to_string(id) + " peers_asked=" + std::to_string(asked) + " last_failure=" + last_failure);
-  return false;
+  std::sort(out.asked.begin(), out.asked.end());
+  std::sort(out.given_up.begin(), out.given_up.end());
+  std::sort(out.lacking.begin(), out.lacking.end());
+  return out;
 }
 
 namespace {
@@ -199,6 +241,7 @@ ControlLocal ControlObjectFetch::fetch_within(const ObjectId& id, std::chrono::m
   out.asked = targets;
   std::sort(out.asked.begin(), out.asked.end());
   if (object) {
+    out.bytes = object->data.size();
     if (observe) observe(object->data.size(), elapsed);
     last_failure = keep(*object);
     if (last_failure.empty()) {

@@ -113,6 +113,7 @@ before it starts.
 | `dagda.heads.<space>.convergence.completed_epoch` | equal to `convergence.requested_epoch` |
 | `dagda.heads.<space>.claims_owed_commits` | 0 |
 | `dagda.store.owed` and `dagda.store.owed_control` | 0 |
+| `dagda.store.control_missing` (from 0.9.0) | 0, with `dagda.store.control_missing_basis` at `complete` |
 | `dagda.store.claims_behind` (from 0.9.0) | empty |
 | `dagda.repair.push_phase_complete` | true |
 | `dagda.repair.unsourceable` | 0 |
@@ -132,8 +133,11 @@ takes leases.
 ## What the old version did not record {#upgrade_reclaim}
 
 Before 0.8.0, a CONTROL object offered or claimed while a node was away never reached that node, and
-nothing recorded it. Upgrading does not bring it back. Once every node runs 0.8.0 or later, claim each
-such object again, on a node that holds it:
+nothing recorded it. From 0.9.0 each node lists the CONTROL objects its heads name and it lacks, and
+brings them from the members that hold them, with their claims: wait until
+`dagda.store.control_missing` is 0. Before 0.9.0, upgrading does not bring them back, and in no version
+does it bring back an object that no head names. For those, once every node runs 0.8.0 or later, claim
+each such object again, on a node that holds it:
 
 ```cpp
 const auto evidence = context.claims().retain(dagda::contract::RetentionClass::control, ids, dot, writer,

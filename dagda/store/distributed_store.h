@@ -1076,6 +1076,9 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// The same, every peer asked at once at `frame` and the whole wait `bound` at most, for a caller
   /// that must not wait on the network longer (a peer's history push applied in its handler).
   bool ensure_control_local_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame);
+  /// The same for repair: the present peers asked in turn, the whole of it ended by `deadline`, so one
+  /// copy crosses the link. The result says the bytes that came. On the caller's thread, which waits.
+  ControlLocal ensure_control_local_in_turn(const ObjectId& id, std::chrono::milliseconds deadline);
   /// Made local by `deadline` (contract version 9): every present peer asked at once, the
   /// first copy that checks kept, the work ended by the deadline. The result names the peers
   /// asked and those given up on.

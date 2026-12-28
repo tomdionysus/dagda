@@ -81,6 +81,23 @@ const char* owing_name(store::RepairOwing owing) noexcept {
       return "claims left to walk";
     case store::RepairOwing::claim_credit:
       return "a claim walk waits for credit";
+    case store::RepairOwing::refill:
+      return "CONTROL objects left to fetch";
+    case store::RepairOwing::refill_credit:
+      return "the CONTROL refill waits for credit";
+  }
+  return "unknown";
+}
+
+// What the count of missing CONTROL objects rests on, in words an operator reads.
+const char* basis_name(store::ControlBasis basis) noexcept {
+  switch (basis) {
+    case store::ControlBasis::none:
+      return "none";
+    case store::ControlBasis::incomplete:
+      return "incomplete";
+    case store::ControlBasis::complete:
+      return "complete";
   }
   return "unknown";
 }
@@ -1874,7 +1891,7 @@ void Node::stop_maintenance() {
 //   mutation_publish_ms_total, _max; claims_owed_commits, claims_owed_bytes,
 //   claims_left_to_walk; availability, write_available, stable, replicas, replicas_online,
 //   write_replicas_required, observed_unix_ms; history_transfers,
-//   history_entries_submitted, history_peak_in_flight; announcements; convergence.events_received,
+//   history_entries_submitted, history_peak_in_flight; announcements; head_offers_deferred; convergence.events_received,
 //   .runs_scheduled, .runs_completed, .requested_epoch, .completed_epoch,
 //   .latest_generation, .scheduled; restored_marks, restore_peers_compared (Heads::restored);
 //   gc.provider (an owner's), gc.register_spaces (open here), gc.merges_past_bound
@@ -1887,7 +1904,8 @@ void Node::stop_maintenance() {
 //   gc.removed_control, gc.examined, gc.reclaimed_bytes, gc.pruned, gc.state
 //   (what the last pass came to, in words), gc.data_gate (open, or why
 //   shut);
-//   store.owed, store.owed_control; store.claims_behind, .claims_no_store, .claims_unknown (members
+//   store.owed, store.owed_control; store.control_missing, .control_missing_basis (none, incomplete or
+//   complete: the inventory the count rests on); store.claims_behind, .claims_no_store, .claims_unknown (members
 //   that may lack this node's claims, by id), .claims_elsewhere, .claims_elsewhere_bound;
 //   prompt.queued, prompt.copies, prompt.failures, prompt.skipped_no_room,
 //   prompt.dropped;
@@ -2031,6 +2049,7 @@ void Node::publish_status() {
       head("history_entries_submitted", u64(transfers.entries_submitted));
       head("history_peak_in_flight", u64(transfers.peak_in_flight));
       head("announcements", u64(exchange->announcements()));
+      head("head_offers_deferred", u64(exchange->offers_deferred()));
       const auto demand = exchange->demand();
       head("convergence.events_received", u64(demand.events_received));
       head("convergence.runs_scheduled", u64(demand.runs_scheduled));
@@ -2071,6 +2090,10 @@ void Node::publish_status() {
   // What this node's writes, offers and claims still owe the nodes that were away.
   put("store.owed", u64(_store->owed_count()));
   put("store.owed_control", u64(_store->control_owed_count()));
+  // The CONTROL objects this node should hold and does not, and whether every head could be read for the count.
+  const auto control_missing = _repair->control_missing();
+  put("store.control_missing", u64(control_missing.objects));
+  put("store.control_missing_basis", std::string(basis_name(control_missing.basis)));
   // The members that may lack this node's claims, by id: walked, with no store, in no roster.
   const auto claims = _store->claims_owed();
   const auto named = [](const std::vector<dannan::identity::NodeId>& members) {

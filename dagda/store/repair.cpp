@@ -8,8 +8,11 @@
 #include "dagda/store/repair.h"
 
 #include <algorithm>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "dagda/store/slow_stage.h"
 #include "dannan/contract/thread_safety.h"
@@ -22,13 +25,15 @@ using dannan::contract::TimePoint;
 // claimed object, which may be fetched, needs an extent of credit.
 class Repair::Restorer final : public ledger::ClaimRestorer {
  public:
-  Restorer(DistributedStore& store, double& credit, uint64_t extent, const RepairTrace& trace)
-      : _store(store), _credit(credit), _extent(extent), _trace(trace) {}
+  // `missing`: takes the CONTROL claims not brought back.
+  Restorer(DistributedStore& store, double& credit, uint64_t extent, const RepairTrace& trace, std::set<ObjectId>& missing)
+      : _store(store), _credit(credit), _extent(extent), _trace(trace), _missing(missing) {}
   Outcome restore(contract::RetentionClass type, const ObjectId& id) override {
     const std::string walked = std::string(type == contract::RetentionClass::data ? "data " : "control ") + to_string(id);
     const auto trace = [&](const char* outcome) {
       if (_trace) _trace("claim-walk", walked + " " + outcome);
     };
+    if (type == contract::RetentionClass::control) _missing.insert(id);
     if (_credit < static_cast<double>(_extent)) {
       trace("waiting-for-credit");
       return Outcome::waiting_for_credit;
@@ -36,6 +41,7 @@ class Repair::Restorer final : public ledger::ClaimRestorer {
     const bool restored = type == contract::RetentionClass::data ? _store.ensure_local(id, false) : _store.ensure_control_local(id);
     trace(restored ? "restored" : "not-restored");
     if (!restored) return Outcome::not_restored;
+    if (type == contract::RetentionClass::control) _missing.erase(id);
     _credit = std::max(0.0, _credit - static_cast<double>(_extent));
     return Outcome::restored;
   }
@@ -45,6 +51,7 @@ class Repair::Restorer final : public ledger::ClaimRestorer {
   double& _credit;
   const uint64_t _extent;
   const RepairTrace& _trace;
+  std::set<ObjectId>& _missing;
 };
 
 // A throw from either stage must still charge the turn, or its time is never paid for.
@@ -55,6 +62,8 @@ namespace {
 constexpr std::chrono::seconds own_budget_burst{5};
 // The least a turn is charged, so a turn shorter than the clock's step still costs.
 constexpr std::chrono::milliseconds least_turn{1};
+// Listing the missing CONTROL objects rests this many times what it took: a tenth of the time.
+constexpr int control_list_rest = 9;
 }  // namespace
 
 Repair::Repair(dannan::Context& context, DistributedStore& store, AvailabilityService& availability, contract::ObjectLedger& ledger, RepairOptions options,
@@ -75,6 +84,9 @@ Repair::Repair(dannan::Context& context, DistributedStore& store, AvailabilitySe
       _cpu(options.cpu) {
   contract::check(_options.share);
   if (_options.slice.count() <= 0) throw std::invalid_argument("repair's slice is above zero");
+  if (_options.control_fetch.count() <= 0) throw std::invalid_argument("repair's bound on a CONTROL fetch is above zero");
+  if (_options.control_retry_floor.count() <= 0 || _options.control_retry_ceiling < _options.control_retry_floor)
+    throw std::invalid_argument("repair's CONTROL retry floor is above zero and no more than its ceiling");
 }
 
 Repair::~Repair() = default;
@@ -113,6 +125,10 @@ RepairGates Repair::gates() const {
     out.paced_by = static_cast<uint8_t>(last & 0xFU);
   }
   return out;
+}
+
+ControlMissing Repair::control_missing() const noexcept {
+  return {_control_missing.load(std::memory_order_relaxed), _control_basis.load(std::memory_order_relaxed)};
 }
 
 double Repair::bandwidth() const {
@@ -173,6 +189,36 @@ bool Repair::survey(const std::function<void()>& pause) {
   return _availability.refresh(pause);
 }
 
+void Repair::list_control(const std::function<void()>& pause) {
+  const auto begun = _time.now();
+  if (_control_list && begun < _control_list_due) return;
+  const auto inventory = _ledger.inventory();
+  if (!inventory) return;
+  const auto view = _ledger.held_view(contract::RetentionClass::control);
+  // A store still being seeded cannot say what it lacks.
+  if (!view.identity.complete || !view.trie) return;
+  if (_control_list && inventory == _control_inventory && view.identity == _control_identity) return;
+  auto missing = inventory->not_held(contract::RetentionClass::control, view.trie->parts(), pause);
+  if (!_control_list || missing != *_control_list) {
+    _control_list = std::make_shared<const std::vector<ObjectId>>(std::move(missing));
+    _refill_next = 0;
+  }
+  _control_inventory = inventory;
+  _control_identity = view.identity;
+  std::erase_if(_walked_missing, view.held);
+  _control_basis.store(inventory->complete() ? ControlBasis::complete : ControlBasis::incomplete, std::memory_order_relaxed);
+  count_control();
+  const auto ended = _time.now();
+  _control_list_due = ended + (ended - begun) * control_list_rest;
+}
+
+void Repair::count_control() {
+  uint64_t out = _control_list ? _control_list->size() : 0;
+  for (const auto& id : _walked_missing)
+    if (!_control_list || !std::binary_search(_control_list->begin(), _control_list->end(), id)) ++out;
+  _control_missing.store(out, std::memory_order_relaxed);
+}
+
 uint8_t Repair::paced_by() const {
   uint8_t out = 0;
   auto& activity = _activity;
@@ -194,7 +240,8 @@ contract::BackgroundBacklog Repair::backlog() const {
 }
 
 bool Repair::quiet_on(const RepairLists& lists) const {
-  return lists.inventory == _quiescent_lists[0] && lists.pull == _quiescent_lists[1] && lists.lacks == _quiescent_lists[2];
+  return lists.inventory == _quiescent_lists[0] && lists.pull == _quiescent_lists[1] && lists.lacks == _quiescent_lists[2] &&
+         _control_list == _quiescent_lists[3];
 }
 
 bool Repair::may_start(TimePoint now, uint8_t paced) {
@@ -257,7 +304,7 @@ Repair::Turn Repair::begin_turn(TimePoint now, uint8_t paced, PeerReading readin
 RepairWalks Repair::claim_walks(Turn&) {
   RepairWalks out;
   const auto extent = std::max<uint64_t>(1, _options.extent_size);
-  Restorer restorer(_store, _credit, extent, _options.trace);
+  Restorer restorer(_store, _credit, extent, _options.trace, _walk_missing);
   for (auto* walk : {&_data_walk, &_control_walk}) {
     const auto step = walk->step(_ledger, restorer);
     out.examined += step.examined;
@@ -265,6 +312,11 @@ RepairWalks Repair::claim_walks(Turn&) {
     out.restored += step.restored;
     out.waiting_for_credit = out.waiting_for_credit || step.waiting_for_credit;
     out.unfinished = out.unfinished || step.unfinished;
+    if (walk == &_control_walk && !step.unfinished && !step.waiting_for_credit) {
+      // A whole round: what it did not bring back is what is missing now.
+      _walked_missing = std::exchange(_walk_missing, {});
+      count_control();
+    }
   }
   _walks_restored = out.restored;
   // Ids are hashes, spread evenly: the first bytes of the last one handed out say how far.
@@ -275,6 +327,89 @@ RepairWalks Repair::claim_walks(Turn&) {
   _data_walk_at.store(place(_data_walk), std::memory_order_relaxed);
   _control_walk_at.store(place(_control_walk), std::memory_order_relaxed);
   return out;
+}
+
+RepairRefill Repair::refill_control(Turn& turn) {
+  RepairRefill out;
+  const auto started = _time.now();
+  const auto membership = _context.events().count(dannan::status::NodeEvents::membership);
+  if (membership != _refill_membership) {
+    // Whoever came may have what nobody had.
+    _refill_membership = membership;
+    _refill_retry.succeeded();
+    _refill_due = started;
+  }
+  if (_refill_due && started >= *_refill_due) {
+    _refill_due.reset();
+    _refill_missed.clear();
+    _refill_next = 0;
+  }
+  const auto self = _context.identity().id();
+  const auto present = _context.nodes().active();
+  const bool alone = std::none_of(present.begin(), present.end(), [&](const auto& peer) { return peer.id != self; });
+  const size_t listed = _control_list ? _control_list->size() : 0;
+  while (!alone && _refill_next < listed) {
+    const auto& id = (*_control_list)[_refill_next];
+    if (_refill_missed.contains(id)) {
+      ++_refill_next;
+      continue;
+    }
+    if (credit() == 0) {
+      out.waiting_for_credit = true;
+      break;
+    }
+    // A silent peer costs each object its part of the bound, whoever sends it in the end, so a step is
+    // held to one fetch's bound besides, passed by the last fetch at most.
+    if (out.asked >= refill_bound || (out.asked && (should_yield(turn) || _time.now() - started >= _options.control_fetch))) {
+      out.unfinished = true;
+      break;
+    }
+    ++out.asked;
+    ++_refill_next;
+    const auto local = _store.ensure_control_local_in_turn(id, _options.control_fetch);
+    // What came is paid for whether or not it was kept; past the credit it is owed.
+    out.bytes += local.bytes;
+    _credit -= static_cast<double>(local.bytes);
+    if (local.held) {
+      ++out.fetched;
+      if (_options.trace) _options.trace("control-refill", to_string(id) + " fetched");
+    } else {
+      _refill_missed.insert(id);
+      note_control_miss(id, local);
+      if (_options.trace) _options.trace("control-refill", to_string(id) + " not-fetched");
+    }
+  }
+  if (!out.unfinished && !out.waiting_for_credit) {
+    // The round is whole. The claims' walk is made again with what no peer gave.
+    if ((alone && listed) || !_refill_missed.empty() || !_walked_missing.empty()) {
+      const auto now = _time.now();
+      if (!_refill_due) {
+        const auto policy = dannan::sched::RetryPolicy::unbounded(_options.control_retry_floor, _options.control_retry_ceiling);
+        _refill_due = now + _refill_retry.failed(policy, now).value_or(_options.control_retry_ceiling);
+      }
+      out.retry_in = std::max(std::chrono::milliseconds(1), std::chrono::ceil<std::chrono::milliseconds>(*_refill_due - now));
+    } else {
+      _refill_retry.succeeded();
+      _refill_due.reset();
+    }
+  }
+  auto& observations = _context.observations();
+  observations.add("maintenance.repair.control_asked", out.asked);
+  observations.add("maintenance.repair.control_fetched", out.fetched);
+  observations.add("maintenance.repair.control_bytes", out.bytes);
+  log_slow_stage(_logger, _time, "control-refill", started,
+                 "listed=" + std::to_string(listed) + " asked=" + std::to_string(out.asked) + " fetched=" + std::to_string(out.fetched) +
+                     " bytes=" + std::to_string(out.bytes));
+  return out;
+}
+
+void Repair::note_control_miss(const ObjectId& id, const ControlLocal& local) {
+  const auto now = _time.now();
+  if (_refill_warned && now - *_refill_warned < std::chrono::minutes(1)) return;
+  _refill_warned = now;
+  _logger.warn("repair cannot source a CONTROL object a head here names object=" + to_string(id) + " peers_asked=" + std::to_string(local.asked.size()) +
+               " lacking=" + std::to_string(local.lacking.size()) + " silent=" + std::to_string(local.given_up.size()) +
+               " missing=" + std::to_string(_control_missing.load(std::memory_order_relaxed)) + " last_failure=" + local.why);
 }
 
 RepairLists Repair::lists() const {
@@ -327,7 +462,7 @@ RepairResult Repair::drain(std::chrono::milliseconds deadline) {
   return out;
 }
 
-RepairSettled Repair::settle(const RepairWalks& walks, const RepairResult& step) {
+RepairSettled Repair::settle(const RepairWalks& walks, const RepairResult& step, const RepairRefill& refill) {
   const auto owes = [&](RepairOwing owing, RepairSettled settled) {
     _owing.store(static_cast<uint16_t>(0x100U | static_cast<unsigned>(owing)), std::memory_order_relaxed);
     return settled;
@@ -338,7 +473,9 @@ RepairSettled Repair::settle(const RepairWalks& walks, const RepairResult& step)
   if (!step.complete) return owes(RepairOwing::pass, RepairSettled::more_work);
   if (walks.restored) return owes(RepairOwing::restored, RepairSettled::more_work);
   if (step.bytes_transferred) return owes(RepairOwing::landed, RepairSettled::more_work);
+  if (refill.fetched || refill.unfinished) return owes(RepairOwing::refill, RepairSettled::more_work);
   if (walks.unfinished) return owes(RepairOwing::claim_walk, RepairSettled::more_work);
+  if (refill.waiting_for_credit) return owes(RepairOwing::refill_credit, RepairSettled::waiting_for_credit);
   if (walks.waiting_for_credit) return owes(RepairOwing::claim_credit, RepairSettled::waiting_for_credit);
   _credit = std::min(0.0, _credit);
   return owes(RepairOwing::nothing, RepairSettled::quiescent);
@@ -348,9 +485,11 @@ RepairPass Repair::pass(std::stop_token stop, unsigned stages) {
   RepairPass out;
   const auto now = _time.now();
   (void)earn_credit(now);
-  out.surveyed = survey([&stop] {
+  const auto pause = [&stop] {
     if (stop.stop_requested()) throw MaintenanceStopping{};
-  });
+  };
+  out.surveyed = survey(pause);
+  list_control(pause);
   out.paced_by = paced_by();
   const auto begun = _time.now();
   const auto note = [&](RepairGate gate) {
@@ -376,6 +515,7 @@ RepairPass Repair::pass(std::stop_token stop, unsigned stages) {
   auto turn = begin_turn(begun, out.paced_by, PeerReading::each_time, stages);
   const auto walks = claim_walks(turn);
   out.restored = walks.restored;
+  out.refill = refill_control(turn);
   out.step = transfer(turn, current);
   if (out.step.credit_limited) {
     // The credit accrued by the next pass covers the next extent.
@@ -383,16 +523,21 @@ RepairPass Repair::pass(std::stop_token stop, unsigned stages) {
     return out;
   }
   note(RepairGate::ran);
-  if (settle(walks, out.step) == RepairSettled::quiescent) {
+  if (settle(walks, out.step, out.refill) == RepairSettled::quiescent) {
     // Nothing to do: quiet until an event, until the survey's lists change, or until the
-    // first object the pass left on a retry is due.
+    // first object the pass left on a retry, of either class, is due.
     _quiescent = true;
     _quiescent_until.reset();
     if (out.step.retry_in) _quiescent_until = now + *out.step.retry_in;
+    if (out.refill.retry_in) {
+      const auto due = now + *out.refill.retry_in;
+      _quiescent_until = _quiescent_until ? std::min(*_quiescent_until, due) : due;
+    }
     _quiescent_events = events;
     _quiescent_lists[0] = current.inventory;
     _quiescent_lists[1] = current.pull;
     _quiescent_lists[2] = current.lacks;
+    _quiescent_lists[3] = _control_list;
   }
   return out;
 }

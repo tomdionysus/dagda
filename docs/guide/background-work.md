@@ -57,6 +57,16 @@ Repair's own lines tell work from waiting:
 - `dagda.repair.pulls_listed` is what this node should hold and lacks. `dagda.repair.pulls_due` is
   how much of that there is something to do for now. Listed and not due means that no member
   present can supply it, or that a peer was asked and the object waits for its next try.
+- `dagda.store.control_missing` is how many CONTROL objects (tree nodes, and what values name) this
+  node should hold and lacks. Repair asks the members present for them, with no read needed. Those
+  nobody present can supply are asked for again after a second, doubling to five minutes, and at once
+  when a member joins or leaves.
+- `dagda.store.control_missing_basis` says what that count rests on. `complete`: 0 means nothing is
+  missing. `incomplete`: some part of a head could not be read, so there may be more. `none`: nothing
+  has been counted yet.
+- `dagda.heads.<space>.head_offers_deferred` counts the times a member present did not take a new head
+  offered to it. It gets the head by its own repair. A figure that keeps rising is a member that is
+  listed and does not answer.
 - `dagda.repair.claim_walk.data_per_mille` and `.control_per_mille` are how far the walks over the
   claims have come, in thousandths. A walk looks at sixteen claims a step, so over many claims it
   is what keeps repair turning. That is expected as long as the figure moves.

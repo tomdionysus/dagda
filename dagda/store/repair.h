@@ -14,9 +14,11 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "dagda/contract/object_ledger.h"
 #include "dagda/contract/time_budget.h"
@@ -28,6 +30,7 @@
 #include "dannan/context.h"
 #include "dannan/contract/time_source.h"
 #include "dannan/sched/cpu_pacing.h"
+#include "dannan/sched/retry.h"
 
 namespace dagda::store {
 
@@ -78,6 +81,12 @@ struct DAGDA_EXPORT RepairOptions {
   /// (Context::buffers) less four extents, so every buffer the window moves can go back to the
   /// pool rather than be freed to glibc.
   uint64_t max_window_bytes = 256ULL * 1024 * 1024;
+  /// The bound on the whole of one CONTROL object's fetch in refill_control(), every peer asked within it.
+  std::chrono::milliseconds control_fetch{10000};
+  /// The first retry of the CONTROL objects no peer gave, doubling to the ceiling.
+  std::chrono::milliseconds control_retry_floor{1000};
+  /// The longest wait between two tries of them.
+  std::chrono::milliseconds control_retry_ceiling{300000};
   /// The clock repair's credit and share run on. None: the node's. An owner's
   /// pass on its own clock gives it, as Macha's trace fixtures move its pass's
   /// time while reachability stays on real time.
@@ -94,6 +103,34 @@ enum class RepairGate : uint8_t { ran, share, quiescent, credit };
 /// The higher classes whose activity held repair to its share.
 enum RepairPacedBy : uint8_t { paced_by_foreground = 1, paced_by_loader = 2, paced_by_peer_foreground = 4 };
 
+/// What refill_control() did in one step.
+struct DAGDA_EXPORT RepairRefill {
+  /// Objects asked of the peers.
+  size_t asked = 0;
+  /// Of those, brought here.
+  size_t fetched = 0;
+  /// The bytes the peers sent, which the credit paid.
+  uint64_t bytes = 0;
+  /// It stopped with objects not yet asked for in this round.
+  bool unfinished = false;
+  /// It stopped for want of credit, before an object not yet asked for.
+  bool waiting_for_credit = false;
+  /// How long until those no peer gave are asked for again; none when there are none.
+  std::optional<std::chrono::milliseconds> retry_in;
+};
+
+/// What a count of missing CONTROL objects rests on: no list made yet; an inventory some part of
+/// which could not be read, so there may be more; or a complete one.
+enum class ControlBasis : uint8_t { none, incomplete, complete };
+
+/// The CONTROL objects this node should hold and does not.
+struct DAGDA_EXPORT ControlMissing {
+  /// Those the inventory names and those claimed here, each once.
+  uint64_t objects = 0;
+  /// What the count rests on.
+  ControlBasis basis = ControlBasis::none;
+};
+
 /// What one pass() did.
 struct DAGDA_EXPORT RepairPass {
   /// Whether the survey asked peers.
@@ -106,6 +143,8 @@ struct DAGDA_EXPORT RepairPass {
   uint64_t credit = 0;
   /// Claimed objects the claim walks brought back.
   size_t restored = 0;
+  /// What the CONTROL refill did; empty when no turn ran.
+  RepairRefill refill;
   /// What the repair step did; empty when none ran.
   RepairResult step;
 };
@@ -160,14 +199,16 @@ enum class PeerReading : uint8_t { each_time, as_begun };
 /// this order. `nothing`: the turn left nothing owing.
 enum class RepairOwing : uint8_t {
   nothing,
-  credit,        ///< The transfer ran out of credit.
-  higher_class,  ///< It gave way to user access or bulk writes.
-  in_flight,     ///< Transfers started and not landed.
-  pass,          ///< The pass over the lists has not ended.
-  restored,      ///< A claim walk brought an object back.
-  landed,        ///< A transfer landed.
-  claim_walk,    ///< A claim walk has claims left.
-  claim_credit,  ///< A claim walk waits for credit.
+  credit,         ///< The transfer ran out of credit.
+  higher_class,   ///< It gave way to user access or bulk writes.
+  in_flight,      ///< Transfers started and not landed.
+  pass,           ///< The pass over the lists has not ended.
+  restored,       ///< A claim walk brought an object back.
+  landed,         ///< A transfer landed.
+  claim_walk,     ///< A claim walk has claims left.
+  claim_credit,   ///< A claim walk waits for credit.
+  refill,         ///< CONTROL objects the heads name came, or are left to ask for.
+  refill_credit,  ///< The CONTROL refill waits for credit.
 };
 
 /// How often each gate was noted since the start, and the last one.
@@ -197,7 +238,8 @@ struct DAGDA_EXPORT RepairGates {
 /// The repair stage of a node's maintenance pass (Macha's
 /// service/maintenance.cpp:309-313 and :674-852): the availability survey
 /// brought up to date, the claim walks with a restorer that spends network
-/// credit, then one repair step from the survey's lists, paced against
+/// credit, the refill of the CONTROL objects the heads here name and this node
+/// lacks, then one repair step from the survey's lists, paced against
 /// foreground and loader work by a time budget and never stopped (law 3: a
 /// node that is always busy still repairs). The rest of Macha's pass (its
 /// metadata and catalogue stages, scrub, local rebalance) is not here.
@@ -205,15 +247,15 @@ struct DAGDA_EXPORT RepairGates {
 /// pass() is these steps in Dagda's order, public so that an owner's pass can put
 /// its own stages between them and decide for itself when repair is due, as
 /// Macha's does: earn_credit() every pass, then paced_by(), may_start() and
-/// note_gate() to decide, the collector's inventory step, survey(), and on a turn
-/// begin_turn(), claim_walks(), lists(), transfer() and settle(). Whether repair
+/// note_gate() to decide, the collector's inventory step, survey(), list_control(), and on a turn
+/// begin_turn(), claim_walks(), refill_control(), lists(), transfer() and settle(). Whether repair
 /// is quiet is the caller's: settle() says when it may be, and pass() alone keeps
 /// its own state for that. No step looks at the owner's stop: only `pause`, inside
 /// the survey's walks, may end one early with MaintenanceStopping, and no step
 /// catches that or anything else, so what the rest of the pass does then is the
 /// caller's.
 ///
-/// Single owner: one thread calls pass() and the steps. gates() is thread-safe.
+/// Single owner: one thread calls pass() and the steps. gates() and control_missing() are thread-safe.
 class DAGDA_EXPORT Repair {
  public:
   /// `activity`: the clocks the store notes object work on. None: the node's. `budget`: the time
@@ -236,6 +278,9 @@ class DAGDA_EXPORT Repair {
   RepairPass pass(std::stop_token stop = {}, unsigned stages = 1);
   /// The gates noted so far. Thread-safe.
   RepairGates gates() const;
+  /// The CONTROL objects this node should hold and does not, as list_control() and the last whole
+  /// round of the CONTROL claim walk found them. Thread-safe; waits on nothing.
+  ControlMissing control_missing() const noexcept;
 
   /// A turn of repair: begun against the time budget, and charged to it when this goes,
   /// whatever ended it, so a throw cannot leave the time it took unpaid.
@@ -301,6 +346,14 @@ class DAGDA_EXPORT Repair {
   /// owes it is not made (false), the first excepted.
   bool survey(const std::function<void()>& pause = {});
 
+  /// What list_control() waits on.
+  static constexpr dannan::sched::Waits list_control_waits = dannan::sched::Waits::state_device | dannan::sched::Waits::locks;
+  /// Lists the CONTROL objects the inventory names and this node lacks, again only when the inventory
+  /// or what is held here has changed, and at most a tenth of the time. Neither before the first
+  /// inventory nor while the store cannot yet say what it holds. Asks no peer, so it is made whatever
+  /// the gate says, and the count is right on a node that is cut off, busy or quiet. `pause` is called between pages.
+  void list_control(const std::function<void()>& pause = {});
+
   /// What paced_by() waits on.
   static constexpr dannan::sched::Waits paced_by_waits = dannan::sched::Waits::none;
   /// The higher classes present now, as RepairPacedBy bits.
@@ -334,6 +387,16 @@ class DAGDA_EXPORT Repair {
   /// RepairOptions::trace. Runs to its bound: nothing here looks at a stop.
   RepairWalks claim_walks(Turn& turn);
 
+  /// What refill_control() waits on.
+  static constexpr dannan::sched::Waits refill_control_waits =
+      dannan::sched::Waits::state_device | dannan::sched::Waits::data_device | dannan::sched::Waits::network | dannan::sched::Waits::locks;
+  /// Objects refill_control() asks for in one step, at most.
+  static constexpr size_t refill_bound = 16;
+  /// Asks the peers for a bounded part of what list_control() listed, on the credit there is, which
+  /// pays the bytes that came. An object no peer gave is asked for again after RepairRefill::retry_in,
+  /// or once the members change. Yields between two objects when the turn's time is up, one asked for at least.
+  RepairRefill refill_control(Turn& turn);
+
   /// What lists() waits on.
   static constexpr dannan::sched::Waits lists_waits = dannan::sched::Waits::none;
   /// What a transfer works from, as the ledger and the survey stand now.
@@ -359,7 +422,7 @@ class DAGDA_EXPORT Repair {
   static constexpr dannan::sched::Waits settle_waits = dannan::sched::Waits::none;
   /// What the turn leaves owing; drops the credit, never a debt, when that is nothing. Anything in
   /// flight is more work: a node never goes quiet with copies on the wire.
-  RepairSettled settle(const RepairWalks& walks, const RepairResult& step);
+  RepairSettled settle(const RepairWalks& walks, const RepairResult& step, const RepairRefill& refill = {});
 
  private:
   class Restorer;
@@ -390,6 +453,10 @@ class DAGDA_EXPORT Repair {
   void finish(Turn& turn);
   // Whether repair went quiet on the lists there are now.
   bool quiet_on(const RepairLists& lists) const;
+  // Publishes how many CONTROL objects are missing, each once.
+  void count_control();
+  // An object no peer gave: a warning by name, at most one a minute.
+  void note_control_miss(const ObjectId& id, const ControlLocal& local);
 
   // The time repair may take from the classes above it: the owner's, or its own.
   contract::TimeBudget _own_budget;
@@ -412,7 +479,25 @@ class DAGDA_EXPORT Repair {
   uint64_t _quiescent_events = 0;
   // The lists it went quiet on, held so another made at a freed one's
   // address is never taken for it.
-  std::shared_ptr<const void> _quiescent_lists[3];
+  std::shared_ptr<const void> _quiescent_lists[4];
+  // The CONTROL objects the inventory names and this node lacks, in id order, with what they were
+  // listed from; a list that comes out the same keeps its handle.
+  std::shared_ptr<const std::vector<ObjectId>> _control_list;
+  contract::ObjectLedger::InventoryHandle _control_inventory;
+  contract::HeldIdentity _control_identity;
+  dannan::contract::TimePoint _control_list_due{};
+  // The claimed CONTROL objects the walk did not bring back: in the round it is on, and in the last whole one.
+  std::set<ObjectId> _walk_missing;
+  std::set<ObjectId> _walked_missing;
+  // Where the refill is in the list, what no peer gave since the last retry, and when the next is.
+  size_t _refill_next = 0;
+  std::set<ObjectId> _refill_missed;
+  dannan::sched::RetryState _refill_retry;
+  std::optional<dannan::contract::TimePoint> _refill_due;
+  uint64_t _refill_membership = 0;
+  std::optional<dannan::contract::TimePoint> _refill_warned;
+  std::atomic<uint64_t> _control_missing{0};
+  std::atomic<ControlBasis> _control_basis{ControlBasis::none};
   std::atomic<uint64_t> _ran{0};
   std::atomic<uint64_t> _gated_share{0};
   std::atomic<uint64_t> _gated_quiescent{0};

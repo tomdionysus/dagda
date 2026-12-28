@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -31,7 +32,8 @@ namespace dagda::store {
 /// node's control store on return; `asked`, the present peers asked, sorted; `given_up`,
 /// those asked that had neither sent a copy nor answered by the deadline, sorted, empty when
 /// it is held; `lacking`, those that answered that they do not hold it, sorted, empty when it is
-/// held; `why`, the last failure when it is not. A peer asked and in neither list answered
+/// held; `why`, the last failure when it is not; `bytes`, what a peer sent of an object that
+/// checks, kept or not. A peer asked and in neither list answered
 /// something else: it refused, or sent a copy that does not check.
 struct DAGDA_EXPORT ControlLocal {
   bool held = false;                               ///< In this node's control store on return.
@@ -39,6 +41,7 @@ struct DAGDA_EXPORT ControlLocal {
   std::vector<dannan::identity::NodeId> given_up;  ///< Asked, and silent by the deadline, sorted.
   std::vector<dannan::identity::NodeId> lacking;   ///< Answered that they do not hold it, sorted.
   std::string why;                                 ///< The last failure, when not held.
+  uint64_t bytes = 0;                              ///< Bytes of the object a peer sent, kept or not.
 };
 
 /// Brings a CONTROL object this node lacks into its control store.
@@ -77,6 +80,11 @@ class DAGDA_EXPORT ControlObjectFetch final : public ControlObjectSource {
   /// Asks the active peers in turn until one sends a copy that checks, telling `observe` of it.
   /// True when the object is local on return.
   bool pull(const ObjectId& id, const Observer& observe);
+  /// pull() with a bound on the whole of it, for repair: the peers asked in turn, so that one copy
+  /// crosses the link and not one from every holder, and each given its part of the time left, so
+  /// that a silent one leaves time for those after it. A miss is the caller's to report: it is
+  /// logged here at debug alone.
+  ControlLocal pull_in_turn(const ObjectId& id, std::chrono::milliseconds bound, const Observer& observe);
   /// The same object, asked of every active peer at once at `frame`, each given `bound`: the first
   /// copy that checks is kept and the other calls cancelled. Waits `bound` at most, whatever the
   /// peers do, so a message handler may call it: no bounded work hides an unbounded wait
@@ -95,6 +103,8 @@ class DAGDA_EXPORT ControlObjectFetch final : public ControlObjectSource {
   }
 
  private:
+  /// Asks the peers in turn, all of them within `bound`; none: each for `_per_peer`.
+  ControlLocal ask_in_turn(const ObjectId& id, std::optional<std::chrono::milliseconds> bound, const Observer& observe);
   /// Records the claims, then stores the bytes. Why it could not, or empty when the copy is held.
   std::string keep(const message::ControlObject& object);
 
