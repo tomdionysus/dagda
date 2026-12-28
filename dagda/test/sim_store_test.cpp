@@ -22,10 +22,12 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <variant>
 #include <vector>
 
 #include "dagda/context.h"
@@ -3363,7 +3365,18 @@ struct CommittedControl {
     const auto nodes_named = tree();
     EXPECT_TRUE(until([&] { return held_on(i, nodes_named) == nodes_named.size(); }))
         << held_on(i, nodes_named) << " of the tree's " << nodes_named.size() << " nodes";
-    EXPECT_TRUE(until([&] { return held_on(i, values) == values.size(); })) << held_on(i, values) << " of the " << values.size() << " objects the values name";
+    EXPECT_TRUE(until([&] { return held_on(i, values) == values.size(); }))
+        << held_on(i, values) << " of the " << values.size() << " objects the values name" << standing(i);
+  }
+  // For a failure's message: who holds the values' objects, and what node `i` publishes of its repair and collection.
+  std::string standing(size_t i) {
+    std::ostringstream out;
+    for (size_t at = 0; at < 3; ++at) out << "\n  node " << at << " holds " << (stores.up(at) ? std::to_string(held_on(at, values)) : "nothing, it is down");
+    stores.node(i).publish_status();
+    for (const auto& [name, value] : nodes.node(i).context().status().snapshot().values)
+      if (name.starts_with("dagda.repair.") || name.starts_with("dagda.gc.") || name.starts_with("dagda.store.control_missing"))
+        std::visit([&, &name = name](const auto& shown) { out << "\n  " << name << " = " << shown; }, value);
+    return out.str();
   }
   std::optional<uint64_t> count(size_t i, const std::string& name) { return published(nodes, stores, i, "dagda." + name); }
 
