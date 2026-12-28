@@ -1,4 +1,24 @@
-# Repair of what nothing names (0.8.6): the design, and what its survey costs
+# Repair of what nothing names (for 0.9.0): the design, and what its survey costs
+
+## What has changed since, read on `feature/space-references` (2026-12-28)
+
+The fix goes on that line, beside the CONTROL refill. Points 1 to 4 stand. Points 5 and 6 are replaced by this:
+
+- **Point 5, DATA: built since.** A copy repair pushes is marked as owing its claims before it is sent (`owe_placed`, distributed_store.cpp:2672, from `send_now` :5929) and its claims are made once it lands
+  (`claim_placed` :2702). The mark is on disk, so a holder that stops between the two owes them still, and the open choice at the end of point 5 is gone. All three functions name DATA alone.
+- **Point 6, CONTROL: "no claim has to go with it" no longer holds.** Register and declared spaces give a CONTROL epoch now, and CONTROL claimed here and released is swept. So CONTROL follows
+  DATA's rule at the push: no inventory, no filter; spaces only, pass over what was claimed here and released; an owner, what it names. And its claims go with it: `owe_placed`, `note_placed` and
+  `claim_placed` take the retention class.
+- **Beside the refill, not twice.** The refill is the member's own fetch of what its heads name, with the claims in the reply. The push serves what no head names. An object both would bring is
+  sent once: the push asks presence before it sends, and the refill passes over what has arrived.
+- **A cluster smaller than its copy count.** `settle_owed` (:2538) ends a debt once every member known is heard, though fewer than the copy count exist. That stays: a member that joins later
+  changes the membership, which starts a survey, and the survey finds what it lacks. No debt is kept for a node nobody has met.
+- **`claim_placed` writes claims outside the late claimer's rule** (`ACTIVE.md`). When the message that carries bytes and claim together lands, repair's push uses it for both classes and `claim_placed`
+  goes under the same check at the write.
+
+Tests, red first, none compiled on this line yet: the three `StoreRepair.AReplacedNode*`, `SmallClaimedObjects.*`, `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim`,
+`.AHolderBackAfterTheReleaseLeavesNoCopyBehind`, `StoreRepair.ANodeThatJoinsASmallClusterGetsWhatNothingNames` (`3f393cc9`), and for the refill
+`NodeDeclaredSpaces.AControlObjectRepairBroughtGoesOnceNothingNamesIt` (`3384d5a6`). To write: a CONTROL copy the push brought goes after its release; one sender for CONTROL among several holders.
 
 **Accepted 2026-12-11, about 11:20Z** (conditions in `ACTIVE.md`; a copy left unclaimed is documented, no wire change); CONTROL's share of the link (point 6) was settled after. No code of the fix. The survey's cost is measured (below) and the coordinator has it (2026-12-11).
 
