@@ -6,20 +6,24 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 15:45Z).** One job, pin `f84d4f5f`: build-host-3 (one core, claim `slice3` to 19:44Z) runs `push3.sh` on feature/space-references at `65da5a06`: compile, the named cases (`push3.exit`, `push3.log`), then three breaks, each on the four new or mended cases (`break-overdue`, `break-owner`, `break-due`, each `.exit` and `.log`), then the tree whole (`push3-all.exit`). Due: `overdue` turns `AnotherHolderSendsWhatTheFirstCannotDeliver` red, `owner` the two owner cases, `due` `RepairsSurveyIsDueWhenEitherOfItsTwoIs`. Slices two and three compiled whole at `a8210843` (134 of 134, 17:13Z). Slice one's named cases are read (COMPLETED.md); its claim is released. Two test mends came of it, each still to be seen red with the owner ignored (`Unowned::now` always true): `TheSurveyGoesThroughTheProvider` and `AReplacedNodeIsNotSentWhatTheOwnerLetGo`. build-host-3 (one core, claim `slice3` to 17:14Z) compiles slices two and three as of `a8210843` (`compile1.sh slice3`, `slice3.exit`, `slice3-build.log`). When it ends, ship `9cc1412f` there (the test only) and see `AnotherHolderSendsWhatTheFirstCannotDeliver` red, then the branch's tip and the named cases.
-- Due green: `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim`, `.AHolderBackAfterTheReleaseLeavesNoCopyBehind`, and the DATA halves of the two `StoreRepair` cases next named.
-- Due red: `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (test 18), `.OneHolderSendsAReplacedNodeEachControlObject`, `.APeerThatRefusesTheControlQuestionStillGetsItsData`, the CONTROL halves of `.AReplacedNodeGetsBackWhatNothingNames` and `.ANodeThatJoinsASmallClusterGetsWhatNothingNames`, and `SmallClaimedObjects.ComeBackForWhatTheyWeigh` (the restore's charge).
+**Now (28 December, 17:15Z).** One job, pin `f84d4f5f`: build-host-3 (one core, claim `slice3` to 19:44Z) runs `push3.sh` on `feature/space-references` at `65da5a06`:
+1. compile, then the named cases (`push3.exit`, `push3.log`);
+2. three breaks, each alone, on the four new or mended cases (`break-<name>.exit`, `.log`): `overdue` is to turn `StoreRepair.AnotherHolderSendsWhatTheFirstCannotDeliver` red, `owner` to turn `.TheSurveyGoesThroughTheProvider` and `.AReplacedNodeIsNotSentWhatTheOwnerLetGo` red, `due` to turn `NodeSeams.RepairsSurveyIsDueWhenEitherOfItsTwoIs` red;
+3. the tree whole again (`push3-all.exit`). Then release the claim.
 
-**`feature/space-references` is pushed as far as `60fa9a88`** (the CONTROL-gap mends and their cases). `54f16bc3` and `bd71d068` are one commit now, `0ee9cc4e`, with the same content; the record's counts under `bd71d068` stand for it. Local, not pushed until they compile: slice one (`2a52607f`), slice two (`216edd3b`), and slice three: the wire, the server's pins and the survey's class (`b6faeafd`), `push_control_to` (`8533b529`), and `Repair::push_control` with the node's second survey (`c9e05a24`), the guide, the restore's charge (`a8210843`), the test `9cc1412f` and its mend at the tip (`e7a7bf8e`).
+- Due green in the named cases: all that needed the CONTROL push (`OneHolderSends...`, `APeerThatRefuses...`, `AReplacedNodeGetsBack...`, `ANodeThatJoinsASmallCluster...`) and `SmallClaimedObjects.ComeBackForWhatTheyWeigh`.
+- Due red: `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (test 18), and what waits on the collection rule (names in COMPLETED.md).
+- Slices two and three compiled whole at `a8210843` (134 of 134). Slice one's named cases are read (COMPLETED.md).
 
-The coordinator has the report (sent 15:18Z): the counts, the breaks, and two choices of Dagda's own (Decisions). Work goes on under both unless it objects.
+**`feature/space-references` is pushed as far as `60fa9a88`.** Local until the run above is read: slices one to three, the restore's charge, the push's second fault with its test, the two owner cases' mend, the `survey_due()` test, and the guide (`2a52607f` to `65da5a06`).
+
+The coordinator accepted Dagda's two choices on repair's CONTROL (Decisions) and asked for the order and its reason in the guide: written. It is owed the counts of the repair group and the simulator, and word of the second fault (an object the nearest holder never delivers).
 
 Next, in order:
-1. Read slice one's run by name; release the claim as it ends.
-2. **Slice three, CONTROL's survey and push:** written (shape and choices in `2026-12-11-repair-unnamed.md`). Compile it with slice two on a claimed Pi, run the named cases, push, report. Beside the cases: a test for `RepairOwing::push` and `push_credit`, and one for `survey_due()`.
-3. The restore's charge is written (`a8210843`); it goes in the same compile. The push's second fault (an object the nearest holder never delivers) has its test (`9cc1412f`) and mend after it: see the test red first. Then measure the survey on a Pi at 10,000, 100,000 and 1,000,000 claimed.
-4. `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` seen red once with the claims left off the copy.
-5. (d) one owed lane for each peer; then (e) the collection rule. Both below.
+1. Read the run by name, push the branch, report.
+2. A test for `RepairOwing::push` and `push_credit` is in `StepsBed`; see it green in the same run. Then measure the survey on a Pi at 10,000, 100,000 and 1,000,000 claimed.
+3. `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` seen red once with the claims left off the copy.
+4. (d) one owed lane for each peer; then (e) the collection rule. Both below.
 
 In hand on `feature/space-references`, pushed:
 - *The start-up memory tests* (`792165ce`): `StoreMemoryWait.ANodeWhoseMemoryCannotHoldAnExtentOfAClassOpensAndSaysSo` and `.ANodeWithRoomForEveryClassSaysNoneIsShort`; red until the code. A background class's room is the capacity less the control, foreground and loader reserves; the reassembly reserve is not taken off (Dannan retained_memory.cpp:161-164).
