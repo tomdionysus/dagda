@@ -9,7 +9,7 @@ shipped and the gate counts.
 Dannan `f84d4f5f`, Release, 255 steps, no compile error. Unbroken: owed 4 of 4 green, frame class 1 of 1 green, facts 14 of 15 green, declared 41 of 48 green. The refused class is reported nowhere.
 
 - *The 14 that were red by the frame class alone are all green,* compared by name with the run on `66dc8acf` (two more, of the late repeat, had it beside their own red).
-- *Under `heldon` (that line alone put back):* `WhatAPeerReplacedGoesHereToo` and `SoonerWhatNoMemberKeepsGoesOnEach` red by the refused class. `NothingIsAskedWhileTheHeadsCoverTheClaims`, one of the 14, stayed green; cause not known, so it is no proof of the mend.
+- *Under `heldon` (that line alone put back):* `WhatAPeerReplacedGoesHereToo` and `SoonerWhatNoMemberKeepsGoesOnEach` red by the refused class. `NothingIsAskedWhileTheHeadsCoverTheClaims`, one of the 14, stayed green: the walk that makes the call runs once, when the peer is first known, and asks nothing if that comes before the space's first CONTROL claims. No proof of the mend; its comment says so (`e5785635`).
 - *Red under their breaks, by their own assertions:* `factshead` 1 of 1, `acceptlate` 3 of 3. The three unsteady cases are forced, and count.
 - *Red on the unbroken tree, 8:* 7 by design (`FactsMissingOr...`, a commit over a missing object 2, `WhatAMergeBringsStaysWithThePeersHeadThePrimary`, the late repeat 3) and `WhatAMergeBringsBackStays...`, a test fault, mended in `d50d8887`. `mergehold` stopped at the same fault and proves nothing here.
 
