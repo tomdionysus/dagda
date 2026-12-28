@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 21:52Z).** The late claimer is written whole on `feature/space-references` (local tip `55849fa4`), senders, migration tools and the count of unplaced claims included; its third compile (`tip3`) is running. Everything after `4c1f5ed2` waits for `tip4`.
+**Now (28 December, 21:52Z).** The late claimer is written whole on `feature/space-references` (local tip `c6c4d411`), senders, migration tools and the count of unplaced claims and the guide's trust model and put-back limits included; its third compile (`tip3`) is running. Everything after `4c1f5ed2` waits for `tip4`.
 
 Running:
 - build-host-2, three cores, claim `lanes`, until 22:54Z at most: the compile alone of `4c1f5ed2` (`compile.sh tip3`; `tip3-build.log`, `tip3.exit`). `tip2` (`e3b9ed05`) failed on two causes in the library, both mended there: `RepeatHere` took a logger type that does not exist, and a `std::min` of two types. The tests were not reached, so more errors may follow. `a0deb14d` adds test cases and guide text only and is not shipped. The guide names the delete record's three figures (docs/guide/registers.md).
@@ -30,7 +30,7 @@ Next, in order (the first two are done):
   - *b. The injected crypto* comes first, as its own change (step 6).
   - *c. Migrated data is sealed again* in 0.9.0, by a background pass after the way back is closed, with a status count of what remains. The upgrade guide gets the rule on images from before the migration.
   - *d. Rotation of the domain key:* a design, not code, and whether 0.9.0 needs it once a is in.
-- *Read since:* `own_files` seals under the node-local key. *Not settled:* whether every read of a history frame computes the record's hash again.
+- *Read since:* `own_files` seals under the node-local key. *Settled by reading (28 December):* every read of a state from a history frame computes the record's hash again; the detail went to the coordinator by message.
 
 **Pushes of `feature/upgrade-check` are held (28 December)** until the coordinator or the maintainer answers a question already with them; commits stay local. Findings not yet mended are kept out of pushed files from now on.
 
