@@ -148,6 +148,10 @@ Changed:
   had is not stored, and repair tries again. Repair stores a cached copy in the background, no longer in its step.
   `contract::ClaimStore` gains `retain_dots`, many claims under one sync.
   `docs/guide/registers.md`, "What a member that was away is owed".
+- **NOTICE: a fetched CONTROL copy takes its sender's claims.** A tree node that a read fetched from another member had
+  no claim here, so this node never freed it. The reply that carries a CONTROL object now carries the sender's claims
+  on it as well, and they are recorded before the bytes are stored. A copy whose claims cannot be recorded is not
+  stored. The reply's old form is refused by name, never misread. Claims that name their space are not carried yet.
 - **A space nobody has founded is never read from the collector's own look at it.** The collector's inventory, and a
   caught-up answer, left a view of the genesis record in a space not founded yet. For 250 ms after, `local` and
   `converged` reads were answered from it as finished, with no member asked. Now they leave none, and a read asks the
@@ -306,6 +310,14 @@ Added:
 - **`DistributedStoreOptions::founder`**: the host's word that a node is configured with no peers to join. While such a
   node has never met another, a read of what it does not hold ends `not_found`, where it ended `unavailable` for ever
   (Ath's finding on 0.8.2). Off by default, and every other node's reads are unchanged.
+- **Repair brings the CONTROL objects a node's heads name and it lacks.** A node that was away while commits were made
+  got their tree nodes only when something read them. Repair now asks the members for them with no read, a bounded part
+  at a time and on its own credit. What no member present can send is asked for again after a second, then less and
+  less often up to every five minutes, and at once when the membership changes. `dagda.store.control_missing` counts
+  what is lacking, and `dagda.store.control_missing_basis` says whether that count rests on every head.
+  `docs/guide/background-work.md`.
+- **`dagda.heads.<space>.head_offers_deferred`** counts the times a member present did not take a new head. The log line
+  that said so at debug is now a warning.
 - A node publishes `dagda.store.owed`, the objects whose copies it still owes nodes that were away, and
   `dagda.store.owed_control`, the same for CONTROL offers and claims. Both at 0 means it has no such debt on
   record. The counts were kept before and not published.
