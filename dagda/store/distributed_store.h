@@ -1288,25 +1288,44 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   // one is not, nor one that holds no DATA.
   std::set<dannan::identity::NodeId> unheard_members(const std::vector<dannan::membership::NodeRecord>& known) const;
   void wake_owed() DANNAN_EXCLUDES(_owed_mutex);
-  // Copies the object to each present member of its set that lacks it. True when every
-  // member holds it, or it is gone everywhere: the debt is paid. Never while the set is short of
-  // the copies kept and a member is unheard of (unheard_members). Under a claim each member makes it
-  // before it says what it holds, and one that does not answer is sent nothing. `closed`: the number was
-  // closed at a member or released here, so the claim is owed to nobody and the copies are owed plainly.
-  enum class Settled : uint8_t { owed, paid, closed };
-  Settled settle_owed(const ledger::DataDebt& debt);
+
+  // The owed pass. The owed thread reads what is owed (build_owed_pass) and gives it to one lane for each
+  // peer, a thread of its own, so that a peer that does not answer holds back nothing owed to another.
+  // A debt is paid by votes: each lane adds its peer's yes, and the one that completes the membership as
+  // it then is pays it.
+  struct OwedPass;
+  class OwedLanes;
+  // Reads the debts, which peer each is owed to and who is to be walked. Those of a number released here
+  // are owed plainly first; the CONTROL objects owed and no longer here go to `lost`. Null when stopped.
+  std::shared_ptr<OwedPass> build_owed_pass(std::set<ObjectId>& lost, const std::stop_token& stop);
+  // Marks every member known, drops the marks of the retired, and leaves in the pass who is to be walked.
+  void mark_walks(OwedPass& pass);
+  // One peer's lane, over this pass and any given to it meanwhile.
+  void owed_lane(const std::stop_token& stop, const dannan::identity::NodeId& peer, std::shared_ptr<OwedPass> pass);
+  // Each false when the peer did not answer, the rest of the section left to a later pass that begins past
+  // the debt it did not answer for.
+  bool pay_control(const std::stop_token& stop, const dannan::membership::NodeRecord& target, OwedPass& pass);
+  bool pay_data(const std::stop_token& stop, const dannan::membership::NodeRecord& target, OwedPass& pass);
+  // True when `target` holds the object, sent now if it said it lacks it. Under a claim it makes that
+  // before it says what it holds, and one that does not answer is sent nothing. A number closed there, or
+  // released here, is owed to nobody: the copies are then owed plainly.
+  bool pay_copy(const std::stop_token& stop, const dannan::membership::NodeRecord& target, OwedPass& pass, size_t debt, bool& silent);
+  // Pays a DATA debt once every member of its set has said yes, and never while the set is short of the
+  // copies kept and a member is unheard of (unheard_members); a CONTROL offer once every node known has;
+  // a CONTROL claim once as many as were sought have.
+  void settle_data(OwedPass& pass, size_t debt, const std::set<dannan::identity::NodeId>& yes);
+  void settle_control(OwedPass& pass, size_t slice, const std::set<dannan::identity::NodeId>& yes);
+  // Turns the debts of a closed number into plain ones.
+  void owe_plainly(const ledger::DataDebt& debt);
+  void owe_plainly(const std::vector<ledger::ControlDebt>& debts);
+  bool stopping(const std::stop_token& stop) const;
   // What a member says of a put's claim and the object: that the claim stands there and it holds the
   // object, durably; that it is not known to hold it so; that the number is closed, which only this node
   // says here, a peer saying it to the put; or nothing.
   enum class ClaimedOn : uint8_t { silent, holds, lacks, closed };
-  ClaimedOn claimed_on(const dannan::membership::NodeRecord& target, const ObjectId& id, const contract::PutClaim& claim);
+  ClaimedOn claimed_on(const dannan::membership::NodeRecord& target, const ObjectId& id, const contract::PutClaim& claim, bool* silent = nullptr);
   // Records CONTROL debts; a failed record is logged, and the write it follows stands.
   void note_control_owed(const std::vector<ledger::ControlDebt>& debts);
-  // One pass over the CONTROL debts: the offers sent together to every node known, those of each put
-  // under its claim and before the plain ones, which those of a closed number join; the claims
-  // grouped by dot, writer and sought, each group claimed until its target holds it. The debts
-  // whose object is no longer here come last (recover_lost_control).
-  void settle_control_owed(const std::stop_token& stop);
   // Asks every peer at once for each of `lost`, objects owed and no longer held here: one that
   // comes back is paid by the next pass; one every other node on the roster answers it does not
   // hold is gone, and its debts forgotten. Silence, a refusal or a node away is no such answer,
@@ -1319,9 +1338,9 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   // Which of `ids` the peer holds, or nothing when any part of the question had no answer.
   std::optional<std::vector<ObjectId>> held_on(const dannan::membership::NodeRecord& target, contract::RetentionClass object_class,
                                                const std::vector<ObjectId>& ids, const std::function<std::chrono::milliseconds()>& remaining);
-  // One pass over the members behind: the marks of the retired dropped, then each member present
-  // walked a bounded step in turn, until all are done or have failed, or owed_retry has passed.
-  void walk_claims(const std::stop_token& stop);
+  // Walks one member behind, a bounded step at a time, until it is done, a step fails or owed_retry has
+  // passed. `apart`: the members that hold no claim by object back.
+  void walk_claims(const std::stop_token& stop, const dannan::membership::NodeRecord& member, const std::set<dannan::identity::NodeId>& apart);
   // The claims of one step, and how many dots it may have: each is a message and a journal frame on the peer.
   using ClaimsByDot = std::map<contract::RetentionDot, std::vector<ObjectId>>;
   static constexpr size_t most_dots_a_step = 64;
@@ -1358,9 +1377,11 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
                  const std::function<std::chrono::milliseconds()>& remaining = {}, bool* silent = nullptr);
   // `remaining`, when given, bounds every call it places, and none is placed once it is zero. Under a
   // `claim` the peer makes it before it answers what it lacks, one that does not answer is sent nothing,
-  // and one where the number is closed sets `out.put_closed`.
+  // and one where the number is closed sets `out.put_closed`. With `silent`, an owed offer: a peer that does
+  // not say what it lacks is sent nothing, and `silent` is set when a message had no answer.
   bool offer_control_on(const dannan::membership::NodeRecord& target, const std::vector<ObjectId>& ids, dannan::sched::FrameType frame, ControlOffer& out,
-                        const std::function<std::chrono::milliseconds()>& remaining = {}, const std::optional<contract::PutClaim>& claim = std::nullopt);
+                        const std::function<std::chrono::milliseconds()>& remaining = {}, const std::optional<contract::PutClaim>& claim = std::nullopt,
+                        bool* silent = nullptr);
   std::map<ObjectId, std::vector<dannan::membership::NodeRecord>> select_present_batched(
       const std::map<ObjectId, std::vector<dannan::membership::NodeRecord>>& candidates_by_object, size_t floor, ClaimBound& bound);
   std::map<dannan::identity::NodeId, std::map<ObjectId, bool>> batched_have_objects(
@@ -1451,7 +1472,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   bool _local_copy_writing DANNAN_GUARDED_BY(_local_copy_mutex) = false;
   std::jthread _local_writer;
 
-  /// The owed copies' drain: one thread, woken by a debt, a node's return or owed_retry.
+  /// The owed copies' drain: one thread that reads what is owed, woken by a node's return, a debt owed
+  /// again or owed_retry, and a lane for each peer it is owed to.
   dannan::contract::Mutex _owed_mutex;
   std::condition_variable_any _owed_wake;
   bool _owed_due DANNAN_GUARDED_BY(_owed_mutex) = false;
@@ -1475,6 +1497,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   std::set<dannan::identity::NodeId> _members_seen;
   std::atomic<uint64_t> _owed_copies{0};
   std::atomic<uint64_t> _owed_paid{0};
+  /// The lanes, stopped after the owed thread that starts them.
+  std::unique_ptr<OwedLanes> _owed_lanes;
   std::jthread _owed_thread;
 };
 

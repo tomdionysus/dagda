@@ -896,6 +896,212 @@ struct DistributedStore::RepairState {
   }
 };
 
+// ---- The owed pass's lanes ---------------------------------------------------
+
+// What one pass read as owed, and which members have said yes to each of it. The debts and the peers are
+// fixed once it is built; the votes are guarded. A vote is counted against the membership as it is when
+// it is given (settle_data, settle_control), so the last member to answer pays, whichever that is.
+struct DistributedStore::OwedPass {
+  // CONTROL debts settled together: one offer, or one commit's claim.
+  struct Slice {
+    std::vector<ledger::ControlDebt> debts;
+    std::vector<ObjectId> ids;
+    std::optional<contract::PutClaim> put;
+    // A claim's; none for an offer.
+    std::optional<message::WritePrincipal> writer;
+  };
+  static constexpr size_t slice_ids = 128;
+
+  NodeId self;
+  // Taken before the debts were read: one recorded since is not paid by these answers.
+  uint64_t since = 0;
+  bool all_heard = false;
+  // The members asked, this node among them for what it owes itself.
+  std::map<NodeId, NodeRecord> peers;
+  std::vector<ledger::DataDebt> data;
+  // The size of each debt's set when read: fewer answers cannot pay it.
+  std::vector<size_t> set_size;
+  std::map<NodeId, std::vector<size_t>> data_of;
+  std::vector<Slice> control;
+  // The members whose claims are to be walked, and those whose claims by object need not be kept.
+  std::set<NodeId> behind;
+  std::set<NodeId> apart;
+
+  bool asks(const NodeId& peer) const {
+    if (data_of.contains(peer) || behind.contains(peer)) return true;
+    return std::any_of(control.begin(), control.end(), [&](const Slice& slice) { return slice.writer || peer != self; });
+  }
+
+  // Debts are numbered DATA first, then the slices.
+  class Votes {
+   public:
+    void reset(size_t debts) DANNAN_EXCLUDES(_mutex) {
+      Lock lock(_mutex);
+      _yes.assign(debts, {});
+      _over.assign(debts, false);
+      _closed.assign(debts, false);
+    }
+    // Every member that has said yes, `peer` now among them.
+    std::set<NodeId> add(size_t debt, const NodeId& peer) DANNAN_EXCLUDES(_mutex) {
+      Lock lock(_mutex);
+      _yes[debt].insert(peer);
+      return _yes[debt];
+    }
+    bool over(size_t debt) const DANNAN_EXCLUDES(_mutex) {
+      Lock lock(_mutex);
+      return _over[debt];
+    }
+    // True for the one caller that ends it.
+    bool end(size_t debt) DANNAN_EXCLUDES(_mutex) {
+      Lock lock(_mutex);
+      if (_over[debt]) return false;
+      _over[debt] = true;
+      return true;
+    }
+    // Its put's number is closed at a member: true for the first to say so. The others are asked still.
+    bool close(size_t debt) DANNAN_EXCLUDES(_mutex) {
+      Lock lock(_mutex);
+      if (_closed[debt]) return false;
+      _closed[debt] = true;
+      return true;
+    }
+
+   private:
+    mutable dannan::contract::Mutex _mutex;
+    std::vector<std::set<NodeId>> _yes DANNAN_GUARDED_BY(_mutex);
+    std::vector<bool> _over DANNAN_GUARDED_BY(_mutex);
+    std::vector<bool> _closed DANNAN_GUARDED_BY(_mutex);
+  };
+  Votes votes;
+};
+
+// The lanes at work, one for each peer at most. Its lock is taken with no other held.
+class DistributedStore::OwedLanes {
+ public:
+  using Pass = std::shared_ptr<OwedPass>;
+  using Body = std::function<void(std::stop_token, NodeId, Pass)>;
+
+  // `peer` is back: it is asked again, whatever a lane still waiting on it comes to say.
+  void back(const NodeId& peer) DANNAN_EXCLUDES(_mutex) {
+    Lock lock(_mutex);
+    _quiet.erase(peer);
+    if (const auto found = _lanes.find(peer); found != _lanes.end()) found->second.back = true;
+  }
+
+  // Gives the pass to each peer it asks something of. A lane at work goes on to it when it is done; a
+  // peer whose last lane ended in silence is left out, unless `everyone`. The owed thread's.
+  void give(const Pass& pass, bool everyone, const Body& body) DANNAN_EXCLUDES(_mutex) {
+    // Joined as this goes, after the lock.
+    std::vector<std::jthread> ended;
+    Lock lock(_mutex);
+    if (everyone) _quiet.clear();
+    for (auto lane = _lanes.begin(); lane != _lanes.end();) {
+      if (!lane->second.ended) {
+        ++lane;
+        continue;
+      }
+      ended.push_back(std::move(lane->second.thread));
+      lane = _lanes.erase(lane);
+    }
+    for (const auto& [peer, record] : pass->peers) {
+      if (!pass->asks(peer)) continue;
+      if (const auto found = _lanes.find(peer); found != _lanes.end()) {
+        found->second.next = pass;
+        continue;
+      }
+      if (_quiet.contains(peer)) continue;
+      auto& lane = _lanes[peer];
+      try {
+        lane.thread = std::jthread([body, peer, pass](std::stop_token stop) { body(stop, peer, pass); });
+      } catch (...) {
+        _lanes.erase(peer);
+        throw;
+      }
+    }
+  }
+
+  // The lane's own last word on a pass: the next one to work through, or nothing when it has ended.
+  Pass done(const NodeId& peer, bool silent) DANNAN_EXCLUDES(_mutex) {
+    Lock lock(_mutex);
+    auto& lane = _lanes.at(peer);
+    auto next = std::move(lane.next);
+    lane.next.reset();
+    if (silent && !lane.back) {
+      _quiet.insert(peer);
+      next.reset();
+    }
+    lane.back = false;
+    lane.ended = !next;
+    return next;
+  }
+
+  // Where a section goes on after the debt a peer last left unanswered.
+  std::optional<ledger::DataDebt> data_after(const NodeId& peer) const DANNAN_EXCLUDES(_mutex) {
+    Lock lock(_mutex);
+    const auto found = _data_after.find(peer);
+    return found == _data_after.end() ? std::nullopt : std::optional(found->second);
+  }
+  std::optional<ledger::ControlDebt> control_after(const NodeId& peer) const DANNAN_EXCLUDES(_mutex) {
+    Lock lock(_mutex);
+    const auto found = _control_after.find(peer);
+    return found == _control_after.end() ? std::nullopt : std::optional(found->second);
+  }
+  void data_unanswered(const NodeId& peer, const ledger::DataDebt& debt) DANNAN_EXCLUDES(_mutex) {
+    Lock lock(_mutex);
+    _data_after.insert_or_assign(peer, debt);
+  }
+  void control_unanswered(const NodeId& peer, const ledger::ControlDebt& debt) DANNAN_EXCLUDES(_mutex) {
+    Lock lock(_mutex);
+    _control_after.insert_or_assign(peer, debt);
+  }
+
+  // The bodies in memory at once, over every lane. False when stopped first.
+  bool take_body(const std::stop_token& stop) DANNAN_EXCLUDES(_mutex) {
+    Lock lock(_mutex);
+    if (!_body_free.wait(lock.native(), stop, [&]() DANNAN_REQUIRES(_mutex) { return _bodies < most_bodies; })) return false;
+    ++_bodies;
+    return true;
+  }
+  void give_body() noexcept DANNAN_EXCLUDES(_mutex) {
+    {
+      Lock lock(_mutex);
+      --_bodies;
+    }
+    _body_free.notify_one();
+  }
+
+  // Once the owed thread has ended and the calls are stopped.
+  void stop() DANNAN_EXCLUDES(_mutex) {
+    std::vector<std::jthread> threads;
+    {
+      Lock lock(_mutex);
+      for (auto& [peer, lane] : _lanes) {
+        lane.thread.request_stop();
+        threads.push_back(std::move(lane.thread));
+      }
+    }
+    for (auto& thread : threads)
+      if (thread.joinable()) thread.join();
+  }
+
+ private:
+  static constexpr size_t most_bodies = 4;
+  struct Lane {
+    Pass next;
+    bool back = false;
+    bool ended = false;
+    std::jthread thread;
+  };
+  mutable dannan::contract::Mutex _mutex;
+  std::condition_variable_any _body_free;
+  size_t _bodies DANNAN_GUARDED_BY(_mutex) = 0;
+  std::map<NodeId, Lane> _lanes DANNAN_GUARDED_BY(_mutex);
+  // The peers whose last lane ended in silence.
+  std::set<NodeId> _quiet DANNAN_GUARDED_BY(_mutex);
+  std::map<NodeId, ledger::DataDebt> _data_after DANNAN_GUARDED_BY(_mutex);
+  std::map<NodeId, ledger::ControlDebt> _control_after DANNAN_GUARDED_BY(_mutex);
+};
+
 DistributedStore::DistributedStore(dannan::Context& context, Stores stores, DistributedStoreOptions options)
     : _context(context),
       _activity(stores.activity ? *stores.activity : context.activity()),
@@ -919,7 +1125,8 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
                      dannan::net::CallWatch{options.control_no_progress, std::nullopt}),
       _offers(_time, options.object_transfer_call),
       _repair(std::make_unique<RepairState>()),
-      _shared(std::make_shared<Shared>()) {
+      _shared(std::make_shared<Shared>()),
+      _owed_lanes(std::make_unique<OwedLanes>()) {
   if (!_options.replication) throw std::invalid_argument("the store needs at least one replica");
   // Refused here, loudly: an extent past what the wire carries is written and never
   // copied, and a claim past what a peer takes is refused by every peer.
@@ -989,6 +1196,7 @@ DistributedStore::~DistributedStore() {
   _owed_thread.request_stop();
   _owed_wake.notify_all();
   if (_owed_thread.joinable()) _owed_thread.join();
+  _owed_lanes->stop();
 }
 
 // ---- Placement -------------------------------------------------------------
@@ -2406,6 +2614,7 @@ bool DistributedStore::released_here(contract::RetentionClass object_class, cons
 
 void DistributedStore::on_roster(const dannan::RosterChange& change) {
   if (change.kind == dannan::RosterChange::Kind::left) return;
+  _owed_lanes->back(change.node.id);
   // A node back, or new: what is owed may now be paid.
   if ((_owed && (_owed->size() || _owed->control_size())) || (_claim_debts && !_claim_debts->behind().empty())) wake_owed();
   // A member a durable write found dead is back: its ticket brings it the
@@ -2498,7 +2707,7 @@ std::set<NodeId> DistributedStore::unheard_members(const std::vector<NodeRecord>
   return unheard;
 }
 
-DistributedStore::ClaimedOn DistributedStore::claimed_on(const NodeRecord& target, const ObjectId& id, const contract::PutClaim& claim) {
+DistributedStore::ClaimedOn DistributedStore::claimed_on(const NodeRecord& target, const ObjectId& id, const contract::PutClaim& claim, bool* silent) {
   if (target.id == _self) {
     switch (claim_put(_data.claim_locks(), _claims, contract::RetentionClass::data, id, claim, _time, _time.now() + _options.control_call)) {
       case PutClaimed::closed:
@@ -2514,6 +2723,7 @@ DistributedStore::ClaimedOn DistributedStore::claimed_on(const NodeRecord& targe
   // Background work, and a type the control frame refuses.
   message::BarrierRequest probe{DurabilityTicket{}, {id}, claim};
   const auto outcome = call_and_wait(target, message::object_durability_barrier, message::encode_barrier(probe), FrameType::speculative, _options.control_call);
+  if (silent && !outcome.reply) *silent = true;
   if (!outcome.reply || outcome.reply->type != dannan::net::message::ok) return ClaimedOn::silent;
   try {
     const auto answer = message::decode_probe_answer(outcome.reply->payload);
@@ -2525,137 +2735,6 @@ DistributedStore::ClaimedOn DistributedStore::claimed_on(const NodeRecord& targe
   }
 }
 
-DistributedStore::Settled DistributedStore::settle_owed(const ledger::DataDebt& debt) {
-  const auto& id = debt.id;
-  const auto& claim = debt.claim;
-  // One reading for both, so a member forgotten meanwhile is in the set or unheard, never neither.
-  const auto known = cluster();
-  const bool all_heard = unheard_members(known).empty();
-  std::set<NodeId> present;
-  for (const auto& node : _context.nodes().active()) present.insert(node.id);
-  ObjectData data;
-  bool looked = false;
-  const auto set = replication_set(id, known);
-  if (claim && released_here(contract::RetentionClass::data, id, *claim)) {
-    for (const auto& member : set) note_put_closed(id, member.id, *claim, released_why);
-    return Settled::closed;
-  }
-  bool settled = all_heard || set.size() >= _options.replication;
-  bool closed = false;
-  for (const auto& member : set) {
-    if (_stopping.load(std::memory_order_acquire)) return Settled::owed;
-    if (!present.contains(member.id) && member.id != _self) {
-      settled = false;
-      continue;
-    }
-    // No answer is not "lacks it": the copy stays owed, and is asked about again.
-    std::optional<bool> held;
-    if (claim) {
-      const auto said = claimed_on(member, id, *claim);
-      if (said == ClaimedOn::closed) {
-        closed = true;
-        note_put_closed(id, member.id, *claim, closed_there_why);
-        continue;
-      }
-      if (said != ClaimedOn::silent) held = said == ClaimedOn::holds;
-    } else {
-      held = has_on(member, id, _options.control_call);
-    }
-    if (!held) {
-      settled = false;
-      continue;
-    }
-    if (*held) {
-      // Under the claim, and durably: what a ticket of that claim waits for.
-      if (claim) note_acknowledged(id, member.id, claim);
-      continue;
-    }
-    if (!looked) {
-      looked = true;
-      data = read_local(_data, _context.buffers(), id);
-      if (!data) {
-        ReadOptions options;
-        options.frame = FrameType::speculative;
-        const auto found = read_impl(id, options);
-        // Gone everywhere: deleted, nothing left to copy.
-        if (found.answer == FetchAnswer::not_found) return all_heard ? Settled::paid : Settled::owed;
-        data = found.object;
-      }
-    }
-    if (!data) {
-      settled = false;
-      continue;
-    }
-    // This node's own claim was made above, before its copy.
-    bool refused_closed = false;
-    if (!put_on(member, id, data->bytes, data->classes, FrameType::speculative, std::nullopt, member.id == _self ? std::nullopt : claim, &refused_closed)) {
-      settled = false;
-      if (refused_closed) {
-        closed = true;
-        note_put_closed(id, member.id, *claim, closed_there_why);
-      }
-      continue;
-    }
-    _owed_copies.fetch_add(1, std::memory_order_relaxed);
-    note_acknowledged(id, member.id, claim);
-  }
-  if (closed) return Settled::closed;
-  return settled ? Settled::paid : Settled::owed;
-}
-
-void DistributedStore::owed_loop(std::stop_token stop) {
-  auto next_pass = _time.now();
-  while (!stop.stop_requested()) {
-    bool pass = false;
-    {
-      Lock lock(_owed_mutex);
-      // Woken by a debt, a node's return or the retry's time; the node's clock is checked
-      // at least each second, as prompt replication's is.
-      while (!stop.stop_requested() && !_owed_due && _placed.empty() && _placed_missed.empty() && _time.now() < next_pass) {
-        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(next_pass - _time.now());
-        _owed_wake.wait_for(lock.native(), stop, std::clamp(left, std::chrono::milliseconds(1), std::chrono::milliseconds(1000)),
-                            [&]() DANNAN_REQUIRES(_owed_mutex) { return _owed_due || !_placed.empty() || !_placed_missed.empty(); });
-      }
-      if (stop.stop_requested()) return;
-      pass = _owed_due || _time.now() >= next_pass;
-      _owed_due = false;
-    }
-    claim_placed(stop);
-    // Copies landing bring no pass forward: a pass clears the marks of those that are owed nothing more,
-    // and a long repair would have a mark written and cleared for each copy.
-    if (!pass) continue;
-    next_pass = _time.now() + _options.owed_retry;
-    for (const auto& debt : _owed ? _owed->debts() : std::vector<ledger::DataDebt>{}) {
-      if (stop.stop_requested() || _stopping.load(std::memory_order_acquire)) return;
-      try {
-        auto due = debt;
-        auto settled = settle_owed(due);
-        if (settled == Settled::closed) {
-          // The object may be one a head names: its copies are owed still, with no claim. Recorded
-          // before the claimed debt goes, so a crash between them loses neither.
-          due.claim.reset();
-          (void)_owed->owe(due.id);
-          (void)_owed->paid(debt.id, debt.claim);
-          settled = settle_owed(due);
-        }
-        if (settled == Settled::paid && _owed->paid(due.id, due.claim)) _owed_paid.fetch_add(1, std::memory_order_relaxed);
-      } catch (const std::exception& error) {
-        _logger.debug("owed copies id=" + to_string(debt.id) + " error=" + error.what());
-      }
-      claim_placed(stop);
-    }
-    if (stop.stop_requested() || _stopping.load(std::memory_order_acquire)) return;
-    if (_owed) settle_control_owed(stop);
-    try {
-      walk_claims(stop);
-    } catch (const std::exception& error) {
-      _logger.warn("claims owed: the walk stopped: " + std::string(error.what()));
-    }
-  }
-}
-
-// ---- Claims owed to the members ---------------------------------------------
-
 namespace {
 
 // A member heard whose record shows no Dagda. One whose store is not open yet shows it already, and
@@ -2663,6 +2742,342 @@ namespace {
 bool runs_no_store(const NodeRecord& member) { return member.incarnation != NodeId{} && !shows_dagda(member); }
 
 }  // namespace
+
+void DistributedStore::settle_data(OwedPass& pass, size_t debt, const std::set<NodeId>& yes) {
+  if (yes.size() < pass.set_size[debt]) return;
+  const auto& [id, claim] = pass.data[debt];
+  // One reading for both, so a member forgotten meanwhile is in the set or unheard, never neither.
+  const auto known = cluster();
+  const auto set = replication_set(id, known);
+  if (set.size() < _options.replication && !unheard_members(known).empty()) return;
+  if (!std::all_of(set.begin(), set.end(), [&](const NodeRecord& member) { return yes.contains(member.id); })) return;
+  if (pass.votes.end(debt) && _owed->paid(id, claim, pass.since)) _owed_paid.fetch_add(1, std::memory_order_relaxed);
+}
+
+void DistributedStore::settle_control(OwedPass& pass, size_t slice, const std::set<NodeId>& yes) {
+  const auto& owed = pass.control[slice];
+  const auto all = everyone();
+  if (owed.writer) {
+    // Claimed on as many as the commit sought, whichever they are.
+    const auto sought = owed.debts.front().sought;
+    const size_t target = sought == ledger::ControlDebt::every_node ? all.size() : std::min<size_t>(sought, all.size());
+    if (static_cast<size_t>(std::count_if(all.begin(), all.end(), [&](const NodeId& node) { return yes.contains(node); })) < target) return;
+  } else if (!std::all_of(all.begin(), all.end(), [&](const NodeId& node) { return node == _self || yes.contains(node); })) {
+    return;
+  }
+  if (!pass.votes.end(pass.data.size() + slice)) return;
+  for (const auto& debt : owed.debts) (void)_owed->paid_control(debt, pass.since);
+}
+
+void DistributedStore::owe_plainly(const ledger::DataDebt& debt) {
+  // The object may be one a head names: its copies are owed still, with no claim. Recorded before the
+  // claimed debt goes, so a crash between them loses neither.
+  (void)_owed->owe(debt.id);
+  (void)_owed->paid(debt.id, debt.claim);
+}
+
+void DistributedStore::owe_plainly(const std::vector<ledger::ControlDebt>& debts) {
+  auto plain = debts;
+  for (auto& debt : plain) debt.put.reset();
+  (void)_owed->owe_control(plain);
+  for (const auto& debt : debts) (void)_owed->paid_control(debt);
+}
+
+std::shared_ptr<DistributedStore::OwedPass> DistributedStore::build_owed_pass(std::set<ObjectId>& lost, const std::stop_token& stop) {
+  auto pass = std::make_shared<OwedPass>();
+  pass->self = _self;
+  const auto known = cluster();
+  pass->all_heard = unheard_members(known).empty();
+  for (const auto& node : _context.nodes().active()) pass->peers.emplace(node.id, node);
+  if (!pass->peers.contains(_self)) {
+    NodeRecord self;
+    self.id = _self;
+    pass->peers.emplace(_self, std::move(self));
+  }
+  if (_owed) {
+    // A number a head has closed here is owed to nobody: its copies are, plainly, and are read with the rest.
+    for (const auto& debt : _owed->debts()) {
+      if (stopping(stop)) return nullptr;
+      if (!debt.claim || !released_here(contract::RetentionClass::data, debt.id, *debt.claim)) continue;
+      for (const auto& member : replication_set(debt.id, known)) note_put_closed(debt.id, member.id, *debt.claim, released_why);
+      owe_plainly(debt);
+    }
+    std::vector<ledger::ControlDebt> over;
+    for (const auto& debt : _owed->owed_control())
+      if (debt.put && released_here(contract::RetentionClass::control, debt.id, *debt.put)) over.push_back(debt);
+    if (!over.empty()) owe_plainly(over);
+
+    pass->since = _owed->mark();
+    pass->data = _owed->debts();
+    for (size_t i = 0; i < pass->data.size(); ++i) {
+      if (stopping(stop)) return nullptr;
+      const auto set = replication_set(pass->data[i].id, known);
+      pass->set_size.push_back(set.size());
+      for (const auto& member : set)
+        if (pass->peers.contains(member.id)) pass->data_of[member.id].push_back(i);
+    }
+
+    std::map<std::tuple<ledger::ControlDebt::Kind, std::optional<contract::PutClaim>, contract::RetentionDot, uint32_t, std::vector<uint8_t>>,
+             std::vector<ledger::ControlDebt>>
+        groups;
+    for (auto& debt : _owed->owed_control()) {
+      if (stopping(stop)) return nullptr;
+      if (!_control.has(debt.id)) {
+        lost.insert(debt.id);
+        continue;
+      }
+      auto& group = groups[{debt.kind, debt.put, debt.dot, debt.sought, debt.writer}];
+      group.push_back(std::move(debt));
+    }
+    for (auto& [key, group] : groups) {
+      std::optional<message::WritePrincipal> writer;
+      if (std::get<0>(key) != ledger::ControlDebt::Kind::offer) {
+        try {
+          dannan::net::Reader reader(std::get<4>(key));
+          writer = message::decode_principal(reader);
+          reader.finish();
+        } catch (const std::exception& error) {
+          _logger.warn("owed copies: a CONTROL claim's writer cannot be read, forgotten: " + std::string(error.what()));
+          for (const auto& debt : group) (void)_owed->paid_control(debt);
+          continue;
+        }
+      }
+      std::sort(group.begin(), group.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+      for (size_t at = 0; at < group.size(); at += OwedPass::slice_ids) {
+        OwedPass::Slice slice;
+        slice.put = std::get<1>(key);
+        slice.writer = writer;
+        for (size_t i = at; i < std::min(group.size(), at + OwedPass::slice_ids); ++i) {
+          slice.ids.push_back(group[i].id);
+          slice.debts.push_back(std::move(group[i]));
+        }
+        pass->control.push_back(std::move(slice));
+      }
+    }
+    // The order a lane goes round in, whatever has been paid between two passes.
+    std::sort(pass->control.begin(), pass->control.end(), [](const auto& a, const auto& b) { return a.debts.front() < b.debts.front(); });
+  }
+  pass->votes.reset(pass->data.size() + pass->control.size());
+  // What is owed to nobody any more has no lane to say so.
+  for (size_t i = 0; i < pass->data.size(); ++i)
+    if (!pass->set_size[i]) settle_data(*pass, i, {});
+  for (size_t i = 0; i < pass->control.size(); ++i)
+    if (!pass->control[i].writer) settle_control(*pass, i, {});
+  mark_walks(*pass);
+  return pass;
+}
+
+void DistributedStore::mark_walks(OwedPass& pass) {
+  if (!_claim_debts) return;
+  auto known = everyone();
+  known.erase(_self);
+  if (!known.empty()) (void)_claim_debts->begin({known.begin(), known.end()});
+  _members_seen.insert(known.begin(), known.end());
+  // Marked, and holding no claim by object back: a member that runs no store, which holds no copy, and
+  // one unknown since the start, which would hold them for good if it never returns.
+  for (const auto& node : _context.nodes().roster())
+    if (runs_no_store(node)) pass.apart.insert(node.id);
+  for (const auto& member : _claim_debts->behind()) {
+    // Seen and gone is retired. One not seen since the start may be a join that a crash lost.
+    if (!known.contains(member)) {
+      if (!_members_seen.contains(member))
+        pass.apart.insert(member);
+      else
+        (void)_claim_debts->retired(member);
+    } else if (pass.peers.contains(member) && !pass.apart.contains(member)) {
+      pass.behind.insert(member);
+    }
+  }
+  (void)_claim_debts->drop_covered(pass.apart);
+}
+
+bool DistributedStore::stopping(const std::stop_token& stop) const { return stop.stop_requested() || _stopping.load(std::memory_order_acquire); }
+
+void DistributedStore::owed_lane(const std::stop_token& stop, const NodeId& peer, std::shared_ptr<OwedPass> pass) {
+  while (pass) {
+    // Each section ends on its own silence: what one question is not answered for keeps nothing after it waiting.
+    bool silent = false;
+    const auto section = [&](const char* what, const std::function<bool()>& run) {
+      if (stopping(stop)) return;
+      try {
+        if (!run()) silent = true;
+      } catch (const std::exception& error) {
+        _logger.debug(std::string("owed copies: ") + what + " peer=" + dannan::identity::to_string(peer) + " error=" + error.what());
+      }
+    };
+    const auto& target = pass->peers.at(peer);
+    section("CONTROL", [&] { return pay_control(stop, target, *pass); });
+    section("DATA", [&] { return pay_data(stop, target, *pass); });
+    if (pass->behind.contains(peer))
+      section("claims", [&] {
+        walk_claims(stop, target, pass->apart);
+        return true;
+      });
+    pass = _owed_lanes->done(peer, silent);
+    if (stopping(stop)) return;
+  }
+}
+
+bool DistributedStore::pay_control(const std::stop_token& stop, const NodeRecord& target, OwedPass& pass) {
+  const auto& slices = pass.control;
+  if (slices.empty()) return true;
+  size_t from = 0;
+  if (const auto after = _owed_lanes->control_after(target.id))
+    from = static_cast<size_t>(std::upper_bound(slices.begin(), slices.end(), *after, [](const auto& a, const auto& b) { return a < b.debts.front(); }) -
+                               slices.begin());
+  for (size_t n = 0; n < slices.size(); ++n) {
+    if (stopping(stop)) return true;
+    const size_t at = (from + n) % slices.size();
+    const auto& slice = slices[at];
+    const size_t debt = pass.data.size() + at;
+    if (pass.votes.over(debt) || (target.id == _self && !slice.writer)) continue;
+    bool silent = false;
+    ControlOffer sent;
+    bool yes = target.id == _self || offer_control_on(target, slice.ids, FrameType::speculative, sent, {}, slice.put, &silent);
+    if (sent.put_closed) {
+      if (pass.votes.end(debt)) {
+        owe_plainly(slice.debts);
+        wake_owed();
+      }
+      continue;
+    }
+    if (yes && slice.writer)
+      yes = retain_on(target, contract::RetentionClass::control, slice.ids, slice.debts.front().dot, *slice.writer, nullptr, {}, &silent);
+    if (silent) {
+      _owed_lanes->control_unanswered(target.id, slice.debts.front());
+      return false;
+    }
+    if (yes) settle_control(pass, at, pass.votes.add(debt, target.id));
+  }
+  return true;
+}
+
+bool DistributedStore::pay_data(const std::stop_token& stop, const NodeRecord& target, OwedPass& pass) {
+  const auto found = pass.data_of.find(target.id);
+  if (found == pass.data_of.end()) return true;
+  const auto& mine = found->second;
+  size_t from = 0;
+  if (const auto after = _owed_lanes->data_after(target.id))
+    from = static_cast<size_t>(std::upper_bound(mine.begin(), mine.end(), *after, [&](const auto& a, size_t b) { return a < pass.data[b]; }) - mine.begin());
+  for (size_t n = 0; n < mine.size(); ++n) {
+    if (stopping(stop)) return true;
+    const size_t at = mine[(from + n) % mine.size()];
+    if (pass.votes.over(at)) continue;
+    bool silent = false;
+    try {
+      if (pay_copy(stop, target, pass, at, silent)) settle_data(pass, at, pass.votes.add(at, target.id));
+    } catch (const std::exception& error) {
+      _logger.debug("owed copies id=" + to_string(pass.data[at].id) + " error=" + error.what());
+    }
+    if (silent) {
+      _owed_lanes->data_unanswered(target.id, pass.data[at]);
+      return false;
+    }
+  }
+  return true;
+}
+
+bool DistributedStore::pay_copy(const std::stop_token& stop, const NodeRecord& target, OwedPass& pass, size_t debt, bool& silent) {
+  const auto& [id, claim] = pass.data[debt];
+  // The claim is owed to nobody: the copies are, plainly, by the next pass. The other members are asked
+  // still, since each has its own answer for a ticket of that claim.
+  const auto close = [&](std::string_view why) {
+    note_put_closed(id, target.id, *claim, why);
+    if (pass.votes.close(debt)) {
+      owe_plainly(pass.data[debt]);
+      wake_owed();
+    }
+    return false;
+  };
+  if (claim && released_here(contract::RetentionClass::data, id, *claim)) return close(released_why);
+  // No answer is not "lacks it": the copy stays owed, and is asked about again.
+  std::optional<bool> held;
+  if (claim) {
+    const auto said = claimed_on(target, id, *claim, &silent);
+    if (said == ClaimedOn::closed) return close(closed_there_why);
+    if (said != ClaimedOn::silent) held = said == ClaimedOn::holds;
+  } else {
+    held = has_on(target, id, _options.control_call, &silent);
+  }
+  if (!held) return false;
+  if (*held) {
+    // Under the claim, and durably: what a ticket of that claim waits for.
+    if (claim) note_acknowledged(id, target.id, claim);
+    return true;
+  }
+  if (!_owed_lanes->take_body(stop)) return false;
+  struct Body {
+    OwedLanes& lanes;
+    ~Body() { lanes.give_body(); }
+  } body{*_owed_lanes};
+  auto data = read_local(_data, _context.buffers(), id);
+  if (!data) {
+    ReadOptions options;
+    options.frame = FrameType::speculative;
+    const auto read = read_impl(id, options);
+    // Gone everywhere: deleted, nothing left to copy.
+    if (read.answer == FetchAnswer::not_found && pass.all_heard && unheard_members(cluster()).empty() && pass.votes.end(debt) &&
+        _owed->paid(id, claim, pass.since))
+      _owed_paid.fetch_add(1, std::memory_order_relaxed);
+    data = read.object;
+  }
+  if (!data) return false;
+  // This node's own claim was made above, before its copy.
+  bool refused_closed = false;
+  if (!put_on(target, id, data->bytes, data->classes, FrameType::speculative, std::nullopt, target.id == _self ? std::nullopt : claim, &refused_closed))
+    return refused_closed ? close(closed_there_why) : false;
+  _owed_copies.fetch_add(1, std::memory_order_relaxed);
+  note_acknowledged(id, target.id, claim);
+  return true;
+}
+
+void DistributedStore::owed_loop(std::stop_token stop) {
+  auto next_pass = _time.now();
+  // A pass over many debts is dear to read: passes made due by an event leave it most of the time free.
+  auto rested = next_pass;
+  while (!stop.stop_requested()) {
+    bool all = false;
+    bool pass = false;
+    {
+      Lock lock(_owed_mutex);
+      // Woken by a node's return, a debt owed again or the retry's time; the node's clock is checked
+      // at least each second, as prompt replication's is.
+      const auto due = [&]() DANNAN_REQUIRES(_owed_mutex) { return _time.now() >= (_owed_due ? std::min(rested, next_pass) : next_pass); };
+      while (!stop.stop_requested() && _placed.empty() && _placed_missed.empty() && !due()) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>((_owed_due ? std::min(rested, next_pass) : next_pass) - _time.now());
+        const bool was_due = _owed_due;
+        _owed_wake.wait_for(lock.native(), stop, std::clamp(left, std::chrono::milliseconds(1), std::chrono::milliseconds(1000)),
+                            [&]() DANNAN_REQUIRES(_owed_mutex) { return _owed_due != was_due || !_placed.empty() || !_placed_missed.empty(); });
+      }
+      if (stop.stop_requested()) return;
+      pass = due();
+      all = _time.now() >= next_pass;
+      if (pass) _owed_due = false;
+    }
+    claim_placed(stop);
+    // Copies landing bring no pass forward: a pass clears the marks of those that are owed nothing more,
+    // and a long repair would have a mark written and cleared for each copy.
+    if (!pass) continue;
+    const auto began = _time.now();
+    // Its own time only: passes between them do not put it off.
+    if (all) next_pass = began + _options.owed_retry;
+    std::set<ObjectId> lost;
+    try {
+      const auto built = build_owed_pass(lost, stop);
+      if (!built || stopping(stop)) return;
+      _owed_lanes->give(built, all, [this](std::stop_token lane, NodeId peer, std::shared_ptr<OwedPass> given) {
+        _context.threads().once("dagda.owed-lane", [&] { owed_lane(lane, peer, std::move(given)); });
+      });
+    } catch (const std::exception& error) {
+      _logger.warn("owed copies: the pass stopped: " + std::string(error.what()));
+    }
+    const auto ended = _time.now();
+    rested = ended + 10 * (ended - began);
+    if (!lost.empty()) recover_lost_control(lost, stop);
+  }
+}
+
+// ---- Claims owed to the members ---------------------------------------------
 
 uint64_t DistributedStore::owe_claims(const contract::RetentionDot& dot, const std::vector<ObjectId>& elsewhere) {
   if (!_claim_debts) return 0;
@@ -2856,49 +3271,22 @@ void DistributedStore::claim_on_members(const contract::RetentionDot& dot, const
   _claim_debts->failed(ticket);
 }
 
-void DistributedStore::walk_claims(const std::stop_token& stop) {
-  if (!_claim_debts) return;
-  auto known = everyone();
-  known.erase(_self);
-  if (!known.empty()) (void)_claim_debts->begin({known.begin(), known.end()});
-  _members_seen.insert(known.begin(), known.end());
-  std::map<NodeId, NodeRecord> present;
-  for (const auto& node : _context.nodes().active()) present.emplace(node.id, node);
-  // Marked, and holding no claim by object back: a member that runs no store, which holds no copy, and
-  // one unknown since the start, which would hold them for good if it never returns.
-  std::set<NodeId> apart;
-  for (const auto& node : _context.nodes().roster())
-    if (runs_no_store(node)) apart.insert(node.id);
-  std::vector<NodeRecord> walked;
-  for (const auto& member : _claim_debts->behind()) {
-    // Seen and gone is retired. One not seen since the start may be a join that a crash lost.
-    if (!known.contains(member)) {
-      if (!_members_seen.contains(member))
-        apart.insert(member);
-      else
-        (void)_claim_debts->retired(member);
-    } else if (const auto found = present.find(member); found != present.end() && !apart.contains(member)) {
-      walked.push_back(found->second);
-    }
-  }
+void DistributedStore::walk_claims(const std::stop_token& stop, const NodeRecord& member, const std::set<NodeId>& apart) {
   const auto ends = _time.now() + _options.owed_retry;
-  while (!walked.empty() && _time.now() < ends) {
-    std::erase_if(walked, [&](const NodeRecord& member) {
-      if (stop.stop_requested() || _stopping.load(std::memory_order_acquire)) return true;
-      auto cursor = _claim_debts->next(member.id);
-      if (!cursor) return true;
-      bool done = false;
-      if (!walk_step(member, *cursor, done)) return true;
-      if (!done) {
-        _claim_debts->advanced(member.id, *cursor);
-        return false;
-      }
-      _claim_debts->finished(member.id);
-      _logger.info("claims owed: every claim made here is made on " + member.host);
-      return true;
-    });
+  while (!stopping(stop) && _time.now() < ends) {
+    auto cursor = _claim_debts->next(member.id);
+    if (!cursor) return;
+    bool done = false;
+    if (!walk_step(member, *cursor, done)) return;
+    if (!done) {
+      _claim_debts->advanced(member.id, *cursor);
+      continue;
+    }
+    _claim_debts->finished(member.id);
+    _logger.info("claims owed: every claim made here is made on " + member.host);
+    (void)_claim_debts->drop_covered(apart);
+    return;
   }
-  (void)_claim_debts->drop_covered(apart);
 }
 
 DistributedStore::ClaimsOwed DistributedStore::claims_owed() const {
@@ -3060,139 +3448,6 @@ void DistributedStore::note_control_owed(const std::vector<ledger::ControlDebt>&
     // The offer or claim stands as far as it reached; only the record of the rest is lost.
     _logger.warn("owed copies: cannot record " + std::to_string(debts.size()) + " CONTROL debts: " + error.what());
   }
-}
-
-void DistributedStore::settle_control_owed(const std::stop_token& stop) {
-  const auto debts = _owed->owed_control();
-  if (debts.empty()) return;
-  const auto stopping = [&] { return stop.stop_requested() || _stopping.load(std::memory_order_acquire); };
-  const auto forget = [&](const ledger::ControlDebt& debt) {
-    try {
-      (void)_owed->paid_control(debt);
-    } catch (const std::exception& error) {
-      _logger.debug("owed copies CONTROL id=" + to_string(debt.id) + " error=" + error.what());
-    }
-  };
-  const auto all = everyone();
-  const auto active = _context.nodes().active();
-  std::set<NodeId> present;
-  for (const auto& node : active) present.insert(node.id);
-  const bool all_present = std::all_of(all.begin(), all.end(), [&](const NodeId& node) { return node == _self || present.contains(node); });
-
-  std::set<ObjectId> lost;
-  std::vector<ledger::ControlDebt> offers;
-  std::map<contract::PutClaim, std::vector<ledger::ControlDebt>> put_offers;
-  std::map<std::tuple<contract::RetentionDot, uint32_t, std::vector<uint8_t>>, std::vector<ledger::ControlDebt>> claims;
-  for (const auto& debt : debts) {
-    if (stopping()) return;
-    if (!_control.has(debt.id)) {
-      lost.insert(debt.id);
-      continue;
-    }
-    if (debt.kind == ledger::ControlDebt::Kind::offer && debt.put)
-      put_offers[*debt.put].push_back(debt);
-    else if (debt.kind == ledger::ControlDebt::Kind::offer)
-      offers.push_back(debt);
-    else
-      claims[{debt.dot, debt.sought, debt.writer}].push_back(debt);
-  }
-  const auto ids_of = [](const std::vector<ledger::ControlDebt>& group) {
-    std::vector<ObjectId> ids;
-    for (const auto& debt : group) ids.push_back(debt.id);
-    std::sort(ids.begin(), ids.end());
-    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
-    return ids;
-  };
-
-  // Whether everyone holds them, and under the claim when there is one; `closed` when a peer has its number closed.
-  const auto offer_all = [&](const std::vector<ledger::ControlDebt>& group, const std::optional<contract::PutClaim>& put, bool& closed) {
-    const auto ids = ids_of(group);
-    bool settled = all_present;
-    for (const auto& node : active) {
-      if (stopping()) return false;
-      if (node.id == _self) continue;
-      ControlOffer sent;
-      try {
-        if (!offer_control_on(node, ids, FrameType::speculative, sent, {}, put)) settled = false;
-      } catch (const std::exception& error) {
-        _logger.debug("owed CONTROL offer peer=" + node.host + " error=" + error.what());
-        settled = false;
-      }
-      if (sent.put_closed) closed = true;
-    }
-    return settled;
-  };
-  // A closed number's claim is owed to nobody, the objects still are: recorded plainly before the
-  // claimed debts go, and paid with the plain ones.
-  const auto owe_plainly = [&](const std::vector<ledger::ControlDebt>& group) {
-    auto plain = group;
-    for (auto& debt : plain) debt.put.reset();
-    try {
-      (void)_owed->owe_control(plain);
-    } catch (const std::exception& error) {
-      _logger.debug("owed copies: CONTROL debts of a closed put stay as they are: " + std::string(error.what()));
-      return;
-    }
-    for (const auto& debt : group) forget(debt);
-    offers.insert(offers.end(), plain.begin(), plain.end());
-  };
-
-  // The offers: paid once everyone holds them. Those under a claim first, since one may join the plain ones.
-  for (const auto& [put, group] : put_offers) {
-    if (stopping()) return;
-    std::vector<ledger::ControlDebt> open;
-    std::vector<ledger::ControlDebt> over;
-    for (const auto& debt : group) (released_here(contract::RetentionClass::control, debt.id, put) ? over : open).push_back(debt);
-    if (!over.empty()) owe_plainly(over);
-    if (open.empty()) continue;
-    bool closed = false;
-    const bool settled = offer_all(open, put, closed);
-    if (closed)
-      owe_plainly(open);
-    else if (settled)
-      for (const auto& debt : open) forget(debt);
-  }
-  if (!offers.empty()) {
-    bool closed = false;
-    if (offer_all(offers, std::nullopt, closed))
-      for (const auto& debt : offers) forget(debt);
-    if (stopping()) return;
-  }
-
-  // The claims: each group claimed, nearest first, until its target holds it, as the commit
-  // would have. A claim already held is acknowledged again, so it counts.
-  const auto ordered = dannan::placement::order_commit_replicas(active, _self, [this](const NodeId& peer) { return _context.nodes().latency(peer); });
-  for (const auto& [key, group] : claims) {
-    if (stopping()) return;
-    const auto& [dot, sought, encoded] = key;
-    message::WritePrincipal writer;
-    try {
-      dannan::net::Reader reader(encoded);
-      writer = message::decode_principal(reader);
-      reader.finish();
-    } catch (const std::exception& error) {
-      _logger.warn("owed copies: a CONTROL claim's writer cannot be read, forgotten: " + std::string(error.what()));
-      for (const auto& debt : group) forget(debt);
-      continue;
-    }
-    const auto ids = ids_of(group);
-    const size_t target = sought == ledger::ControlDebt::every_node ? all.size() : std::min<size_t>(sought, all.size());
-    size_t retained = 0;
-    for (const auto& candidate : ordered) {
-      if (stopping()) return;
-      try {
-        ControlOffer sent;
-        if (candidate.id != _self && !offer_control_on(candidate, ids, FrameType::speculative, sent)) continue;
-        if (retain_on(candidate, contract::RetentionClass::control, ids, dot, writer)) ++retained;
-      } catch (const std::exception& error) {
-        _logger.debug("owed CONTROL claim peer=" + candidate.host + " error=" + error.what());
-      }
-      if (retained >= target) break;
-    }
-    if (retained >= target)
-      for (const auto& debt : group) forget(debt);
-  }
-  if (!lost.empty()) recover_lost_control(lost, stop);
 }
 
 void DistributedStore::recover_lost_control(const std::set<ObjectId>& lost, const std::stop_token& stop) {
@@ -4099,10 +4354,11 @@ void DistributedStore::local_writer_loop(std::stop_token stop) {
 
 bool DistributedStore::has_on(const NodeRecord& target, const ObjectId& id) { return probe_on(target, id, _options.control_call).value_or(false); }
 
-std::optional<bool> DistributedStore::has_on(const NodeRecord& target, const ObjectId& id, std::chrono::milliseconds deadline) {
+std::optional<bool> DistributedStore::has_on(const NodeRecord& target, const ObjectId& id, std::chrono::milliseconds deadline, bool* silent) {
   if (target.id == _self) return _data.has(id);
   if (deadline.count() <= 0) return std::nullopt;
   const auto outcome = call_and_wait(target, message::have_object, message::encode_id(id), FrameType::speculative, deadline);
+  if (silent && !outcome.reply) *silent = true;
   // A refusal is no answer to the question either.
   if (!outcome.reply || outcome.reply->type != message::bool_reply) return std::nullopt;
   try {
@@ -4459,10 +4715,12 @@ bool DistributedStore::ensure_control_local_within(const ObjectId& id, std::chro
 }
 
 bool DistributedStore::offer_control_on(const NodeRecord& target, const std::vector<ObjectId>& ids, FrameType frame, ControlOffer& out,
-                                        const std::function<std::chrono::milliseconds()>& remaining, const std::optional<contract::PutClaim>& claim) {
+                                        const std::function<std::chrono::milliseconds()>& remaining, const std::optional<contract::PutClaim>& claim,
+                                        bool* silent) {
   // Ask the peer what it lacks before sending anything, so the cost scales
   // with what changed, not with the graph. A peer that cannot answer is sent
-  // everything, unless it was to make a claim: bytes there would stand unclaimed.
+  // everything, unless it was to make a claim, bytes there would stand unclaimed,
+  // or the offer is an owed one, which is made again.
   std::vector<ObjectId> missing;
   constexpr size_t probe_batch = 4096;
   for (size_t offset = 0; offset < ids.size(); offset += probe_batch) {
@@ -4477,8 +4735,9 @@ bool DistributedStore::offer_control_on(const NodeRecord& target, const std::vec
       for (size_t i = 0; i < chunk.size(); ++i)
         if (!present[i]) missing.push_back(chunk[i]);
     } catch (const std::exception& error) {
-      if (claim) {
-        _logger.debug("CONTROL presence probe peer=" + target.host + " error=" + error.what() + "; not claimed, so not sent");
+      if (silent && !outcome.reply) *silent = true;
+      if (claim || silent) {
+        _logger.debug("CONTROL presence probe peer=" + target.host + " error=" + error.what() + "; nothing sent");
         if (refused_as(outcome, "put_closed")) out.put_closed = true;
         return false;
       }
@@ -4512,6 +4771,7 @@ bool DistributedStore::offer_control_on(const NodeRecord& target, const std::vec
       ++out.objects_sent;
     } else {
       _logger.debug("CONTROL object store peer=" + target.host + " error=" + outcome_text(outcomes[i]));
+      if (silent && !outcomes[i].reply) *silent = true;
       ok = false;
     }
   }
