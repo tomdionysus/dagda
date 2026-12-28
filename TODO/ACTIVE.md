@@ -6,20 +6,18 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 18:37Z).** Repair of what nothing names is written, its named cases read, and pushed (`feature/space-references` at `65da5a06`, pin `f84d4f5f`; counts and breaks in `COMPLETED.md`). The coordinator accepted it and says what closes the item (below).
+**Now (28 December, 18:40Z).** Repair of what nothing names is written, its named cases and breaks read, and pushed (`feature/space-references`, item's final commit `d68ae862`, pin `f84d4f5f`; counts in `COMPLETED.md`). The survey's cost is measured at the three sizes: `2026-12-11-repair-unnamed.md`, "Measured as built".
 
-The last break (a repaired copy with no claim) is read: both its cases red, `COMPLETED.md`.
-
-Running: build-host-3, one core, claim `noclaim` to 19:15Z: `survey.sh` compiles `BenchSurvey.DISABLED_EverythingHeld` (`d68ae862`) and runs it once at each size (`survey.exit`, `survey.log`, `survey-build.log`). Release the claim when it ends.
+Running: build-host-3, one core, claim `noclaim` to 20:08Z: the whole suite once on `d68ae862`, from 18:38Z. Release the claim when it ends.
 
 Next, in order:
-1. Read the survey's figures (2).
-2. The survey's cost at 10,000, 100,000 and 1,000,000 claimed, on a Pi. An older run stands in `2026-12-11-repair-unnamed.md` ("Measured", from `survey-cost` 9b737bb3 on the old branch, no network, CONTROL not apart). Owed: the same on this code, CONTROL apart, and the memory of the lists a lane keeps (`earlier` and `overdue`). The case is written: `BenchSurvey.DISABLED_EverythingHeld` (`dagda/test/bench_survey_test.cpp`, `DAGDA_SURVEY_OBJECTS=<n>`; the node's own survey over a connection, then what `unnamed()` costs for each object listed, with claims made beside it). Committed on `feature/space-references`, pushed once it compiles. Put the table under "Measured" beside the old one.
-3. **The whole suite once on this item's final commit, every simulator case included** (the coordinator, 28 December). Compile it as its own claimed step first. Due red: the 11 named in `COMPLETED.md` and what else is red by design in the tree.
+1. Read the suite (3).
+2. Done: the survey's cost.
+3. **The whole suite once on this item's final commit, every simulator case included** (the coordinator, 28 December). Due red: the 11 named in `COMPLETED.md` and what else is red by design in the tree.
 4. Report 1 to 3 together to the coordinator. That closes the item.
 5. (d) one owed lane for each peer (design just below); then (e) the collection rule, further down.
 
-The suite's script is ready on build-host-3: `/srv/dagda-mends/suite6.sh` (once, one core, as `nobody`; it refuses unless the tree is `d68ae862` by checksum and nothing is left to build; `suite6.exit`, `suite6-run.log`). The tree there is already compiled for the survey. The last one took about 53 minutes on one core.
+The suite's script on build-host-3: `/srv/dagda-mends/suite6.sh` (once, one core, as `nobody`; it refuses unless the tree is `d68ae862` by checksum and nothing is left to build; `suite6.exit`, `suite6-run.log`). The last one took about 53 minutes on one core.
 
 **One owed lane for each peer: the design (28 December, not written).** The four red cases are carried onto today's code (`286b0b0e`, committed on `feature/space-references`, not compiled or pushed): `OwedPastASilentPeer.*` 3, `OwedPastASilentCheck.*` 1, with `fixtures/silent_peer.h`. To be seen red before the mend. All of it in `distributed_store.cpp`: `settle_owed`, `owed_loop`, `settle_control_owed`, `walk_claims`.
 - The owed thread starts a pass and never waits on a peer. A pass gives each present peer (this node too, for DATA) one lane, a thread; a peer whose lane from an earlier pass still runs gets no second one and counts as not heard in this pass. So a peer stuck in a long put holds back neither the others nor debts made meanwhile.

@@ -166,6 +166,29 @@ live, 9.9 and 17.8 ms snapshot (with nothing surveyed about 1 ms p99). The two s
 about 84 MiB above the start for the diff alone; the later steps share the process, so theirs is no clean figure. Not measured: the network, a cold page cache, CONTROL apart (its trie is
 of the same kind and records).
 
+**Measured as built** (`d68ae862`, build-host-3, arm64, release build, 28 December, 18:33Z to 18:38Z): repair's own survey between two nodes over a real connection, both in one process on one
+machine, so a real link's distance is not in it. One run of each, by `bench_survey_test.cpp`:
+
+| Objects | The peer | DATA survey | CONTROL survey | Questions | Reply bytes | List held | Asking of each on the list whether anything names it: DATA / CONTROL |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 10,000 | holds the same | 4.6 ms (the first call) | 0.9 ms | 1 | 40 | 0 | none asked |
+| 100,000 | holds the same | 0.8 ms | 0.8 ms | 1 | 40 | 0 | none asked |
+| 1,000,000 | holds the same | 1.2 ms | 1.1 ms | 1 | 40 | 0 | none asked |
+| 10,000 | lacks one | 4.2 ms | 3.3 ms | 3 | 12,222 | under 1 KiB | 0.1 / 0.1 ms |
+| 100,000 | lacks one | 2.6 ms | 2.7 ms | 4 | 18,958 | under 1 KiB | 0.1 / 0.1 ms |
+| 1,000,000 | lacks one | 4.8 ms | 4.3 ms | 4 | 21,508 | under 1 KiB | 0.2 / 0.1 ms |
+| 10,000 | holds nothing | 15.6 ms | 20.5 ms | 3 | 1,074 | 512 KiB | 9.9 / 21.4 ms |
+| 100,000 | holds nothing | 0.70 s | 0.70 s | 107 | 206,434 | 4 MiB | 0.81 / 0.86 s |
+| 1,000,000 | holds nothing | 2.13 s | 2.11 s | 134 | 263,230 | 32 MiB | 3.07 / 2.74 s |
+
+- Claims made while the whole list was being asked about, p50 / p99 / longest: at 100,000, DATA 0.79 / 6.95 / 12.86 ms, CONTROL 0.85 / 5.71 / 7.21 ms; at 1,000,000, DATA 1.04 / 9.06 /
+  14.08 ms, CONTROL 0.79 / 6.87 / 7.08 ms. With nothing asked, over the three sizes: p99 1.2 to 8.2 ms, longest 1.9 to 10.2 ms. One run each, so no finer reading is safe. At 10,000 the walk
+  is too short to load the claims.
+- Repair asks object by object as it sends, not all at once, so the last column is spread over the copying.
+- Peak memory at 1,000,000 against an empty peer: 103 MiB above the start for DATA; CONTROL, run after it in the same process, 35 MiB, which is no clean figure. Up to three lists of 32 bytes an id
+  are kept for each peer and class.
+- Still not measured: a cold page cache, a real link.
+
 ## Tests first
 
 Branch `feature/repair-unnamed` from `release/0.8.5` (`build/wt-unnamed`); the first case and its control have run (above). They are at the end of `dagda/test/store_repair_test.cpp`,
