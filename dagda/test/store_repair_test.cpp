@@ -4171,13 +4171,16 @@ TEST(StoreRepair, WhatAFetchOfManyLeavesPastTheStepsCreditWaitsForTheNextStep) {
 // The survey through an owner's provider: what is referenced is the
 // provider's answer; what this node lacks, what a peer lacks and what nobody
 // holds follow from it and from the two held tries alone. Before any
-// inventory nothing is surveyed.
+// inventory nothing is surveyed. The provider stays registered: a node with none
+// counts everything it holds.
 TEST(StoreRepair, TheSurveyGoesThroughTheProvider) {
+  test::TestProvider provider;
   Cluster cluster;
   auto& a = cluster.add("a", options(2, 2));
   auto& b = cluster.add("b", options(2, 2));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
+  a.dagda_node().register_reachability(domain::domain_v1, provider);
   EXPECT_FALSE(a.availability().refresh());
   EXPECT_EQ(a.availability().snapshot(), nullptr);
   EXPECT_EQ(b.calls_of(message::trie_diff), 0u);
@@ -4195,8 +4198,8 @@ TEST(StoreRepair, TheSurveyGoesThroughTheProvider) {
   std::vector<ObjectId> referenced;
   for (const auto* part : std::initializer_list<const std::vector<ObjectId>*>{&both, &only_b, &only_a, &nobody})
     referenced.insert(referenced.end(), part->begin(), part->end());
-  auto provider = referring_to(referenced);
-  a.publish_inventory(provider);
+  provider.answer = referring_to(referenced).answer;
+  a.dagda_node().publish_inventory();
   ASSERT_TRUE(a.availability().refresh());
   const auto snapshot = a.availability().snapshot();
   ASSERT_NE(snapshot, nullptr);
@@ -5375,17 +5378,22 @@ TEST(StoreRepair, APeerThatRefusesTheControlQuestionStillGetsItsData) {
 // With an owner that names what it keeps, an object it let go is no repair's to send: a
 // node that has none of it is sent none, though its peers hold it still and may claim it.
 // The one thing that brings such an object back is the node's own claim (L23), which the
-// loss of a DATA disk leaves standing and the loss of the whole store does not.
+// loss of a DATA disk leaves standing and the loss of the whole store does not. The owner
+// stays registered: a node with none counts everything it holds.
 TEST(StoreRepair, AReplacedNodeIsNotSentWhatTheOwnerLetGo) {
   for (const auto what : {Replaced::disk, Replaced::store}) {
     SCOPED_TRACE(what == Replaced::disk ? "its DATA disk" : "its whole store");
+    test::TestProvider provider;
     ReplacedNode nodes;
     ASSERT_NO_FATAL_FAILURE(nodes.fill());
     ASSERT_NO_FATAL_FAILURE(nodes.replace(what));
     std::vector<ObjectId> named{nodes.data[1], nodes.data[3]};
     std::sort(named.begin(), named.end());
-    auto provider = referring_to(named);
-    for (auto& node : nodes.cluster.nodes()) node->publish_inventory(provider);
+    provider.answer = referring_to(named).answer;
+    for (auto& node : nodes.cluster.nodes()) {
+      node->dagda_node().register_reachability(domain::domain_v1, provider);
+      node->dagda_node().publish_inventory();
+    }
     auto& c = nodes.cluster[2];
     const bool own_claim = what == Replaced::disk;
     ASSERT_TRUE(nodes.passes_until([&] { return c.data().has(nodes.data[1]) && c.data().has(nodes.data[3]) && (!own_claim || c.data().has(nodes.data[0])); }));
@@ -5394,6 +5402,8 @@ TEST(StoreRepair, AReplacedNodeIsNotSentWhatTheOwnerLetGo) {
       for (auto& node : nodes.cluster.nodes()) (void)node->run_maintenance_once();
     EXPECT_EQ(c.data().has(nodes.data[0]), own_claim) << "claimed, and named by nobody";
     EXPECT_FALSE(c.data().has(nodes.data[2])) << "neither claimed nor named";
+    for (const size_t i : {0, 1})
+      for (const size_t object : {0, 2}) EXPECT_TRUE(nodes.cluster[i].data().has(nodes.data[object])) << "gone from a peer, so nothing is tested";
   }
 }
 
