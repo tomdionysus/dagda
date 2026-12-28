@@ -10,12 +10,12 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 Running:
 - build-host-3, claim `lanesred`: the owed lanes' tests (as at `4e6defb9`) over `d68ae862`, the code without the lanes: the `OwedPast*` cases to be seen red, the suite's three mended cases green, and named to the coordinator.
-- build-host-4, one core, claim `lanes`: the full compile of the owed lanes (`/srv/dagda-mends/lanes1.sh`, `lanes1.exit`), started on `3a7e2510`; the sources there are newer (`e67e2a92`), so `run.sh` builds again after it.
+- build-host-2, three cores, claim `lanes`: a new tree there (`/srv/dagda-mends`, laid out as build-host-3's), the full build of `feature/space-references`' local tip, lanes and memory waits together (`full3.sh`, `full3.exit`). It replaces the one-core build on build-host-4, stopped.
 
 Next, in order (the first two are done):
 3. The owed lanes, on `feature/space-references` after `d68ae862`, **local only, not pushed until compiled**. Red run: the test files over `d68ae862` (the four `OwedPastASilent*` cases of `286b0b0e`). Then the green run on the tip, then the breaks: `build/scratch/lanes/breaks.sh` with `breaks.py` (since, renew, serial, cursor, quiet, back, firstyes), each to turn its own case red.
 4. `claim_placed`'s serial step: **written, not compiled.** Its case `OwedPastASilentClaim.ACopyReachesTheOtherWhileTheClaimsOfOneThatLandedGoUnanswered` (`4e6defb9`) is to be seen red on `941f706e`, green on `a3260d67`. The owed thread now only sorts the copies that landed and gives them to their peers' lanes (`claim_placed_on`); a lane keeps `placed_claims` at most, and past that the member is walked.
-5. The collection rule (below). **In hand first: a read's wait for memory**, for the eight `StoreMemoryWait.*` cases (design: "A read's wait for memory" in the Decisions). The store's half is written in `build/wt-spacerefs`, not compiled or committed; still to write: the node's ERROR at its opening and the status `store.memory_never_fits` (both from `store::memory_never_fits`), a deadline on each background read, the guide's words.
+5. The collection rule (below). **In hand first: a read's wait for memory**, for the eight `StoreMemoryWait.*` cases (design: "A read's wait for memory" in the Decisions). Written with its guide (`750e0cbf`, local), in the same build; its eight cases are to be seen green, then a break for each guard.
 
 6. **After the collection rule, inside 0.9.0 (the coordinator's order, 28 December): the survey's memory must not grow with the store.** Today a peer that holds nothing gets a list of all it lacks: 32 MiB held and a peak of +103 MiB at 1M objects, so about 1 GB at 10M. Page it: memory bounded whatever the object count, with a test that the peak stays flat from 1M to 10M, or a bound stated and enforced. The up to three lists kept for each peer count in it.
 7. **Before the joint upgrade run: the survey measured on a cold page cache and over a real link.**
