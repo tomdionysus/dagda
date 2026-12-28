@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "dagda/contract/object_ledger.h"
+#include "dagda/contract/reachability.h"
 #include "dagda/contract/time_budget.h"
 #include "dagda/contract/work_share.h"
 #include "dagda/export.h"

@@ -681,12 +681,12 @@ UndeclaredControl::UndeclaredControl(const RegisterSpaces& registers, const Spac
     : _registers(registers), _spaces(spaces), _control(control), _last(std::make_shared<const contract::NamedControl>()) {}
 
 std::shared_ptr<const contract::NamedControl> UndeclaredControl::named(const std::function<void()>& pause) {
-  std::vector<std::pair<SpaceId, const Space*>> open;
+  std::vector<std::pair<SpaceId, Space*>> open;
   if (_spaces)
     for (const auto* exchange : _spaces->exchanges()) {
       const auto id = exchange->space_id();
       if (_registers.find(id)) continue;
-      const auto* space = _spaces->find(id);
+      auto* space = _spaces->find(id);
       if (space && space->spec().tree && !declared(*space)) open.emplace_back(id, space);
     }
   // Which heads are usable, taken before they are read: one that comes meanwhile is read at the next look.
@@ -707,7 +707,7 @@ std::shared_ptr<const contract::NamedControl> UndeclaredControl::named(const std
   // The same heads name what they named, whatever has since gone from here.
   if (heads == _heads) out.objects = _last->objects;
   for (size_t at = 0; at < open.size(); ++at) {
-    const auto& space = *open[at].second;
+    auto& space = *open[at].second;
     // Genesis names nothing, unless it stands for heads this replica has lost.
     bool names = space.replica().recovery_required();
     std::set<ObjectId> seen;
