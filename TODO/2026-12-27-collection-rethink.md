@@ -169,6 +169,11 @@ collected as usual (condition 3). Whether to offer this at all is question 1.
 13. Shrinking in ordinary running (the coordinator's condition 5): a store of 0.7.0 data opened by
     0.9.0, each space's first complete list done; objects replaced after it go within the grace, with
     no operator act, on every member.
+    And what the old line stranded (the coordinator, 28 December): an object held, never claimed here
+    and named by no head goes within the grace once every space on this node's disk has done its first
+    complete list, and stays before that; nothing named goes. This replaces the rule that, with no owner,
+    only what was claimed here and since released is swept (node.cpp, `ensure_collector_locked`).
+    Shown again in the joint upgrade run on 0.7.0 and 0.8.6 data.
 14. Upgraded in place, no found-over (condition 4): 0.9.0 opens a state a released build wrote, alone
     and as a node awaiting the act. From that first open, an object a space names that has no claim
     here stays, past the grace, until that space's first complete list has claimed it; garbage of a
