@@ -23,8 +23,9 @@ std::shared_ptr<const contract::InventoryHorizon> build_inventory(contract::Reac
 
 contract::ReleaseBuild build_release(contract::Reachability answer) {
   for (const auto& batch : answer.batches) answer.control.push_back(batch.id);
-  return {std::make_shared<const contract::ReleaseHorizon>(
-              answer.head, std::move(answer.clock), contract::ReferencedSets(std::move(answer.views), std::move(answer.data), std::move(answer.control))),
+  return {std::make_shared<const contract::ReleaseHorizon>(answer.head, std::move(answer.clock),
+                                                           contract::ReferencedSets(std::move(answer.views), std::move(answer.data), std::move(answer.control)),
+                                                           std::move(answer.spaces)),
           answer.complete};
 }
 

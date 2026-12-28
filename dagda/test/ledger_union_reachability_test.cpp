@@ -240,6 +240,25 @@ TEST(LedgerUnionReachability, TheReleaseClockIsThePerAuthorMinimum) {
   EXPECT_EQ(abstained.clock.at(author(2)), 0u);
 }
 
+// What the listing covers of each space goes through, but an author the owner clocks as well is no one space's own.
+TEST(LedgerUnionReachability, WhatTheSpacesCoverGoesThroughLessTheOwnersAuthors) {
+  TestProvider owner;
+  as_owner(owner);
+  TestProvider spaces;
+  as_spaces(spaces);
+  const contract::SpaceCoverage covered{{{author(1), 7}, {author(3), 9}}, {author(1), author(3)}, true};
+  spaces.heads[hash(0x90)].spaces = {{hash(0x91), covered}};
+  UnionReachability provider(spaces);
+  EXPECT_EQ(provider.release(hash(0x90)).spaces, spaces.heads[hash(0x90)].spaces);
+  provider.set_owner(&owner);
+  const auto head = provider.release_head();
+  ASSERT_TRUE(head);
+  const auto release = provider.release(*head);
+  ASSERT_EQ(release.spaces.size(), 1u);
+  EXPECT_EQ(release.spaces.at(hash(0x91)).commits, covered.commits);
+  EXPECT_EQ(release.spaces.at(hash(0x91)).own, (std::set<contract::NodeId>{author(3)}));
+}
+
 // The release head is a digest of both heads: it moves when either does, and there is none
 // while either has none (an owner with several heads releases nothing, as before).
 TEST(LedgerUnionReachability, TheReleaseHeadIsADigestOfBoth) {

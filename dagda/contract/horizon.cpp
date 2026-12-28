@@ -123,7 +123,7 @@ InventoryHorizon::InventoryHorizon(uint64_t generation, bool complete, Reference
 ReleaseHorizon::ReleaseHorizon(Hash256 head, RetentionClock clock, std::vector<ObjectId> data, std::vector<ObjectId> control)
     : ReferencedSets(std::move(data), std::move(control)), _head(head), _clock(std::move(clock)) {}
 
-ReleaseHorizon::ReleaseHorizon(Hash256 head, RetentionClock clock, ReferencedSets sets)
-    : ReferencedSets(std::move(sets)), _head(head), _clock(std::move(clock)) {}
+ReleaseHorizon::ReleaseHorizon(Hash256 head, RetentionClock clock, ReferencedSets sets, Coverage spaces)
+    : ReferencedSets(std::move(sets)), _head(head), _clock(std::move(clock)), _spaces(std::move(spaces)) {}
 
 }  // namespace dagda::contract

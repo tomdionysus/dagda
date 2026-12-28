@@ -123,10 +123,15 @@ contract::Reachability UnionReachability::release(const contract::Hash256& head)
   if (found == _releases.end() || !_owner) return _owner ? _owner->release(head) : _spaces.release(head);
   const auto [owner_head, spaces_head] = found->second;
   auto out = _owner->release(owner_head);
-  const auto spaces = _spaces.release(spaces_head);
+  auto spaces = _spaces.release(spaces_head);
   out.data.insert(out.data.end(), spaces.data.begin(), spaces.data.end());
   out.control.insert(out.control.end(), spaces.control.begin(), spaces.control.end());
   out.complete = out.complete && spaces.complete;
+  // An author the owner answers for too speaks for no one space.
+  for (auto& [id, covered] : spaces.spaces) {
+    std::erase_if(covered.own, [&](const auto& author) { return out.clock.contains(author); });
+    out.spaces.insert_or_assign(id, std::move(covered));
+  }
   lower_into(out.clock, spaces.clock);
   out.head = head;
   return out;

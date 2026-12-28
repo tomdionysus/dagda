@@ -2440,8 +2440,24 @@ TEST(NodeMaintenance, ANewcomerKnowsAQuietPeersAuthorUntilItIsKnownForANodes) {
     const auto head = provider.release_head();
     return head ? provider.release(*head).clock.at(quiet.author) : 0;
   };
+  // And what the listing says the space covers: the author is the space's own only until it is known for a node's.
+  const auto covered = [&](std::vector<dannan::identity::NodeId> known) {
+    heads::RegisterReachability provider(late.dagda_node().register_spaces(), late.dagda_node().spaces(), [known] { return known; });
+    (void)provider.inventory({});
+    const auto head = provider.release_head();
+    return head ? provider.release(*head).spaces : contract::Coverage{};
+  };
+  const auto own = covered({});
+  ASSERT_EQ(own.size(), 1U);
+  ASSERT_TRUE(own.contains(registers));
+  EXPECT_TRUE(own.at(registers).says);
+  EXPECT_EQ(own.at(registers).commits.at(quiet.author), quiet.sequence);
+  EXPECT_TRUE(own.at(registers).own.contains(quiet.author));
   EXPECT_EQ(released({}), quiet.sequence);
   EXPECT_EQ(released({quiet.author}), 0U);
+  const auto withheld = covered({});
+  EXPECT_EQ(withheld.at(registers).commits.at(quiet.author), quiet.sequence) << "withheld from the clock, and seen all the same";
+  EXPECT_FALSE(withheld.at(registers).own.contains(quiet.author));
   EXPECT_EQ(released({}), 0U) << "forgotten at the restart";
   late.stop();
   b.stop();

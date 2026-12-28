@@ -11,8 +11,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -125,20 +127,42 @@ class DAGDA_EXPORT InventoryHorizon : public ReferencedSets {
   std::vector<GarbageBatch> _batches;
 };
 
+/// What a release horizon's listing says of one space whose heads it read: how far they had come, and whether what they
+/// name is all there. A claim a commit of the space made at or below `commits`, on an object the horizon does not
+/// name, is over: every head there has the commit behind it or beside one that has, and none names the object.
+struct DAGDA_EXPORT SpaceCoverage {
+  /// Each author at the highest commit any head read lists. The highest, where a release takes the lowest: a commit
+  /// one head is past is in that head's history, and what no head names no merge of them brings back.
+  RetentionClock commits;
+  /// Those of them known to be this space's own and nobody's node id: a claim under one, naming no space, is this
+  /// space's unless another space gives the author as its own too.
+  std::set<NodeId> own;
+  /// Whether the heads, and the views running operations hold, name all they reference. While not, nothing is over.
+  bool says = true;
+  /// Equal when all three are.
+  bool operator==(const SpaceCoverage&) const = default;
+};
+/// The coverage of each space a listing read; one it does not name says nothing.
+using Coverage = std::map<SpaceId, SpaceCoverage>;
+
 // The release horizon at the owner's sole accepted head: what claims are
 // released against. Only a complete horizon is published.
 class DAGDA_EXPORT ReleaseHorizon : public ReferencedSets {
  public:
   ReleaseHorizon(Hash256 head, RetentionClock clock, std::vector<ObjectId> data, std::vector<ObjectId> control);
-  ReleaseHorizon(Hash256 head, RetentionClock clock, ReferencedSets sets);
+  /// The same with what the listing covers of each space.
+  ReleaseHorizon(Hash256 head, RetentionClock clock, ReferencedSets sets, Coverage spaces = {});
 
   // The stamp: the head's hash and the clock of the claim writes it saw.
   const Hash256& head() const noexcept { return _head; }
   const RetentionClock& clock() const noexcept { return _clock; }
+  /// What the listing covers of each space it read; empty where the owner does not say.
+  const Coverage& spaces() const noexcept { return _spaces; }
 
  private:
   Hash256 _head;
   RetentionClock _clock;
+  Coverage _spaces;
 };
 
 // A release horizon as built; complete when every part it needed was

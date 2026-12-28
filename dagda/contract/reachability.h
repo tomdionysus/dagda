@@ -51,6 +51,8 @@ struct DAGDA_EXPORT Reachability {
   // writes it has observed.
   Hash256 head{};
   RetentionClock clock;
+  /// Release only: what the listing covers of each space it read; empty when the owner does not say.
+  Coverage spaces;
 };
 
 /// What the heads of the spaces no provider answers for, or none answers for whole, name of CONTROL, as far as they can

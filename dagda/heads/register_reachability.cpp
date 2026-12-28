@@ -606,6 +606,7 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
     try {
       const auto nodes = space->reader();
       std::optional<std::string> unsaid;
+      contract::SpaceCoverage covered;
       for (const auto& at : held.heads) {
         const auto view = space->view_of(at);
         bool says = true;
@@ -621,7 +622,11 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
         // A sole head gives its clock; with several the space abstains: every author any of
         // them lists is clocked at zero, so no claim it wrote is released. So does a head holding a
         // value that cannot say all it references, which a merge may bring.
-        for (const auto& [author, sequence] : space->fields(view).clock) lower(author, held.heads.size() == 1 && says ? sequence : 0);
+        for (const auto& [author, sequence] : space->fields(view).clock) {
+          lower(author, held.heads.size() == 1 && says ? sequence : 0);
+          auto& commits = covered.commits[author];
+          commits = std::max(commits, sequence);
+        }
       }
       for (const auto& view : held.held) {
         if (map) {
@@ -635,6 +640,7 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
         const auto fields = space->fields(view);
         const auto key = unsaid_key(*space, view, *nodes, {});
         if (key && (!unsaid || *key < *unsaid)) unsaid = key;
+        if (key || !fields.values_say_references) covered.says = false;
         if (key || !fields.values_say_references)
           for (const auto& at : held.heads)
             for (const auto& [author, sequence] : space->fields(space->view_of(at)).clock) lower(author, 0);
@@ -643,6 +649,8 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
         _unsaid[held.id] = *unsaid;
       else
         _unsaid.erase(held.id);
+      covered.says = covered.says && !unsaid;
+      out.spaces.insert_or_assign(held.id, std::move(covered));
     } catch (const contract::MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {
@@ -653,6 +661,9 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
     if (found->elsewhere.contains(author) || !found->spaces_own.contains(author)) sequence = 0;
   // All known now: the heads just read may name a writer no inventory has.
   for (const auto& node : _known_nodes) out.clock[node] = 0;
+  for (auto& [id, covered] : out.spaces)
+    for (const auto& [author, sequence] : covered.commits)
+      if (found->spaces_own.contains(author) && !found->elsewhere.contains(author) && !_known_nodes.contains(author)) covered.own.insert(author);
   if (_known_nodes.size() != known) remember(open());
   return out;
 }
