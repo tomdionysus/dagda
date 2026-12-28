@@ -139,6 +139,19 @@ The node's status names the members that may lack its claims, by id:
 - `dagda.store.claims_elsewhere` and `dagda.store.claims_elsewhere_bound`: how many claims on objects not held here are
   kept, and how many may be.
 
+A claim is made again on a member that may have missed it, and that member judges it: one whose commit is past there,
+and whose object nothing there names, is over, and neither it nor a copy is brought back. A delete can reach a member
+before the heads that would say so. Each member therefore records the deletes it has seen, held there or not, until its
+own listing of what its heads name covers them:
+
+- `dagda.store.delete_records`: the objects with a delete recorded here.
+- `dagda.store.delete_records_past_grace`: those kept for longer than the collection grace. Some that stay mean that a
+  space they were claimed in is not listed on this node: not open here, not declared, or with a value that cannot say
+  what it names.
+- `dagda.store.delete_records_oldest_ms`: when the oldest was recorded, in Unix milliseconds; 0 with none.
+
+The last two are as the collector's last look through all of them found them.
+
 A store that has no such record yet, as every store has at its first open on 0.9.0, marks every member once, since
 nothing says which claims an earlier version lost.
 
