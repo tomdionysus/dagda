@@ -4,6 +4,15 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 28 December: the 547 named cases of the CONTROL refill branch
+
+`f8257c55` of `feature/space-references`, pin `f84d4f5f`, build-host-3, one process at a time, ended 13:15Z. 547 ran, 34 red.
+
+- heads 114 ran, 0 red. node 131 ran, 0 red.
+- new: 93 ran, 15 red, all due. spaces: 67 ran, 11 red, all due (the arrival walk 1, repair's survey of CONTROL 1, the late repeat 5, the two late paths 2, a late or reordered delete with no hold 2).
+- repair: 127 ran, 5 red, all due: `AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (test 18 of the rethink); and, until repair of what nothing names, `AReplacedNodeGetsBackWhatNothingNames`, `ANodeThatJoinsASmallClusterGetsWhatNothingNames`, `OneHolderSendsAReplacedNodeEachControlObject`, `APeerThatRefusesTheControlQuestionStillGetsItsData`.
+- sim: 15 ran, 3 red, **not due**: the refill did not serve a tree space that is not declared. The mend is `dbf9ef13`.
+
 ## 2026-12-28: a fetched CONTROL copy takes no claims: the red tests seen red (`e4941f72` on the unmended `eeac9ce2`, build-host-3, Dannan `f84d4f5f`)
 
 2 ran, 2 failed, each at its own assertions, on a tree compiled first: `StoreControlFetch.AFetchedCopyTakesItsSendersClaims` (the copy's claims are empty where the sender holds two) and `.AReplyThatDoesNotSayItsClaimsIsRefusedByName` (the reply is taken, the copy stored and called held). The mend is `d6d36da0`.
