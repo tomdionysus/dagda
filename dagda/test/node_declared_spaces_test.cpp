@@ -51,6 +51,7 @@
 #include "dagda/test/fixtures/heads_space.h"
 #include "dagda/test/fixtures/store.h"
 #include "dagda/test/fixtures/tree.h"
+#include "dannan/test/fixtures/gate.h"
 #include "dannan/test/fixtures/stepped_time.h"
 
 namespace dagda {
@@ -2375,6 +2376,105 @@ TEST(NodeDeclaredSpaces, ALaterCommitIsStillPaidWhereADeleteCameBeforeItsHead) {
   EXPECT_GE(by_a->second, again.sequence) << "claimed under the number that a delete ended";
   at.a.stop();
   at.b.stop();
+}
+
+// A caller's delete held on its way into a member while the object it names is put again there. Its clock covers
+// every claim the object had, and the member's published inventory names the object nowhere: only what the new put
+// leaves there can keep the copy. `late`, the delete is worked off after its sender stopped waiting; otherwise the
+// sender still waits, and the two messages only changed places.
+struct DeleteAcrossAPut : RepeatPair {
+  std::vector<uint8_t> bytes = test::numbered(110);
+  store::ObjectId id;
+  // Named by the same delete and never put again. A delete removes in the order of the ids, and this one is the
+  // later: once it is gone, what becomes of the other is decided.
+  store::ObjectId marker;
+  std::shared_ptr<dannan::test::Gate> in_flight = std::make_shared<dannan::test::Gate>();
+
+  void cross(bool claimed, bool late) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    auto other = test::numbered(111);
+    if (store::object_id(other) < store::object_id(bytes)) std::swap(bytes, other);
+    id = store::object_id(bytes);
+    marker = store::object_id(other);
+    for (auto* node : {&a, &b}) ASSERT_TRUE(node->data().put(id, bytes) && node->data().put(marker, other));
+    const auto named = put(a, space, "k", {ref_to(id), ref_to(marker)});
+    ASSERT_TRUE(named);
+    ASSERT_TRUE(repeated(space));
+    ASSERT_TRUE(put(a, space, "k", {}));
+    ASSERT_TRUE(repeated(space));
+    ASSERT_TRUE(b_follows(space));
+    ASSERT_NO_FATAL_FAILURE(sweep(b));
+    ASSERT_TRUE(b.data().has(marker)) << "collected already, so the delete is not seen to run";
+
+    b.interpose([held = in_flight](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+                                   const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+      if (type == store::message::remove_objects) held->enter_and_wait();
+      return std::nullopt;
+    });
+    auto sent = std::async(std::launch::async, [&] { return remove_at_b({{named.author, named.sequence}}, late ? 500ms : call_deadline); });
+    // Let go before `sent` is waited for, however this ends.
+    const dannan::test::GateOpener opened(*in_flight);
+    ASSERT_TRUE(in_flight->wait_for_entries(1)) << "the delete never reached the member";
+    if (late) {
+      ASSERT_FALSE(sent.get()) << "answered before it ran";
+    }
+
+    (void)b.data().remove(id);
+    std::shared_ptr<heads::OperationHold> hold;
+    store::WriteOptions options;
+    options.ack_level = store::Durability::durable;
+    if (claimed) {
+      hold = hold_on(a, space);
+      ASSERT_TRUE(hold);
+    }
+    const auto written = claimed ? a.api().objects().write(*hold, bytes, options, call_deadline) : a.api().objects().write(bytes, options, call_deadline);
+    ASSERT_TRUE(written.met);
+    const auto* there = written.on(b.id());
+    ASSERT_TRUE(there && there->state == store::ReplicaState::acknowledged) << "never stored there, so nothing is tested";
+    ASSERT_TRUE(b.data().has(id) && b.data().has(marker));
+
+    in_flight->open();
+    ASSERT_TRUE(test::wait_until([&] { return !b.data().has(marker); })) << "the delete never ran, so nothing is tested";
+    if (!late) {
+      ASSERT_TRUE(sent.get()) << "the sender had stopped waiting, which is the other case";
+    }
+    EXPECT_TRUE(b.data().has(id)) << "a copy answered as stored was removed by a delete sent before it";
+    hold.reset();
+    a.stop();
+    b.stop();
+  }
+
+  // The delete of both objects, sent to `b` alone; whether it answered inside `within`.
+  bool remove_at_b(const contract::RetentionClock& observed, std::chrono::milliseconds within) {
+    const store::message::WritePrincipal writer{{dannan::contract::Principal::Kind::node, dannan::identity::to_string(a.id())}, "test"};
+    for (const auto& record : a.context().nodes().active()) {
+      if (record.id != b.id()) continue;
+      const auto outcome = a.context().routes().call_and_wait(
+          record, store::message::remove_objects, store::message::encode_remove({observed, {id, marker}, writer}), dannan::sched::FrameType::loader, within);
+      return outcome.reply && outcome.reply->type == store::message::remove_objects_reply;
+    }
+    return false;
+  }
+};
+
+// Put under a hold, the copy has a claim that no delete's clock ends.
+TEST(NodeDeclaredSpaces, ALateDeleteDoesNotRemoveACopyPutAgainUnderAHold) {
+  DeleteAcrossAPut at;
+  at.cross(true, true);
+}
+TEST(NodeDeclaredSpaces, ADeleteThatAPutUnderAHoldOvertookDoesNotRemoveItsCopy) {
+  DeleteAcrossAPut at;
+  at.cross(true, false);
+}
+
+// The same with no hold.
+TEST(NodeDeclaredSpaces, ALateDeleteDoesNotRemoveACopyPutAgain) {
+  DeleteAcrossAPut at;
+  at.cross(false, true);
+}
+TEST(NodeDeclaredSpaces, ADeleteThatAPutOvertookDoesNotRemoveItsCopy) {
+  DeleteAcrossAPut at;
+  at.cross(false, false);
 }
 
 // That a claim is over ends the debt of its own number alone. A later commit that names the object
