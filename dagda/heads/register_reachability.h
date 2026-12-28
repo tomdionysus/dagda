@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -23,6 +24,10 @@
 #include "dagda/heads/register_spaces.h"
 #include "dagda/heads/space.h"
 #include "dannan/contract/time_source.h"
+
+namespace dagda::store {
+class LocalStore;
+}  // namespace dagda::store
 
 namespace dagda::heads {
 
@@ -203,6 +208,36 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   std::optional<contract::ControlEpoch> _epoch;
   // generation() when the epoch began.
   uint64_t _epoch_stamp = 0;
+};
+
+/// The CONTROL objects named by the heads of the tree spaces RegisterReachability does not answer for: those open here that
+/// are neither register spaces nor declared. Repair brings what of these the node lacks. The collector never hears of
+/// them, as the values of such a space may name what its codec does not report, and that is not in this list either:
+/// only declaring the space (SpaceSpec::values_say_references) makes the list whole.
+///
+/// It reads what this node holds and asks no peer. A tree node not here is named itself, and what is under it is
+/// named by a later look, once the node has come.
+///
+/// Single owner: the thread that runs repair. What it is given outlives it.
+class DAGDA_EXPORT UndeclaredControl {
+ public:
+  /// Reads the spaces open in `spaces` (null: none) that `registers` does not name, their tree nodes from `control`.
+  UndeclaredControl(const RegisterSpaces& registers, const Spaces* spaces, store::LocalStore& control);
+
+  /// What named() waits on.
+  static constexpr dannan::sched::Waits named_waits = dannan::sched::Waits::state_device | dannan::sched::Waits::locks;
+  /// What every usable head of those spaces names now, never null. The same handle until that changes: heads that have
+  /// not moved are read again only while some part of them could not be. `pause` is called between nodes and may throw.
+  std::shared_ptr<const contract::NamedControl> named(const std::function<void()>& pause);
+
+ private:
+  const RegisterSpaces& _registers;
+  const Spaces* const _spaces;
+  store::LocalStore& _control;
+  // The last answer, the heads it is of, and whether every part of them was read.
+  std::shared_ptr<const contract::NamedControl> _last;
+  Hash256 _heads{};
+  bool _whole = false;
 };
 
 /// Why an inventory of the register spaces `registers` names and of the declared spaces, stamped `generation` by a

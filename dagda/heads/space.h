@@ -616,6 +616,9 @@ struct DAGDA_EXPORT SpaceSpec {
   /// it no head that records it is stood on here: not turned on, founded, taken from a peer or
   /// opened, each refused naming this option. Set it on every node of the space before one of
   /// them turns the flag on: a node without it takes no head from then on.
+  /// Declaring is also what makes repair complete. In a tree space not declared, repair brings the tree nodes and the
+  /// CONTROL objects the codec reports; one a value names and the codec does not report is not found by it, and a
+  /// node that lacks it goes on lacking it until something reads it or its author sends it.
   bool values_say_references = false;
 };
 

@@ -58,7 +58,8 @@ struct DAGDA_EXPORT HeadFields {
   /// batch. A head with values_say_references says all of them here, for the collector knows no
   /// other word of them: one left out is released and collected. Unread on any other head.
   std::vector<ObjectId> named_data{};
-  /// The CONTROL objects the head names beside its tree; see named_data.
+  /// The CONTROL objects the head names beside its tree; see named_data. On a tree space's head without
+  /// values_say_references repair alone reads them, to bring those a node lacks.
   std::vector<ObjectId> named_control{};
 };
 

@@ -8,6 +8,7 @@
 #include "dagda/store/repair.h"
 
 #include <algorithm>
+#include <iterator>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -67,13 +68,14 @@ constexpr int control_list_rest = 9;
 }  // namespace
 
 Repair::Repair(dannan::Context& context, DistributedStore& store, AvailabilityService& availability, contract::ObjectLedger& ledger, RepairOptions options,
-               dannan::status::ActivityClocks* activity, contract::TimeBudget* budget)
+               dannan::status::ActivityClocks* activity, contract::TimeBudget* budget, NamedControlSource named_control)
     : _context(context),
       _activity(activity ? *activity : context.activity()),
       _store(store),
       _availability(availability),
       _ledger(ledger),
       _options(options),
+      _named_control(std::move(named_control)),
       _logger(context.logger("dagda.repair")),
       _time(options.time ? *options.time : context.time().source()),
       _own_budget(own_budget_burst),
@@ -193,23 +195,42 @@ void Repair::list_control(const std::function<void()>& pause) {
   const auto begun = _time.now();
   if (_control_list && begun < _control_list_due) return;
   const auto inventory = _ledger.inventory();
-  if (!inventory) return;
-  const auto view = _ledger.held_view(contract::RetentionClass::control);
   // A store still being seeded cannot say what it lacks.
+  if (const auto seeded = _ledger.held_view(contract::RetentionClass::control); !seeded.identity.complete || !seeded.trie) return;
+  const auto named = _named_control ? _named_control(pause) : nullptr;
+  const bool undeclared = named && named->spaces > 0;
+  // With neither there is nothing to list, unless one listed before has gone.
+  if (!inventory && !undeclared && !_control_list) return;
+  // Taken after the heads were read, so what a commit stored before its head is not listed as missing.
+  const auto view = _ledger.held_view(contract::RetentionClass::control);
   if (!view.identity.complete || !view.trie) return;
-  if (_control_list && inventory == _control_inventory && view.identity == _control_identity) return;
-  auto missing = inventory->not_held(contract::RetentionClass::control, view.trie->parts(), pause);
+  // Looking has its rest too, whatever it finds: heads that cannot be read whole are read again each time.
+  const auto rest = [&] {
+    const auto ended = _time.now();
+    _control_list_due = ended + (ended - begun) * control_list_rest;
+  };
+  if (_control_list && inventory == _control_inventory && named == _control_named && view.identity == _control_identity) return rest();
+  std::vector<ObjectId> missing;
+  if (inventory) missing = inventory->not_held(contract::RetentionClass::control, view.trie->parts(), pause);
+  if (undeclared) {
+    std::copy_if(named->objects.begin(), named->objects.end(), std::back_inserter(missing), [&](const ObjectId& id) { return !view.held(id); });
+    std::sort(missing.begin(), missing.end());
+    missing.erase(std::unique(missing.begin(), missing.end()), missing.end());
+  }
   if (!_control_list || missing != *_control_list) {
     _control_list = std::make_shared<const std::vector<ObjectId>>(std::move(missing));
     _refill_next = 0;
   }
   _control_inventory = inventory;
+  _control_named = named;
   _control_identity = view.identity;
   std::erase_if(_walked_missing, view.held);
-  _control_basis.store(inventory->complete() ? ControlBasis::complete : ControlBasis::incomplete, std::memory_order_relaxed);
+  auto basis = ControlBasis::none;
+  // An undeclared space may name what its codec does not say, so no count beside one is whole.
+  if (inventory || undeclared) basis = inventory && inventory->complete() && !undeclared ? ControlBasis::complete : ControlBasis::incomplete;
+  _control_basis.store(basis, std::memory_order_relaxed);
   count_control();
-  const auto ended = _time.now();
-  _control_list_due = ended + (ended - begun) * control_list_rest;
+  rest();
 }
 
 void Repair::count_control() {

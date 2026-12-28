@@ -62,7 +62,10 @@ Repair's own lines tell work from waiting:
   nobody present can supply are asked for again after a second, doubling to five minutes, and at once
   when a member joins or leaves.
 - `dagda.store.control_missing_basis` says what that count rests on. `complete`: 0 means nothing is
-  missing. `incomplete`: some part of a head could not be read, so there may be more. `none`: nothing
+  missing. `incomplete`: some part of a head could not be read, or a tree space is open here that
+  does not declare that its values say all they reference (`SpaceSpec::values_say_references`), so
+  there may be more. Of such a space the count has the tree nodes and what its codec reports; an
+  object a value names and the codec does not report is not found. `none`: nothing
   has been counted yet.
 - `dagda.heads.<space>.head_offers_deferred` counts the times a member present did not take a new head
   offered to it. It gets the head by its own repair. A figure that keeps rising is a member that is

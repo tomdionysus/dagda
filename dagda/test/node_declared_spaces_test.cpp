@@ -38,6 +38,7 @@
 #include "dagda/heads/messages.h"
 #include "dagda/heads/operation_hold.h"
 #include "dagda/heads/put_numbers.h"
+#include "dagda/heads/register_reachability.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
 #include "dagda/ledger/collector.h"
@@ -45,6 +46,7 @@
 #include "dagda/node.h"
 #include "dagda/store/messages.h"
 #include "dagda/store/remove.h"
+#include "dagda/store/repair.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dagda/test/fixtures/heads_merge.h"
@@ -303,6 +305,110 @@ void a_named_control_object(size_t others) {
 }
 TEST(NodeDeclaredSpaces, AControlObjectNamedInTheLeafStaysWhileNamed) { a_named_control_object(0); }
 TEST(NodeDeclaredSpaces, AControlObjectNamedInAChildRecordStaysWhileNamed) { a_named_control_object(600); }
+
+// What repair lists as missing now. For a node whose repair is on a clock the case steps, so that a list has no rest.
+store::ControlMissing control_missing(ClusterNode& node) {
+  EXPECT_TRUE(test::wait_until([&] {
+    const auto view = node.control().held_view();
+    return view.identity.complete && view.trie;
+  }));
+  node.repair().list_control({});
+  return node.repair().control_missing();
+}
+
+// A node that lacks CONTROL objects a head names says so, whether or not the space has declared its values. Undeclared,
+// the count is never called complete, for a value may name what the codec does not report; and the collector is
+// told nothing of the space, so nothing is freed on what repair read. Declared, the count is complete.
+TEST(NodeDeclaredSpaces, WhatAnUndeclaredHeadNamesIsCountedMissingAndTheCollectorIsToldNothing) {
+  Bed bed;
+  auto options = bed.options();
+  options.repair.time = &bed.steady;
+  auto& a = bed.cluster.add("a", options);
+  a.start();
+  const auto space = open_space(a);
+  const auto valued = control_object(a, 110);
+  const auto beside = control_object(a, 111);
+  ASSERT_TRUE(put(a, space, "k", {ref_to(valued, true)}));
+  ASSERT_TRUE(edit(a, space, [&](test::NeutralEditing& editing) { editing.set_note(test::names_control + store::to_string(beside), "yes"); }));
+  ASSERT_TRUE(a.dagda_node().spaces()->exchange(space)->wait_replicated(call_deadline));
+  EXPECT_EQ(control_missing(a).objects, 0u);
+  ASSERT_TRUE(a.control().remove(valued));
+  ASSERT_TRUE(a.control().remove(beside));
+
+  sweep(a);
+  const auto inventory = a.ledger().inventory();
+  EXPECT_EQ(control_missing(a).objects, 2u);
+  EXPECT_EQ(control_missing(a).basis, store::ControlBasis::incomplete);
+  EXPECT_EQ(a.ledger().inventory(), inventory) << "repair published an inventory";
+  if (inventory) {
+    EXPECT_EQ(inventory->size(RetentionClass::control), 0u) << "the collector was told of a space that has not declared";
+  }
+
+  ASSERT_EQ(control_object(a, 110), valued);
+  ASSERT_EQ(control_object(a, 111), beside);
+  EXPECT_EQ(control_missing(a).objects, 0u);
+  EXPECT_EQ(control_missing(a).basis, store::ControlBasis::incomplete);
+  ASSERT_TRUE(declare(a, space));
+  sweep(a);
+  EXPECT_EQ(control_missing(a).objects, 0u);
+  EXPECT_EQ(control_missing(a).basis, store::ControlBasis::complete);
+  a.stop();
+}
+
+// A tree node that is not here does not hide the rest of the tree: it is named, and so is all that can be read beside
+// it. What is under it is named once it has come, with no commit made meanwhile.
+TEST(NodeDeclaredSpaces, AMissingTreeNodeOfAnUndeclaredHeadHidesOnlyWhatIsUnderIt) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  const auto under = control_object(a, 112);
+  const auto beside = control_object(a, 113);
+  std::vector<test::NeutralRef> refs{ref_to(under, true)};
+  for (size_t n = 0; n < 600; ++n) {
+    test::NeutralRef gap;
+    gap.start = n + 1;
+    gap.gap = true;
+    gap.id = test::fake_object(n);
+    refs.push_back(gap);
+  }
+  ASSERT_TRUE(put(a, space, "k", refs));
+  ASSERT_TRUE(put(a, space, "m", {ref_to(beside, true)}));
+  ASSERT_TRUE(a.dagda_node().spaces()->exchange(space)->wait_replicated(call_deadline));
+
+  auto& node = a.dagda_node();
+  const auto* opened = node.spaces()->find(space);
+  const auto view = opened->current();
+  ASSERT_TRUE(view);
+  const auto root = *opened->fields(*view).root;
+  std::vector<std::pair<store::ObjectId, Bytes>> gone;
+  for (const auto& id : tree_nodes(a, space)) {
+    if (id == root) continue;
+    auto bytes = a.control().get(id);
+    ASSERT_TRUE(bytes);
+    gone.emplace_back(id, std::move(*bytes));
+  }
+  ASSERT_FALSE(gone.empty()) << "the value's list has no node of its own, so nothing is tested";
+  for (const auto& [id, bytes] : gone) ASSERT_TRUE(a.control().remove(id));
+
+  heads::UndeclaredControl undeclared(node.register_spaces(), node.spaces(), a.control());
+  const auto names = [](const contract::NamedControl& named, const store::ObjectId& id) {
+    return std::binary_search(named.objects.begin(), named.objects.end(), id);
+  };
+  const auto part = undeclared.named({});
+  EXPECT_EQ(part->spaces, 1u);
+  EXPECT_TRUE(names(*part, root));
+  EXPECT_TRUE(names(*part, beside)) << "hidden by a node missing elsewhere in the tree";
+  EXPECT_TRUE(std::any_of(gone.begin(), gone.end(), [&](const auto& node_gone) { return names(*part, node_gone.first); })) << "the missing node is not named";
+  EXPECT_FALSE(names(*part, under)) << "read with its node gone, so nothing is tested";
+
+  for (const auto& [id, bytes] : gone) ASSERT_TRUE(a.control().put(id, bytes));
+  const auto whole = undeclared.named({});
+  EXPECT_TRUE(names(*whole, under)) << "not looked at again once its node came";
+  for (const auto& [id, bytes] : gone) EXPECT_TRUE(names(*whole, id));
+  EXPECT_EQ(undeclared.named({}), whole) << "the same heads, read whole, are answered with the same handle";
+  a.stop();
+}
 
 // A head may name objects beside its tree, of either kind. They live as what a value names does: kept
 // while the head names them, gone once it does not.

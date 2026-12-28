@@ -320,6 +320,8 @@ Added:
   at a time and on its own credit. What no member present can send is asked for again after a second, then less and
   less often up to every five minutes, and at once when the membership changes. `dagda.store.control_missing` counts
   what is lacking, and `dagda.store.control_missing_basis` says whether that count rests on every head.
+  In a tree space that does not declare its values (`SpaceSpec::values_say_references`) it brings the tree nodes and
+  what the codec reports, and the basis stays `incomplete`: what a value names unreported is not found.
   `docs/guide/background-work.md`.
 - **`dagda.heads.<space>.head_offers_deferred`** counts the times a member present did not take a new head. The log line
   that said so at debug is now a warning.

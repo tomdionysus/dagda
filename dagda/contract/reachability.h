@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -50,6 +51,15 @@ struct DAGDA_EXPORT Reachability {
   // writes it has observed.
   Hash256 head{};
   RetentionClock clock;
+};
+
+/// What the heads of the spaces no provider answers for name of CONTROL, as far as they can be read here. It is for
+/// repair alone: no collector may free on it, for such a space may name what it does not say.
+struct DAGDA_EXPORT NamedControl {
+  /// The objects, in id order, each once.
+  std::vector<ObjectId> objects;
+  /// How many such spaces are open here with a head to read. While there is one, no list of what this node lacks is whole.
+  size_t spaces = 0;
 };
 
 // The owner's CONTROL publication epoch. An owner that writes CONTROL objects

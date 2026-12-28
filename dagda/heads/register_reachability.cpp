@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "dagda/contract/stopping.h"
+#include "dagda/heads/control_node_store.h"
 #include "dagda/heads/exchange.h"
 #include "dagda/heads/replica.h"
 #include "dagda/heads/space.h"
@@ -159,6 +160,37 @@ uint64_t stamp(const RegisterSpaces& registers, const Spaces* spaces) {
     stamp_space(hash, id, space->current_generation(), space->current_revision(), kept.heads, kept.held);
   }
   return any ? as_generation(hash.finish()) : 0;
+}
+
+// Adds the nodes under `root` and the CONTROL objects their values name to `out`, passing over the nodes in `seen`.
+// A node that cannot be read is added and does not stop the rest. Whether every node was read.
+bool collect_readable(const TreeShape& tree, const ObjectId& root, const TreeNodeStore& nodes, const std::function<void()>& pause, std::set<ObjectId>& seen,
+                      std::vector<ObjectId>& out) {
+  bool whole = true;
+  std::vector<ObjectId> left{root};
+  while (!left.empty()) {
+    if (pause) pause();
+    const auto id = left.back();
+    left.pop_back();
+    if (!seen.insert(id).second) continue;
+    out.push_back(id);
+    try {
+      const auto bytes = nodes.get(id);
+      if (!bytes) {
+        whole = false;
+        continue;
+      }
+      for (const auto& child : tree.node_children(*bytes)) {
+        if (child.data) continue;
+        (child.named ? out : left).push_back(child.id);
+      }
+    } catch (const contract::MaintenanceStopping&) {
+      throw;
+    } catch (const std::exception&) {
+      whole = false;
+    }
+  }
+  return whole;
 }
 
 }  // namespace
@@ -644,5 +676,69 @@ bool RegisterReachability::within_control_epoch(uint64_t sequence, const std::fu
 }
 
 void RegisterReachability::collect_garbage(const contract::GarbageCollection&) {}
+
+UndeclaredControl::UndeclaredControl(const RegisterSpaces& registers, const Spaces* spaces, store::LocalStore& control)
+    : _registers(registers), _spaces(spaces), _control(control), _last(std::make_shared<const contract::NamedControl>()) {}
+
+std::shared_ptr<const contract::NamedControl> UndeclaredControl::named(const std::function<void()>& pause) {
+  std::vector<std::pair<SpaceId, const Space*>> open;
+  if (_spaces)
+    for (const auto* exchange : _spaces->exchanges()) {
+      const auto id = exchange->space_id();
+      if (_registers.find(id)) continue;
+      const auto* space = _spaces->find(id);
+      if (space && space->spec().tree && !declared(*space)) open.emplace_back(id, space);
+    }
+  // Which heads are usable, taken before they are read: one that comes meanwhile is read at the next look.
+  Sha256Hasher hash;
+  std::vector<std::vector<HeadIdentity>> identities;
+  for (const auto& [id, space] : open) {
+    hash.update(id.bytes);
+    identities.push_back(space->usable_head_identities());
+    hash_u64(hash, identities.back().size());
+    for (const auto& head : identities.back()) hash.update(head.hash.bytes);
+  }
+  const Hash256 heads = hash.finish();
+  if (_whole && heads == _heads) return _last;
+
+  const LocalTreeNodeStore nodes(_control);
+  contract::NamedControl out;
+  bool whole = true;
+  // The same heads name what they named, whatever has since gone from here.
+  if (heads == _heads) out.objects = _last->objects;
+  for (size_t at = 0; at < open.size(); ++at) {
+    const auto& space = *open[at].second;
+    // Genesis names nothing, unless it stands for heads this replica has lost.
+    bool names = space.replica().recovery_required();
+    std::set<ObjectId> seen;
+    std::set<Hash256> read;
+    try {
+      for (const auto& head : space.usable_heads()) {
+        read.insert(head.hash);
+        if (head.generation < 2) continue;
+        names = true;
+        const auto fields = space.fields(viewed(space, head));
+        out.objects.insert(out.objects.end(), fields.named_control.begin(), fields.named_control.end());
+        if (fields.root) whole = collect_readable(*space.spec().tree, *fields.root, nodes, pause, seen, out.objects) && whole;
+      }
+    } catch (const contract::MaintenanceStopping&) {
+      throw;
+    } catch (const std::exception&) {
+      names = true;
+      whole = false;
+    }
+    if (std::any_of(identities[at].begin(), identities[at].end(), [&](const HeadIdentity& head) { return !read.contains(head.hash); })) {
+      names = true;
+      whole = false;
+    }
+    if (names) ++out.spaces;
+  }
+  std::sort(out.objects.begin(), out.objects.end());
+  out.objects.erase(std::unique(out.objects.begin(), out.objects.end()), out.objects.end());
+  if (out.objects != _last->objects || out.spaces != _last->spaces) _last = std::make_shared<const contract::NamedControl>(std::move(out));
+  _heads = heads;
+  _whole = whole;
+  return _last;
+}
 
 }  // namespace dagda::heads

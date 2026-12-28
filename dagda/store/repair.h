@@ -258,11 +258,14 @@ struct DAGDA_EXPORT RepairGates {
 /// Single owner: one thread calls pass() and the steps. gates() and control_missing() are thread-safe.
 class DAGDA_EXPORT Repair {
  public:
+  /// Answers what the heads name of CONTROL beside the inventory, given what to call between two reads.
+  using NamedControlSource = std::function<std::shared_ptr<const contract::NamedControl>(const std::function<void()>& pause)>;
   /// `activity`: the clocks the store notes object work on. None: the node's. `budget`: the time
   /// repair's turns are paid from, shared with the owner's other stages on the same thread and clock.
-  /// None: repair's own.
+  /// None: repair's own. `named_control`: what the heads name of CONTROL that the inventory does not answer for, the same
+  /// handle while it is unchanged; list_control() calls it with its `pause`, and it asks no peer. None: nothing beside the inventory.
   Repair(dannan::Context& context, DistributedStore& store, AvailabilityService& availability, contract::ObjectLedger& ledger, RepairOptions options = {},
-         dannan::status::ActivityClocks* activity = nullptr, contract::TimeBudget* budget = nullptr);
+         dannan::status::ActivityClocks* activity = nullptr, contract::TimeBudget* budget = nullptr, NamedControlSource named_control = {});
   /// Waits for nothing: an owner that wants what is in flight calls drain() first.
   ~Repair();
   /// Not copied.
@@ -348,9 +351,9 @@ class DAGDA_EXPORT Repair {
 
   /// What list_control() waits on.
   static constexpr dannan::sched::Waits list_control_waits = dannan::sched::Waits::state_device | dannan::sched::Waits::locks;
-  /// Lists the CONTROL objects the inventory names and this node lacks, again only when the inventory
-  /// or what is held here has changed, and at most a tenth of the time. Neither before the first
-  /// inventory nor while the store cannot yet say what it holds. Asks no peer, so it is made whatever
+  /// Lists the CONTROL objects the inventory and the undeclared spaces' heads name and this node lacks, again only
+  /// when what they name or what is held here has changed, and at most a tenth of the time. Neither before there is
+  /// one of the two nor while the store cannot yet say what it holds. Asks no peer, so it is made whatever
   /// the gate says, and the count is right on a node that is cut off, busy or quiet. `pause` is called between pages.
   void list_control(const std::function<void()>& pause = {});
 
@@ -444,6 +447,7 @@ class DAGDA_EXPORT Repair {
   AvailabilityService& _availability;
   contract::ObjectLedger& _ledger;
   const RepairOptions _options;
+  const NamedControlSource _named_control;
   const dannan::status::ScopedLogger _logger;
   const dannan::contract::TimeSource& _time;
   // Earns the budget's time to `now`.
@@ -480,10 +484,11 @@ class DAGDA_EXPORT Repair {
   // The lists it went quiet on, held so another made at a freed one's
   // address is never taken for it.
   std::shared_ptr<const void> _quiescent_lists[4];
-  // The CONTROL objects the inventory names and this node lacks, in id order, with what they were
+  // The CONTROL objects the inventory and `_named_control` name and this node lacks, in id order, with what they were
   // listed from; a list that comes out the same keeps its handle.
   std::shared_ptr<const std::vector<ObjectId>> _control_list;
   contract::ObjectLedger::InventoryHandle _control_inventory;
+  std::shared_ptr<const contract::NamedControl> _control_named;
   contract::HeldIdentity _control_identity;
   dannan::contract::TimePoint _control_list_due{};
   // The claimed CONTROL objects the walk did not bring back: in the round it is on, and in the last whole one.

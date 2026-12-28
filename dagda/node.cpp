@@ -658,9 +658,11 @@ void Node::open() {
   if (!repair.time) repair.time = _options.maintenance.time;
   if (!repair.trace) repair.trace = _options.maintenance.trace;
   repair.share = _options.share;
+  _undeclared_control = std::make_unique<heads::UndeclaredControl>(_register_spaces, _spaces.get(), *_control);
   // One budget only on one clock: a repair given its own keeps its own.
   _repair = std::make_unique<store::Repair>(_context, *_store, *_availability, *_ledger, repair, _activity.get(),
-                                            repair.time == _options.maintenance.time ? &_background : nullptr);
+                                            repair.time == _options.maintenance.time ? &_background : nullptr,
+                                            [this](const std::function<void()>& pause) { return _undeclared_control->named(pause); });
 
   step("open storage-server");
   auto server = _options.server;
