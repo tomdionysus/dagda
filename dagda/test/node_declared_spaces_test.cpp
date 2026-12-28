@@ -2558,6 +2558,16 @@ struct RepeatPair {
     ASSERT_TRUE(b_follows(space));
     ASSERT_TRUE(b.data().has(id) && b.claims().retained(RetentionClass::data, id)) << "never claimed there, so nothing is tested";
   }
+  // The first pass of the owed lanes walks every member it founds the record with, naming every claim. Until then
+  // nobody is on record as behind, so that alone does not say the walk is over.
+  bool founding_walk_ended() {
+    return test::wait_until(
+        [&] {
+          const auto lines = a.log().lines();
+          return std::any_of(lines.begin(), lines.end(), [](const auto& line) { return line.find("every claim made here is made on") != std::string::npos; });
+        },
+        60s);
+  }
   bool repeated(const heads::SpaceId& id) { return a.dagda_node().spaces()->exchange(id)->wait_replicated(call_deadline); }
   // Repair finds a member short over as many passes as its survey takes.
   bool repairs_until(const std::function<bool()>& done) {
@@ -2736,6 +2746,7 @@ struct MemberPastTheClaim : RepeatPair {
     id = data_object(a, n);
     ASSERT_EQ(data_object(b, n), id);
     ASSERT_NO_FATAL_FAILURE(claim_on_b(id));
+    ASSERT_TRUE(founding_walk_ended());
     ASSERT_TRUE(nobody_behind());
     keep_heads_from(a, b, {}, [held = held_back, count = brought, what = id](const dannan::net::Message& message) {
       if (!brings(message, what)) return false;
@@ -2866,15 +2877,21 @@ TEST(NodeDeclaredSpaces, TheClaimsMadeWithAPlacedCopyAreNotSentAgain) {
   ASSERT_TRUE(at.repeated(at.space));
   ASSERT_TRUE(at.b_follows(at.space));
   const auto nobody_behind = [&] { return test::wait_until([&] { return at.a.store().claims_owed().behind.empty(); }); };
+  ASSERT_TRUE(at.founding_walk_ended());
   ASSERT_TRUE(nobody_behind());
   ASSERT_TRUE(at.b.data().remove(id));
   const auto copies = at.b.calls_of(store::message::repeat_object);
-  const auto claims = [&] { return at.b.calls_of(store::message::repeat_claims) + at.b.calls_of(store::message::retain_objects); };
-  const auto before = claims();
+  // Only a claim on this object: repair sends CONTROL copies by the same message.
+  const auto again = std::make_shared<std::atomic<int>>(0);
+  at.b.interpose([again, id](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+                             const dannan::net::Message& message) -> std::optional<dannan::net::Handled> {
+    if (type != store::message::repeat_object && brings(message, id)) ++*again;
+    return std::nullopt;
+  });
   ASSERT_TRUE(at.repairs_until([&] { return at.b.data().has(id); })) << "repair sent the member nothing, so nothing is tested";
   ASSERT_TRUE(nobody_behind()) << "the claim of the placed copy was never settled";
   EXPECT_EQ(at.b.calls_of(store::message::repeat_object), copies + 1);
-  EXPECT_EQ(claims(), before) << "claims the copy brought were sent a second time";
+  EXPECT_EQ(again->load(), 0) << "claims the copy brought were sent a second time";
   EXPECT_TRUE(at.b.claims().claims(RetentionClass::data, id).adds.contains(named.author));
   at.a.stop();
   at.b.stop();
