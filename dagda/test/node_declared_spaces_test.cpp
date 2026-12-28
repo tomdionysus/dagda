@@ -666,6 +666,11 @@ heads::HeadIdentity head_now(ClusterNode& node, const heads::SpaceId& space) {
   return view ? heads::HeadIdentity{view->generation, view->hash} : heads::HeadIdentity{};
 }
 
+// The head `node` has accepted, whether or not anything has read the space there since.
+heads::HeadIdentity accepted_head(ClusterNode& node, const heads::SpaceId& space) {
+  return node.dagda_node().spaces()->find(space)->replica().committed_identity();
+}
+
 // The change that has `key` name `refs`, committed with `hold` as the caller hands it over.
 bool commit_under(ClusterNode& node, const heads::SpaceId& space, const std::string& key, std::vector<test::NeutralRef> refs,
                   std::shared_ptr<const heads::OperationHold> hold) {
@@ -1343,7 +1348,7 @@ TEST(NodeClosedPuts, AHeadDeliveredLaterBringsWhatItCloses) {
   const auto claim = hold->claim();
   ASSERT_TRUE(commit_under(a, space, "k", {}, std::move(hold)));
   const auto head = head_now(a, space);
-  EXPECT_TRUE(test::wait_until([&] { return head_now(b, space) == head && closed_puts(b, space).contains(claim.author); }));
+  EXPECT_TRUE(test::wait_until([&] { return accepted_head(b, space) == head && closed_puts(b, space).contains(claim.author); }));
   EXPECT_EQ(closed_puts(b, space), (heads::HeadClock{{claim.author, claim.number}}));
   b.stop();
   a.stop();
@@ -1381,7 +1386,8 @@ TEST(NodeClosedPuts, OneHeadIsEnoughAndAHeadSetAsideHoldsAllBack) {
   ASSERT_NO_FATAL_FAILURE(pair.accept_at_b(sibling));
   ASSERT_EQ(opened->usable_heads().size(), 2u) << "one head, so nothing is tested";
   EXPECT_EQ(pair.closed_at(pair.b, wanted), wanted);
-  ASSERT_TRUE(opened->replica().set_aside(sibling.hash, pair.bed.wall.unix_ms()));
+  ASSERT_TRUE(opened->set_aside(sibling, "for the test"));
+  ASSERT_EQ(opened->usable_heads().size(), 1u) << "no head is set aside, so nothing is tested";
   EXPECT_TRUE(pair.closed_at(pair.b, wanted).empty()) << "said closed beside a head nobody here can read";
   pair.b.stop();
   pair.a.stop();
@@ -1605,7 +1611,7 @@ TEST(NodeSpaceFacts, FactsOfALaterHeadAreNotTakenForAnEarlierOne) {
   spec.values_say_references = true;
   const auto opened = a.api().heads().open(std::move(spec), call_deadline);
   ASSERT_TRUE(opened.opened) << opened.why;
-  ASSERT_EQ(head_now(a, space), before) << "not the earlier head, so nothing is tested";
+  ASSERT_EQ(accepted_head(a, space), before) << "not the earlier head, so nothing is tested";
   const auto known = a.dagda_node().spaces()->find(space)->replica().closed_facts(before.hash);
   EXPECT_TRUE(!known || !known->contains(claim.author) || known->at(claim.author) < claim.number) << "a later head's facts were taken for this one's";
   a.stop();
@@ -1901,13 +1907,23 @@ TEST(NodeDeclaredSpaces, SoonerOnlyAClaimTheHeadsCoverUnderTheSpacesAuthorIsSett
   at.a.stop();
 }
 
-// Forced test 11c: two heads stand, and one has not covered the claim.
+// Forced test 11c: two heads stand, and one has not covered the claim. A space with several heads ends no commit's
+// claim, so what both heads replaced stays as well. What goes while the two stand is only an object whose claim ended
+// while a single head stood, before there was a second.
 TEST(NodeDeclaredSpaces, SoonerAHeadThatHasNotCoveredTheClaimKeepsIt) {
   SoonerAlone at;
   ASSERT_NO_FATAL_FAILURE(at.open());
+  auto* opened = at.a.dagda_node().spaces()->find(at.space);
+  auto* exchange = at.a.dagda_node().spaces()->exchange(at.space);
+  const auto claimed = [&](const store::ObjectId& id) { return !at.a.claims().claims(RetentionClass::control, id).adds.empty(); };
+  const auto before_the_second = at.replaced("j", 94);
+  ASSERT_TRUE(exchange->wait_replicated(call_deadline));
+  ASSERT_EQ(opened->usable_heads().size(), 1u);
+  ASSERT_NO_FATAL_FAILURE(sweep(at.a));
+  ASSERT_FALSE(claimed(before_the_second)) << "its claim did not end under the single head";
+  ASSERT_TRUE(at.a.control().has(before_the_second)) << "gone before the second head, so the passes are not tested";
   const auto by_both = at.replaced("k", 92);
   const auto by_one = control_object(at.a, 93);
-  auto* opened = at.a.dagda_node().spaces()->find(at.space);
   const auto shared = opened->replica().committed();
   const auto covered = opened->fields(*opened->current()).clock.at(at.author);
   at.a.claims().retain(RetentionClass::control, by_one, {at.author, covered + 1});
@@ -1917,9 +1933,14 @@ TEST(NodeDeclaredSpaces, SoonerAHeadThatHasNotCoveredTheClaimKeepsIt) {
   const auto sibling = test::record_of(shared.generation + 1, shared.hash, head);
   ASSERT_TRUE(opened->replica().store_commit(sibling));
   ASSERT_TRUE(opened->accept(heads::Acceptance{sibling.generation, sibling.hash, 1, {at.a.id()}}));
+  ASSERT_TRUE(exchange->wait_replicated(call_deadline));
   ASSERT_EQ(opened->usable_heads().size(), 2u) << "one head, so nothing is tested";
+  ASSERT_TRUE(claimed(by_both) && claimed(by_one)) << "a claim ended before the second head, so nothing is tested";
   ASSERT_NO_FATAL_FAILURE(at.pass());
-  EXPECT_FALSE(at.a.control().has(by_both)) << "nothing was collected, so nothing is tested";
+  ASSERT_EQ(opened->usable_heads().size(), 2u) << "the heads were merged, so nothing is tested";
+  EXPECT_FALSE(at.a.control().has(before_the_second)) << "nothing was collected, so nothing is tested";
+  EXPECT_TRUE(claimed(by_both) && claimed(by_one)) << "a claim ended while two heads stood";
+  EXPECT_TRUE(at.a.control().has(by_both)) << "gone while two heads stood";
   EXPECT_TRUE(at.a.control().has(by_one)) << "gone under a head that has not covered its claim";
   at.a.stop();
 }
