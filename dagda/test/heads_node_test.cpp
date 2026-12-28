@@ -452,7 +452,7 @@ TEST(NodeHeads, ACommitIsPublishedOnlyOnceItsObjectsAreClaimed) {
   } catch (const heads::HeadsNotReady& error) {
     refusal = error.what();
   }
-  EXPECT_EQ(refusal, "DATA object is held by no node present before metadata publication");
+  EXPECT_EQ(refusal, "DATA object is held by no node present before metadata publication: " + store::to_string(phantom));
   EXPECT_EQ(space.replica().committed().hash, head.hash);
   EXPECT_FALSE(neutral_tree().lookup(*head_of(*space.current()).root, "phantom", *reader));
   EXPECT_EQ(claims.claim_objects(contract::RetentionClass::data), 1U);
@@ -489,7 +489,7 @@ TEST(NodeHeads, ACommitNamingTheOnlyCopyMarkedForDeletionIsRefused) {
     }
     ASSERT_TRUE(a.data().remove(id));
   }
-  EXPECT_EQ(refusal, "DATA object is held by no node present before metadata publication");
+  EXPECT_EQ(refusal, "DATA object is held by no node present before metadata publication: " + store::to_string(id));
   EXPECT_EQ(space.replica().committed().hash, head.hash);
   EXPECT_FALSE(a.claims().retained(contract::RetentionClass::data, id));
 
