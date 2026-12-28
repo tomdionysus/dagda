@@ -1311,10 +1311,10 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   // A copy pushed to a peer carries this node's claims on the object, made there once it lands: a node
   // that never claimed an object never frees its copy. Marks `peer` behind, durably, before the bytes go,
   // when the object is claimed here; the ticket, or zero, goes to note_placed() with the answer.
-  uint64_t owe_placed(const dannan::identity::NodeId& peer, const ObjectId& id);
+  uint64_t owe_placed(const dannan::identity::NodeId& peer, contract::RetentionClass object_class, const ObjectId& id);
   // Leaves the answer to the owed thread, which reads the ledger. Called on the executor.
-  void note_placed(const dannan::identity::NodeId& peer, const ObjectId& id, uint64_t ticket, const dannan::net::CallOutcome& outcome)
-      DANNAN_EXCLUDES(_owed_mutex);
+  void note_placed(const dannan::identity::NodeId& peer, contract::RetentionClass object_class, const ObjectId& id, uint64_t ticket,
+                   const dannan::net::CallOutcome& outcome) DANNAN_EXCLUDES(_owed_mutex);
   // Makes the claims of the copies that landed since the last call. The owed thread's.
   void claim_placed(const std::stop_token& stop) DANNAN_EXCLUDES(_owed_mutex);
   // A copy fetched from a peer carries that peer's claims on the object, made here before the copy is
@@ -1439,6 +1439,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   struct PlacedCopy {
     enum class Answer : uint8_t { landed, refused, none };
     dannan::identity::NodeId peer;
+    contract::RetentionClass object_class = contract::RetentionClass::data;
     ObjectId id;
     /// What owe_placed() gave: zero for an object not claimed when it was sent.
     uint64_t ticket = 0;
