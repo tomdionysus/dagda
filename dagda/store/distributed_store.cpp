@@ -3338,7 +3338,7 @@ void DistributedStore::claim_placed_on(const std::stop_token& stop, const NodeId
       try {
         if (unmarked) late = _claim_debts->owe({peer});
         made = made && !stopping(stop);
-        if (made && !ids.empty()) made = claim_step(*target, object_class, ids, by_dot);
+        if (made && !ids.empty()) made = claim_step(*target, object_class, by_dot);
       } catch (const std::exception& error) {
         _logger.warn("claims owed: copies placed on peer=" + dannan::identity::to_string(peer) + ": " + error.what());
         made = false;
@@ -3470,29 +3470,58 @@ DistributedStore::ClaimsOwed DistributedStore::claims_owed() const {
   return out;
 }
 
-bool DistributedStore::claim_step(const NodeRecord& target, contract::RetentionClass object_class, const std::vector<ObjectId>& ids, ClaimsByDot& by_dot) {
+bool DistributedStore::claim_step(const NodeRecord& target, contract::RetentionClass object_class, const ClaimsByDot& by_dot) {
   const auto ends = _time.now() + claim_bound();
   const std::function<std::chrono::milliseconds()> remaining = [&] {
     return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(ends - _time.now()));
   };
-  const auto held = held_on(target, object_class, ids, remaining);
-  if (!held) return false;
-  const std::set<ObjectId> there(held->begin(), held->end());
-  const auto writer = writer_of({}, {});
-  std::vector<Request> requests;
-  for (auto& [dot, claimed] : by_dot) {
-    std::erase_if(claimed, [&](const ObjectId& id) { return !there.contains(id); });
-    if (!claimed.empty())
-      requests.push_back({target, message::retain_objects, message::encode_retain({object_class, dot, claimed, writer}), FrameType::loader});
-  }
-  const auto outcomes =
-      call_all(_context.routes(), _executor, std::move(requests), _options.retention_check_concurrency, _options.control_call, {}, &_calls, remaining);
-  for (const auto& outcome : outcomes)
-    if (!outcome.reply || outcome.reply->type != dannan::net::message::ok) {
-      _logger.debug("claims owed: walk peer=" + target.host + " error=" + outcome_text(outcome));
-      return false;
+  // The member says itself what it holds, so nothing is asked first. A claim on what it lacks is not owed it:
+  // the claim comes with the copy, whoever brings that.
+  std::vector<message::RepeatedClaim> claims;
+  size_t count = 0;
+  const auto send = [&] {
+    const auto answers = repeat_on(target, object_class, std::exchange(claims, {}), remaining);
+    count = 0;
+    return answers && std::none_of(answers->begin(), answers->end(), [](message::Repeated answer) { return answer == message::Repeated::unchecked; });
+  };
+  bool made = true;
+  for (const auto& [dot, claimed] : by_dot)
+    for (size_t at = 0; at < claimed.size();) {
+      const auto part = std::min(claimed.size() - at, message::max_repeat_batch - count);
+      const auto from = claimed.begin() + static_cast<std::ptrdiff_t>(at);
+      claims.push_back({std::nullopt, dot, {from, from + static_cast<std::ptrdiff_t>(part)}});
+      at += part;
+      count += part;
+      if (count == message::max_repeat_batch) made = send() && made;
     }
-  return true;
+  if (!claims.empty()) made = send() && made;
+  return made;
+}
+
+std::optional<std::vector<message::Repeated>> DistributedStore::repeat_on(const NodeRecord& target, contract::RetentionClass object_class,
+                                                                          std::vector<message::RepeatedClaim> claims,
+                                                                          const std::function<std::chrono::milliseconds()>& remaining,
+                                                                          const ObjectData* object) {
+  size_t expected = 0;
+  for (const auto& claim : claims) expected += claim.ids.size();
+  const bool data = object && object_class == contract::RetentionClass::data;
+  const auto bound = std::min(object ? _options.object_transfer_call : _options.control_call, remaining());
+  if (bound.count() <= 0) return std::nullopt;
+  message::RepeatRequest request{object_class, bound, std::move(claims), std::nullopt, writer_of({}, {}), std::nullopt};
+  if (object) request.data = (*object)->bytes;
+  if (data) request.classes = (*object)->classes;
+  const auto outcome = call_and_wait(target, data ? message::repeat_object : message::repeat_claims, message::encode_repeat(request),
+                                     data ? FrameType::speculative : FrameType::control, bound);
+  if (!outcome.reply || outcome.reply->type != message::repeat_reply) {
+    _logger.debug("claims owed: repeat peer=" + target.host + " claims=" + std::to_string(expected) + " error=" + outcome_text(outcome));
+    return std::nullopt;
+  }
+  try {
+    return message::decode_repeated(outcome.reply->payload, expected);
+  } catch (const std::exception& error) {
+    _logger.debug("claims owed: repeat peer=" + target.host + " error=" + error.what());
+    return std::nullopt;
+  }
 }
 
 bool DistributedStore::record_claims(const ClaimsByDot& by_dot) {
@@ -3598,7 +3627,7 @@ bool DistributedStore::walk_step(const NodeRecord& target, ledger::WalkCursor& c
     }
   }
   if (!ids.empty()) {
-    if (!claim_step(target, object_class, ids, by_dot)) return false;
+    if (!claim_step(target, object_class, by_dot)) return false;
     cursor.after = ids.back();
   }
   if (!ended) return true;

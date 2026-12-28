@@ -1369,8 +1369,15 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   // The claims of one step, and how many dots it may have: each is a message and a journal frame on the peer.
   using ClaimsByDot = std::map<contract::RetentionDot, std::vector<ObjectId>>;
   static constexpr size_t most_dots_a_step = 64;
-  // Makes on `target` the claims of `by_dot` on those of `ids` it holds. False when any was not made.
-  bool claim_step(const dannan::membership::NodeRecord& target, contract::RetentionClass object_class, const std::vector<ObjectId>& ids, ClaimsByDot& by_dot);
+  // Makes again on `target` the claims of `by_dot`, on what it holds. False when any is still owed: the member
+  // did not answer, or could not yet tell whether the claim is over.
+  bool claim_step(const dannan::membership::NodeRecord& target, contract::RetentionClass object_class, const ClaimsByDot& by_dot);
+  // One message of claims made again on `target`, at most max_repeat_batch ids, with the bytes of the one object
+  // they name when `object` is given. The member's answer for each id of each claim in order, or nothing when it
+  // gave none within `remaining`.
+  std::optional<std::vector<message::Repeated>> repeat_on(const dannan::membership::NodeRecord& target, contract::RetentionClass object_class,
+                                                          std::vector<message::RepeatedClaim> claims,
+                                                          const std::function<std::chrono::milliseconds()>& remaining, const ObjectData* object = nullptr);
 
   // A copy pushed to a peer carries this node's claims on the object, made there once it lands: a node
   // that never claimed an object never frees its copy. Marks `peer` behind, durably, before the bytes go,
