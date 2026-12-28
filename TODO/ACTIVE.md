@@ -12,7 +12,7 @@ Running: build-host-3, one core, claim `noclaim` to 19:10Z: `noclaim.sh` leaves 
 
 Next, in order:
 1. Read that break.
-2. The survey's cost at 10,000, 100,000 and 1,000,000 claimed, on a Pi. An older run stands in `2026-12-11-repair-unnamed.md` ("Measured", from `survey-cost` 9b737bb3 on the old branch, no network, CONTROL not apart). Owed: the same on this code, CONTROL apart, and the memory of the lists a lane keeps (`earlier` and `overdue`).
+2. The survey's cost at 10,000, 100,000 and 1,000,000 claimed, on a Pi. An older run stands in `2026-12-11-repair-unnamed.md` ("Measured", from `survey-cost` 9b737bb3 on the old branch, no network, CONTROL not apart). Owed: the same on this code, CONTROL apart, and the memory of the lists a lane keeps (`earlier` and `overdue`). The case is written: `BenchSurvey.DISABLED_EverythingHeld` (`dagda/test/bench_survey_test.cpp`, `DAGDA_SURVEY_OBJECTS=<n>`; the node's own survey over a connection, then what `unnamed()` costs for each object listed, with claims made beside it). Committed on `feature/space-references`, not yet compiled or pushed. Run it once at each size when the break's tree is whole again, and put the table under "Measured" beside the old one.
 3. **The whole suite once on this item's final commit, every simulator case included** (the coordinator, 28 December). Compile it as its own claimed step first. Due red: the 11 named in `COMPLETED.md` and what else is red by design in the tree.
 4. Report 1 to 3 together to the coordinator. That closes the item.
 5. (d) one owed lane for each peer; then (e) the collection rule. Both below.
