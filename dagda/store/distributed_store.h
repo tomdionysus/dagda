@@ -387,6 +387,20 @@ struct DAGDA_EXPORT ControlOffer {
   std::string why{};
 };
 
+/// What push_control_to() did with one batch for one peer.
+struct DAGDA_EXPORT ControlPush {
+  /// The peer said which of the objects it lacks. When it did not, nothing was sent.
+  bool answered = false;
+  /// Objects the peer took.
+  size_t objects_sent = 0;
+  /// Bytes sent, those of objects it did not take among them.
+  uint64_t bytes = 0;
+  /// Objects sent that it did not take, or did not say it took.
+  std::vector<ObjectId> refused;
+  /// Objects it lacks that the byte budget had no room for.
+  std::vector<ObjectId> left;
+};
+
 /// Macha's figures (config.hpp:602-640), with its defaults, and Dagda's.
 struct DAGDA_EXPORT DistributedStoreOptions {
   /// The domain the store's objects belong to: its name is the prefix a
@@ -1084,6 +1098,10 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// The same for repair: the present peers asked in turn, the whole of it ended by `deadline`, so one
   /// copy crosses the link. The result says the bytes that came. On the caller's thread, which waits.
   ControlLocal ensure_control_local_in_turn(const ObjectId& id, std::chrono::milliseconds deadline);
+  /// For repair: asks `target` which of `ids` it lacks and sends it those held here, up to `budget`
+  /// bytes but one at least. A peer that does not answer the question is sent nothing. A copy it takes
+  /// is owed its claims there. The whole of it ends by `deadline`. On the caller's thread, which waits.
+  ControlPush push_control_to(const dannan::membership::NodeRecord& target, std::span<const ObjectId> ids, uint64_t budget, std::chrono::milliseconds deadline);
   /// Made local by `deadline` (contract version 9): every present peer asked at once, the
   /// first copy that checks kept, the work ended by the deadline. The result names the peers
   /// asked and those given up on.

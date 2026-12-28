@@ -4521,6 +4521,64 @@ bool DistributedStore::offer_control_on(const NodeRecord& target, const std::vec
   return ok;
 }
 
+ControlPush DistributedStore::push_control_to(const NodeRecord& target, std::span<const ObjectId> ids, uint64_t budget, std::chrono::milliseconds deadline) {
+  ControlPush out;
+  const auto ends = _time.now() + deadline;
+  const std::function<std::chrono::milliseconds()> remaining = [this, ends] {
+    return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(ends - _time.now()));
+  };
+  const auto bound = std::min(_options.control_call, remaining());
+  if (ids.empty() || bound.count() <= 0) return out;
+  const auto question = call_and_wait(target, message::have_control_objects, message::encode_control_question(ids, std::nullopt), FrameType::control, bound);
+  std::vector<ObjectId> lacking;
+  try {
+    if (!question.reply || question.reply->type != message::have_control_objects_reply) throw std::runtime_error(outcome_text(question));
+    const auto present = message::decode_presence(question.reply->payload, ids.size());
+    for (size_t i = 0; i < ids.size(); ++i)
+      if (!present[i]) lacking.push_back(ids[i]);
+  } catch (const std::exception& error) {
+    _logger.debug("CONTROL repair probe peer=" + target.host + " error=" + error.what() + "; not sent");
+    return out;
+  }
+  out.answered = true;
+  std::vector<Request> requests;
+  std::vector<ObjectId> sent;
+  std::vector<uint64_t> sizes;
+  std::vector<uint64_t> tickets;
+  for (size_t i = 0; i < lacking.size(); ++i) {
+    if (out.bytes && out.bytes >= budget) {
+      out.left.assign(lacking.begin() + static_cast<std::ptrdiff_t>(i), lacking.end());
+      break;
+    }
+    // One that has gone since it was listed is nobody's to send.
+    const auto bytes = _control.get(lacking[i]);
+    if (!bytes) continue;
+    out.bytes += bytes->size();
+    sent.push_back(lacking[i]);
+    sizes.push_back(bytes->size());
+    // Owed before it goes, so a stop between the copy and its claims leaves a record.
+    tickets.push_back(owe_placed(target.id, contract::RetentionClass::control, lacking[i]));
+    requests.push_back({target, message::put_control_object, message::encode_object(lacking[i], *bytes), FrameType::speculative});
+  }
+  if (requests.empty()) return out;
+  const size_t window = std::max<size_t>(1, std::min(dannan::net::max_pending_replies, dannan::net::max_outbound_messages) / 4);
+  const auto started = _time.now();
+  const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), window, _options.metadata_call, {}, &_calls, remaining);
+  uint64_t landed = 0;
+  for (size_t i = 0; i < outcomes.size(); ++i) {
+    note_placed(target.id, contract::RetentionClass::control, sent[i], tickets[i], outcomes[i]);
+    if (outcomes[i].reply && outcomes[i].reply->type == dannan::net::message::ok) {
+      landed += sizes[i];
+      ++out.objects_sent;
+    } else {
+      _logger.debug("CONTROL repair push peer=" + target.host + " object=" + to_string(sent[i]) + " error=" + outcome_text(outcomes[i]));
+      out.refused.push_back(sent[i]);
+    }
+  }
+  if (landed) note_network(landed, _time.now() - started);
+  return out;
+}
+
 ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& ids) { return offer_control(ids, _options.control_call + _options.metadata_call); }
 
 void DistributedStore::offer_control(std::vector<ObjectId> ids, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
