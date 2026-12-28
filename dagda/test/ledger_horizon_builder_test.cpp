@@ -154,6 +154,27 @@ TEST_F(LedgerHorizonBuilder, TheReleaseAtAHeadIsWhatItRefersTo) {
   EXPECT_EQ(built.horizon->clock(), (contract::RetentionClock{{writer, 17}}));
 }
 
+// What the owner's listing covers of each space is the horizon's as given; where it says nothing, so does the horizon.
+TEST_F(LedgerHorizonBuilder, TheReleaseCarriesWhatTheListingCoversOfEachSpace) {
+  contract::Hash256 head{};
+  head.bytes[0] = 0x55;
+  contract::NodeId writer{};
+  writer.bytes[0] = 1;
+  contract::SpaceId one{};
+  one.bytes[0] = 1;
+  contract::SpaceId two{};
+  two.bytes[0] = 2;
+  const contract::Coverage covered{{one, {{{writer, 17}}, {writer}, true}}, {two, {{{writer, 4}}, {}, false}}};
+  test::TestProvider provider;
+  Reachability at;
+  at.complete = true;
+  provider.heads[head] = at;
+  NodeHorizonBuilder builder(provider, test::quiet_logger());
+  EXPECT_TRUE(builder.release(head).horizon->spaces().empty());
+  provider.heads[head].spaces = covered;
+  EXPECT_EQ(builder.release(head).horizon->spaces(), covered);
+}
+
 // Macha: test_an_unreadable_catalogue_root_leaves_the_release_incomplete.
 // What could be read is still in the horizon, and it is incomplete.
 TEST_F(LedgerHorizonBuilder, AnUnreadablePartLeavesTheReleaseIncomplete) {

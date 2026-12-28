@@ -278,6 +278,70 @@ TEST(NodeDeclaredSpaces, WhatEitherOfTwoStandingHeadsNamesStays) {
   a.stop();
 }
 
+// A head made elsewhere over the one `space` has, listing `author` at `sequence`, stands beside the next commit here.
+void stand_beside(ClusterNode& node, const heads::SpaceId& space, const heads::Record& over, const dannan::identity::NodeId& author, uint64_t sequence) {
+  auto* opened = node.dagda_node().spaces()->find(space);
+  auto head = test::neutral_head_from(over.payload);
+  head.clock[author] = sequence;
+  const auto sibling = test::record_of(over.generation + 1, over.hash, head);
+  ASSERT_TRUE(opened->replica().store_commit(sibling));
+  ASSERT_TRUE(opened->accept(heads::Acceptance{sibling.generation, sibling.hash, 1, {node.id()}}));
+  ASSERT_EQ(opened->usable_heads().size(), 2u) << "one head, so nothing is tested";
+}
+
+contract::Coverage covered_on(ClusterNode& node) {
+  EXPECT_NO_FATAL_FAILURE(sweep(node));
+  const auto release = node.dagda_node().ledger().release();
+  EXPECT_TRUE(release) << "no listing was published";
+  return release ? release->spaces() : contract::Coverage{};
+}
+
+// Of two standing heads the listing covers each author at the higher of what they list: the lower is in the history of
+// the head that is past it.
+TEST(NodeDeclaredSpaces, AListingCoversEachAuthorAtTheHighestAnyHeadLists) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  const auto shared = a.dagda_node().spaces()->find(space)->replica().committed();
+  const auto last = put(a, space, "k", {});
+  ASSERT_TRUE(last);
+  ASSERT_NO_FATAL_FAILURE(stand_beside(a, space, shared, test::author(9), 3));
+  const auto covered = covered_on(a);
+  ASSERT_TRUE(covered.contains(space));
+  EXPECT_TRUE(covered.at(space).says);
+  EXPECT_EQ(covered.at(space).commits.at(last.author), last.sequence) << "covered no further than the head that is behind";
+  EXPECT_EQ(covered.at(space).commits.at(test::author(9)), 3u);
+  a.stop();
+}
+
+// An author that two spaces list is given by each as its own, so that neither is taken for the only one.
+TEST(NodeDeclaredSpaces, AnAuthorTwoSpacesListIsGivenAsItsOwnByEach) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto one = open_space(a);
+  const auto two = open_space(a, test::founded_spec("test/another"));
+  ASSERT_NE(one, two);
+  ASSERT_TRUE(declare(a, one));
+  ASSERT_TRUE(declare(a, two));
+  const auto by_one = put(a, one, "k", {});
+  ASSERT_TRUE(by_one);
+  const auto before = covered_on(a);
+  ASSERT_TRUE(before.contains(one) && before.contains(two));
+  ASSERT_TRUE(before.at(one).own.contains(by_one.author));
+  ASSERT_FALSE(before.at(two).own.contains(by_one.author));
+  const auto shared = a.dagda_node().spaces()->find(two)->replica().committed();
+  ASSERT_TRUE(put(a, two, "k", {}));
+  ASSERT_NO_FATAL_FAILURE(stand_beside(a, two, shared, by_one.author, 1));
+  const auto after = covered_on(a);
+  ASSERT_TRUE(after.contains(one) && after.contains(two));
+  EXPECT_TRUE(after.at(one).own.contains(by_one.author));
+  EXPECT_TRUE(after.at(two).own.contains(by_one.author)) << "a claim that names no space would be taken for the first space's";
+  a.stop();
+}
+
 // Forced test 5: a CONTROL object a value names, in its leaf or in a child record, outlives the
 // grace while it is named and goes once it is not.
 void a_named_control_object(size_t others) {
