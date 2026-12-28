@@ -4,6 +4,14 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 28 December: the owed lanes' cases seen red, and the suite's three mended cases green
+
+build-host-3, arm64, release, pin `f84d4f5f`: the test files of `4e6defb9` over the code of `d68ae862`, which has no lanes. Read 19:33Z: **9 ran, 4 passed, 5 failed.**
+
+- Mended and green: `NodeHeads.ACommitIsPublishedOnlyOnceItsObjectsAreClaimed`, `NodeHeads.ACommitNamingTheOnlyCopyMarkedForDeletionIsRefused`, `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne`.
+- Red by their own assertions: `OwedPastASilentPeer` 3, `OwedPastASilentCheck.AControlObjectReachesTheOtherWhileADataCheckGoesUnanswered`, `OwedPastASilentClaim.ACopyReachesTheOtherWhileTheClaimsOfOneThatLandedGoUnanswered`.
+- Green without the lanes, so not yet proved: `OwedPastASilentCheck.AnObjectNeverAnsweredForDoesNotHoldBackTheRest`. It needs the `cursor` break.
+
 ## 28 December: repair of what nothing names, closed (`d68ae862`)
 
 The whole suite, once, on the item's final commit: build-host-3, arm64, release, one core, pin `f84d4f5f`, read 19:23Z. **2367 listed, 2357 ran, 2309 passed, 48 failed, 0 skipped;** 10 are disabled in the source and did not run. The coordinator accepted it and the item is closed.
