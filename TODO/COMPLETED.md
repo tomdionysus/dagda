@@ -4,6 +4,19 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 2026-12-28: two tests mended, one more seen red (`1830d1ad`, build-host-4, Dannan `f84d4f5f`)
+
+small.sh, 10:54Z to 11:02Z, one process a case, each filter ran exactly one case:
+
+| Case | Tip | Under a break of the code it guards |
+| --- | --- | --- |
+| `StoreRepair.APutToANodeWithNoDiskIsRefusedAsUnavailableNotFull` | passed | failed: 507 storage_full where 503 storage_unavailable is due (the `online_backends` check out of storage_server.cpp) |
+| `MigrateCopies.ACopyThatDoesNotOpenIsNoCopyAndIsNamedWithItsNode` | passed | failed: the bad copy counted as good (copies.cpp's layout checks out) |
+| `SimStore.AnAuthorStoppedBeforeItDeliversLeavesNoPeerWithoutItsControlObjects` | failed by design (the CONTROL gap): 1 of the 9 objects the values name, on each of the two peers | not needed |
+
+The first was a test fault: it waited for `converged()`, and now waits for the store's record. The third now fails on the values alone, not in its set-up.
+The product files were put back and the tree rebuilt whole.
+
 ## 2026-12-28: the second history rewrite
 
 Two machine names taken out of the plan notes' history. Only `feature/upgrade-check` moved, `d455c8d2` to `9c2965ef`, 107 commits after `05cba9f4`; the tree at the tip is unchanged, so nothing was built (agreed with the coordinator). All 25 tags and every other branch kept their ids. After it, no named machine, private address or user path is on any branch or tag, code and commit messages included. Pushed to GitHub with a lease, on the maintainer's own yes in this session, and checked ref for ref.
