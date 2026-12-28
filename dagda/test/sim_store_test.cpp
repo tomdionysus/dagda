@@ -3544,11 +3544,11 @@ class OwedPastASilentPeer : public ::testing::Test {
  protected:
   static constexpr std::chrono::milliseconds at_once{2500};  // well inside a call's own deadline
   static constexpr std::chrono::milliseconds call_deadline{5000};
-  static constexpr std::chrono::milliseconds retry{8000};
   using Type = dannan::net::MessageType;
 
   OwedPastASilentPeer(std::set<Type> held = {store::message::have_object, store::message::put_object, store::message::have_control_objects,
-                                             store::message::put_control_object, store::message::retain_objects})
+                                             store::message::put_control_object, store::message::retain_objects},
+                      std::chrono::milliseconds retry = std::chrono::seconds(8))
       : silent(std::move(held), {store::message::have_object, store::message::put_object, store::message::put_control_object, store::message::retain_objects}),
         world(50),
         nodes(world, 3, faults(), 0, 0, false) {
@@ -3558,7 +3558,7 @@ class OwedPastASilentPeer : public ::testing::Test {
     };
     test::SimStoreOptions options;
     options.keeps_backend = true;
-    options.configure = [](size_t, NodeOptions& node) {
+    options.configure = [retry](size_t, NodeOptions& node) {
       node.store.control_call = call_deadline;
       node.store.metadata_call = call_deadline;
       node.store.control_no_progress = call_deadline;
@@ -3678,6 +3678,72 @@ TEST_F(OwedPastASilentCheck, AControlObjectReachesTheOtherWhileADataCheckGoesUna
   the_silence_outlasts_the_call();
   EXPECT_EQ(silent.asked(store::message::put_object), 0u) << "silence was taken for not holding it, and the object sent";
   the_silent_one_is_paid_once_it_answers(paid);
+}
+
+// One object a peer never answers for keeps the rest of what it is owed waiting for a pass, not for
+// ever: the next one begins after it. The object is the first in the order the debts are read.
+TEST_F(OwedPastASilentCheck, AnObjectNeverAnsweredForDoesNotHoldBackTheRest) {
+  node_two_alone();
+  std::set<store::ObjectId> ids;
+  for (const char* each : {"one of three owed", "another of three owed", "the last of three owed"}) {
+    const auto written = write_persisted(world, *stores, 2, bytes(each));
+    ASSERT_TRUE(written.met);
+    ids.insert(written.id);
+  }
+  ASSERT_EQ(stores->node(2).store().owed_count(), 3u);
+  const auto first = *ids.begin();
+  silent.only(store::Bytes(first.begin(), first.end()));
+  silent.arm();
+  nodes.start(0);
+  nodes.start(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes) && silent.peer(); })) << "the owed pass never asked about the first";
+  quiet = *silent.peer() == nodes.id(0) ? 0 : 1;
+  const auto rest_held = [&] { return std::all_of(std::next(ids.begin()), ids.end(), [&](const auto& id) { return stores->api(quiet).objects().has(id); }); };
+  EXPECT_TRUE(test::run_paced(world, rest_held)) << "each pass stopped at the object not answered for";
+  EXPECT_FALSE(stores->api(quiet).objects().has(first));
+  the_silent_one_is_paid_once_it_answers([&](size_t i) { return stores->api(i).objects().has(first); });
+}
+
+// The retry is far off here: whatever brings a pass is a peer's return.
+class OwedToAQuietPeer : public OwedPastASilentPeer {
+ protected:
+  OwedToAQuietPeer() : OwedPastASilentPeer({store::message::have_object}, std::chrono::hours(1)) {}
+};
+
+// A peer that did not answer is not asked again because another one came back: every such question
+// costs a call's whole deadline. Its own return asks it.
+TEST_F(OwedToAQuietPeer, AnotherPeersReturnDoesNotAskItAgainAndItsOwnDoes) {
+  node_two_alone();
+  const auto first = write_persisted(world, *stores, 2, bytes("owed to both, and one of them is quiet"));
+  ASSERT_TRUE(first.met);
+  the_other_is_paid_at_once([&](size_t i) { return stores->api(i).objects().has(first.id); });
+  the_silence_outlasts_the_call();
+  const size_t other = 1 - quiet;
+  nodes.stop(other);
+  ASSERT_TRUE(test::run_paced(world, [&] {
+    const auto roster = nodes.node(2).context().nodes().active();
+    return std::none_of(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(other); });
+  })) << "node 2 never saw the other go";
+  const auto second = write_persisted(world, *stores, 2, bytes("owed to the other, which comes back"));
+  ASSERT_TRUE(second.met);
+  the_silence_outlasts_the_call();
+  const auto asked = silent.asked(store::message::have_object);
+  ASSERT_GT(asked, 0u);
+
+  nodes.start(other);
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores->api(other).objects().has(second.id); })) << "the other's return paid it nothing";
+  (void)test::run_paced(world, [] { return false; }, at_once);
+  EXPECT_EQ(silent.asked(store::message::have_object), asked) << "asked again on another peer's return";
+
+  silent.release();
+  nodes.stop(quiet);
+  ASSERT_TRUE(test::run_paced(world, [&] {
+    const auto roster = nodes.node(2).context().nodes().active();
+    return std::none_of(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(quiet); });
+  })) << "node 2 never saw the quiet one go";
+  nodes.start(quiet);
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores->api(quiet).objects().has(first.id); })) << "its own return did not ask it";
+  EXPECT_TRUE(test::run_paced(world, [&] { return owed() == 0; })) << "the debts were never paid";
 }
 
 // Ilmarinen's finding (2026-12-14): Control::offer took no deadline and asked each peer in turn,

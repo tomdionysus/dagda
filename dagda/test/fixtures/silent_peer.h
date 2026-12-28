@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <boost/asio/any_io_executor.hpp>
 #include <chrono>
 #include <functional>
@@ -37,6 +38,8 @@ class SilentPeer {
 
   /// From now on the first peer sent a call of a held type is silent to all of them.
   void arm() { _armed = true; }
+  /// Only calls whose payload holds `needle` are lost, and the first peer sent one is the silent one.
+  void only(dannan::net::Bytes needle) { _needle = std::move(needle); }
   /// The peer answers again, from its next call on; those already lost end at their deadline.
   void release() { _armed = false; }
   /// The silent peer, or none until it is asked something.
@@ -52,9 +55,10 @@ class SilentPeer {
 
  private:
   // Whether this call is lost.
-  bool takes(const dannan::identity::NodeId& peer, dannan::net::MessageType type) {
+  bool takes(const dannan::identity::NodeId& peer, dannan::net::MessageType type, const dannan::net::Bytes& payload) {
     if (!_armed) return false;
-    const bool holds = _held.contains(type);
+    const bool holds =
+        _held.contains(type) && (_needle.empty() || std::search(payload.begin(), payload.end(), _needle.begin(), _needle.end()) != payload.end());
     if (!_peer && holds) _peer = peer;
     if (_peer != peer) return false;
     if (holds || _watched.contains(type)) ++_asked[type];
@@ -72,7 +76,7 @@ class SilentPeer {
     std::shared_ptr<dannan::net::CallHandle> call(const dannan::membership::NodeRecord& peer, dannan::net::MessageType type, dannan::net::Bytes payload,
                                                   dannan::sched::FrameType frame, boost::asio::any_io_executor executor, dannan::net::Client::Done done,
                                                   dannan::net::CallWatch watch = {}) override {
-      if (_silent.takes(peer.id, type))
+      if (_silent.takes(peer.id, type, payload))
         return _inner->call(dannan::net::Endpoint{}, type, std::move(payload), frame, std::move(executor), std::move(done), watch);
       return _inner->call(peer, type, std::move(payload), frame, std::move(executor), std::move(done), watch);
     }
@@ -112,6 +116,8 @@ class SilentPeer {
 
   const std::set<dannan::net::MessageType> _held;
   const std::set<dannan::net::MessageType> _watched;
+  // Empty: every call of a held type.
+  dannan::net::Bytes _needle;
   bool _armed = false;
   std::optional<dannan::identity::NodeId> _peer;
   std::map<dannan::net::MessageType, size_t> _asked;
