@@ -84,8 +84,11 @@ ClaimJudgement RepeatedClaimCheck::judge(contract::RetentionClass object_class, 
     // meanwhile, and a sweep with it perhaps.
     return listed && listing != _before ? ClaimJudgement::unchecked : ClaimJudgement::write;
   }
-  // No claim of that number has been released here on a listing's word: it ends as one the commit made does.
-  if (!listed) return ClaimJudgement::held;
+  // Not listed since this node started: a listing before that may have come to the number, and a sweep followed.
+  if (!coverage) return ClaimJudgement::held;
+  // Heads are kept over a start, so no listing here has ever come to the number and none has ended the claim: the
+  // one that comes to it ends it, if it is over, as it does one the commit made.
+  if (!listed) return ClaimJudgement::write;
   if (listing->referenced(object_class, id)) return ClaimJudgement::write;
   const auto inventory = _ledger->inventory();
   if (inventory && inventory->referenced(object_class, id)) return ClaimJudgement::write;

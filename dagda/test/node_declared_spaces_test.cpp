@@ -2951,17 +2951,33 @@ TEST(NodeDeclaredSpaces, AClaimAboveWhatTheMembersHeadsCoverIsWritten) {
   at.stop();
 }
 
-// Past the number, but with no listing since: a sweep may have taken the copy, so none is brought, and it is asked
-// again. The next listing settles it.
+// Past the number, and started again with no listing since: a sweep before the start may have taken the copy, so none
+// is brought, and it is asked again. The next listing settles it.
 TEST(NodeDeclaredSpaces, AClaimTheMemberHasNotListedPastBringsNoCopy) {
+  Judged at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  at.b.stop();
+  at.b.start();
+  ASSERT_TRUE(at.bed.cluster.converged());
+  ASSERT_EQ(open_space(at.b), at.space);
+  at.expect(store::message::Repeated::unchecked, 125, at.past, at.space);
+  ASSERT_NO_FATAL_FAILURE(sweep(at.b));
+  at.expect(store::message::Repeated::over, 125, at.past, at.space);
+  at.stop();
+}
+
+// Past the number, with the space's last listing behind it: no listing there has ended the claim, so it is made, and
+// its copy brought. The listing that comes to its number ends it, since nothing names the object.
+TEST(NodeDeclaredSpaces, AClaimTheMembersListingIsBehindIsMadeWithItsCopy) {
   Judged at;
   ASSERT_NO_FATAL_FAILURE(at.start());
   const auto unlisted = put(at.a, at.space, "k", {});
   ASSERT_TRUE(unlisted);
   ASSERT_TRUE(at.b.api().heads().read(at.space, HeadRead::converged, call_deadline).finished);
-  at.expect(store::message::Repeated::unchecked, 125, unlisted, at.space);
+  at.expect(store::message::Repeated::stands, 135, unlisted, at.space);
   ASSERT_NO_FATAL_FAILURE(sweep(at.b));
-  at.expect(store::message::Repeated::over, 125, unlisted, at.space);
+  const auto id = store::object_id(test::numbered(135));
+  EXPECT_FALSE(at.b.claims().claims(RetentionClass::data, id).adds.contains(unlisted.author)) << "the listing did not end it";
   at.stop();
 }
 

@@ -45,8 +45,9 @@ enum class ClaimJudgement : uint8_t {
   over = 2,
   /// It cannot be told now: make nothing, and let it be asked again.
   unchecked = 3,
-  /// The commit that made it is past and no listing here has come to it: make it on a copy that is here, which
-  /// the listing that comes to it ends if it is over, and bring no copy, since a sweep may have taken one.
+  /// The commit that made it is past and its space has not been listed since this node started: make it on a copy
+  /// that is here, which the next listing ends if it is over, and bring no copy, since a sweep before the start
+  /// may have taken one.
   held = 4,
 };
 

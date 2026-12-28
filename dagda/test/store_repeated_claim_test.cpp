@@ -114,12 +114,15 @@ TEST_F(StoreRepeatedClaim, IsMadeWhileItsCommitHasNotComeHere) {
   EXPECT_EQ(judged(at(4)), ClaimJudgement::write);
 }
 
-TEST_F(StoreRepeatedClaim, IsMadeOnlyOnACopyHeldWhileTheLastListingIsBehindTheHeads) {
+TEST_F(StoreRepeatedClaim, IsMadeOnlyOnACopyHeldWhileItsSpaceIsNotListed) {
   EXPECT_EQ(judged(at(5)), ClaimJudgement::held) << "none published yet";
-  ledger.list({{space, SpaceCoverage{{{author, 4}}, {}, true}}});
-  EXPECT_EQ(judged(at(5)), ClaimJudgement::held);
   ledger.list({{other, SpaceCoverage{{{author, 5}}, {}, true}}});
   EXPECT_EQ(judged(at(5)), ClaimJudgement::held) << "another space's listing says nothing of this one";
+}
+
+TEST_F(StoreRepeatedClaim, IsMadeWhileTheLastListingIsBehindTheHeads) {
+  ledger.list({{space, SpaceCoverage{{{author, 4}}, {}, true}}});
+  EXPECT_EQ(judged(at(5)), ClaimJudgement::write) << "no listing here has ended it";
 }
 
 TEST_F(StoreRepeatedClaim, IsUncheckedWhenItsCommitCameAfterTheHeadsWereRead) {
