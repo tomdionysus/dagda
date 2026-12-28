@@ -2778,7 +2778,8 @@ std::optional<std::vector<ObjectId>> DistributedStore::held_on(const NodeRecord&
   std::vector<Request> requests;
   for (size_t offset = 0; offset < ids.size(); offset += batch) {
     const std::span<const ObjectId> chunk(ids.data() + offset, std::min(batch, ids.size() - offset));
-    requests.push_back({target, data ? message::have_objects : message::have_control_objects, message::encode_ids(chunk), FrameType::loader});
+    requests.push_back(
+        {target, data ? message::have_objects : message::have_control_objects, message::encode_ids(chunk), data ? FrameType::loader : FrameType::control});
   }
   const auto outcomes =
       call_all(_context.routes(), _executor, std::move(requests), _options.retention_check_concurrency, _options.presence_call, {}, &_calls, remaining);
