@@ -58,7 +58,8 @@ A copy brings its claims with it, so it goes from its new node when they are rel
 copies the store keeps is dropped only of what the inventory names.
 
 CONTROL objects belong on every node. Of the nodes that hold one that a peer lacks, only the one whose id is nearest the
-object's sends it, so a new node is not sent the same object by all of them. Those with fewer copies than the store keeps
+object's sends it, so a new node is not sent the same object by all of them. What the peer still lacks five minutes
+later, any holder sends. Those with fewer copies than the store keeps
 go before DATA, the rest after it. A peer that refuses an object, or does not answer when asked what it lacks, is tried
 again after a second, doubling to five minutes, and at once when a member joins or leaves; the others are served meanwhile.
 

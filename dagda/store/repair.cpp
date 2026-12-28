@@ -479,6 +479,14 @@ RepairPush Repair::push_control(Turn& turn, PushPart part) {
       lane.pending.clear();
       lane.refused.clear();
     }
+    if (!lane.earlier || started - lane.earlier_at >= _options.control_retry_ceiling) {
+      // The nearest holder has had its time with what was listed then and is listed still.
+      lane.overdue = std::exchange(lane.earlier, lane.list);
+      lane.earlier_at = started;
+      lane.next[0] = lane.next[1] = 0;
+      lane.pending.clear();
+      lane.refused.clear();
+    }
     if (moved) lane.retry.succeeded();
     if (lane.due && (moved || started >= *lane.due)) {
       lane.due.reset();
@@ -495,11 +503,12 @@ RepairPush Repair::push_control(Turn& turn, PushPart part) {
     return false;
   };
   // The part an object goes in; none when another holder sends it, or it does not count.
-  const auto part_of = [&](const ObjectId& id) -> std::optional<PushPart> {
+  const auto part_of = [&](const Lane& lane, const ObjectId& id) -> std::optional<PushPart> {
+    const bool anyone = lane.overdue && std::binary_search(lane.overdue->begin(), lane.overdue->end(), id);
     size_t copies = 1;
     for (const auto& [peer, list] : peers) {
       if (std::binary_search(list->begin(), list->end(), id)) continue;
-      if (nearer(peer.id, self, id)) return std::nullopt;
+      if (!anyone && nearer(peer.id, self, id)) return std::nullopt;
       ++copies;
     }
     if (!named.contains(id) && !(unnamed && unnamed(id))) return std::nullopt;
@@ -524,13 +533,13 @@ RepairPush Repair::push_control(Turn& turn, PushPart part) {
       std::vector<ObjectId> batch;
       std::erase_if(lane.pending, [&](const ObjectId& id) {
         if (batch.size() >= push_batch) return false;
-        const auto goes = part_of(id);
+        const auto goes = part_of(lane, id);
         if (goes == part) batch.push_back(id);
         return !goes || *goes == part;
       });
       for (auto& next = lane.next[which]; next < list->size() && batch.size() < push_batch;) {
         const auto& id = (*list)[next++];
-        if (part_of(id) == part) batch.push_back(id);
+        if (part_of(lane, id) == part) batch.push_back(id);
         if (next % look_every == 0 && spent()) {
           stopped = out.unfinished = true;
           break;
@@ -571,9 +580,11 @@ RepairPush Repair::push_control(Turn& turn, PushPart part) {
   }
   const auto ended = _time.now();
   for (const auto& [peer, list] : peers) {
-    const auto& due = _lanes.at(peer.id).due;
-    if (!due) continue;
-    const auto wait = std::max(std::chrono::milliseconds(1), std::chrono::ceil<std::chrono::milliseconds>(*due - ended));
+    if (list->empty()) continue;
+    const auto& lane = _lanes.at(peer.id);
+    auto due = lane.earlier_at + std::chrono::duration_cast<TimePoint::duration>(_options.control_retry_ceiling);
+    if (lane.due) due = std::min(due, *lane.due);
+    const auto wait = std::max(std::chrono::milliseconds(1), std::chrono::ceil<std::chrono::milliseconds>(due - ended));
     out.retry_in = out.retry_in ? std::min(*out.retry_in, wait) : wait;
   }
   auto& observations = _context.observations();

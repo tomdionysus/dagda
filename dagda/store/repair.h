@@ -136,7 +136,7 @@ struct DAGDA_EXPORT RepairPush {
   bool unfinished = false;
   /// It stopped for want of credit, with objects to send.
   bool waiting_for_credit = false;
-  /// How long until a peer that refused an object or did not answer is tried again; none when there is none.
+  /// How long until a peer that lacks something is looked at again; none when none does.
   std::optional<std::chrono::milliseconds> retry_in;
 };
 
@@ -442,7 +442,8 @@ class DAGDA_EXPORT Repair {
   /// Objects refused by one peer after which it is sent no more until its retry.
   static constexpr size_t push_refused_bound = 1024;
   /// Sends the peers what the CONTROL survey says they lack, on the credit there is. Of the nodes that hold
-  /// an object only the one whose id is nearest the object's sends it. A peer that refuses or does not answer is
+  /// an object only the one whose id is nearest the object's sends it, until the peer has lacked it for
+  /// RepairOptions::control_retry_ceiling: then any of them does. A peer that refuses or does not answer is
   /// tried again after a wait that doubles, and the others go on meanwhile. Yields between two batches.
   RepairPush push_control(Turn& turn, PushPart part);
 
@@ -532,9 +533,13 @@ class DAGDA_EXPORT Repair {
   // address is never taken for it.
   std::shared_ptr<const void> _quiescent_lists[5];
   // What one peer is still to be sent of CONTROL. `next`: where each part is in `list`. `pending`: ids to go
-  // next. `refused`: ids to go again once `due`. `resting`: nothing goes to it before then.
+  // next. `refused`: ids to go again once `due`. `resting`: nothing goes to it before then. `earlier`: its list at
+  // `earlier_at`. `overdue`: its list a ceiling or more before that: what is in both this and `list` goes from any holder.
   struct Lane {
     std::shared_ptr<const std::vector<ObjectId>> list;
+    std::shared_ptr<const std::vector<ObjectId>> earlier;
+    std::shared_ptr<const std::vector<ObjectId>> overdue;
+    dannan::contract::TimePoint earlier_at{};
     size_t next[2] = {0, 0};
     std::vector<ObjectId> pending;
     std::vector<ObjectId> refused;
