@@ -1314,6 +1314,8 @@ TEST(NodeClosedPuts, AnOpenPutIsNeverClosed) {
 }
 
 // The heads say it: a holder asks nobody.
+// Of the authors' question only. This says nothing of the claims owed to a member: `a` walks those to `b` once, when it
+// first knows it, and asks `b` nothing if that comes before the space's first CONTROL claims; the case does not wait for it.
 TEST(NodeClosedPuts, NothingIsAskedWhileTheHeadsCoverTheClaims) {
   ClosedPair pair;
   ASSERT_NO_FATAL_FAILURE(pair.open());
@@ -2269,7 +2271,7 @@ std::optional<store::RemoveState> delete_on(ClusterNode& asker, ClusterNode& nod
   for (const auto& record : asker.context().nodes().active()) {
     if (record.id != node.id()) continue;
     const auto outcome = asker.context().routes().call_and_wait(record, store::message::remove_objects, store::message::encode_remove({observed, {id}, writer}),
-                                                                dannan::net::FrameType::loader, call_deadline);
+                                                                dannan::sched::FrameType::loader, call_deadline);
     if (!outcome.reply || outcome.reply->type != store::message::remove_objects_reply) return std::nullopt;
     const auto removal = store::message::decode_removal(outcome.reply->payload);
     if (removal.refused || removal.objects.size() != 1) return std::nullopt;
