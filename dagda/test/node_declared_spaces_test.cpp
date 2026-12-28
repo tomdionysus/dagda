@@ -2715,6 +2715,55 @@ TEST(NodeDeclaredSpaces, AnOwedCopyWhoseClaimsAreOverThereClosesItsDebtAndBrings
   at.stop();
 }
 
+// The prompt copy of a local write, of an object whose claims are all over at the one member that lacks it, is no
+// failure and is not tried again. The copies go one at a time, so once a second object's has landed the first is settled.
+TEST(NodeDeclaredSpaces, APromptCopyWhoseClaimsAreOverThereIsNotTriedAgain) {
+  MemberPastTheClaim at;
+  ASSERT_NO_FATAL_FAILURE(at.collected_there(138));
+  at.held_back->store(false);
+  ASSERT_TRUE(at.nobody_behind());
+  at.brought->store(0);
+  const auto before = at.a.store().prompt_replication_stats();
+  ASSERT_TRUE(at.a.store().put_here(at.id, test::numbered(138), dannan::sched::FrameType::foreground));
+  const auto other = test::numbered(139);
+  ASSERT_TRUE(at.a.store().put_here(store::object_id(other), other, dannan::sched::FrameType::foreground));
+  ASSERT_TRUE(test::wait_until([&] { return at.a.store().prompt_replication_stats().copies == before.copies + 1; }));
+  EXPECT_TRUE(at.b.data().has(store::object_id(other)));
+  EXPECT_EQ(at.brought->load(), 1) << "the prompt copy was not sent once";
+  EXPECT_EQ(at.a.store().prompt_replication_stats().failures, before.failures) << "a copy nobody is owed is tried again";
+  EXPECT_FALSE(at.b.data().has(at.id)) << "brought back where its heads let it go";
+  at.stop();
+}
+
+// Repair's push of a CONTROL object whose claims are all over at the member: neither taken there nor refused.
+TEST(NodeDeclaredSpaces, AControlCopyWhoseClaimsAreOverThereIsNotCountedRefused) {
+  RepeatPair at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  const auto id = control_object(at.a, 140);
+  ASSERT_TRUE(put(at.a, at.space, "k", {ref_to(id, true)}));
+  ASSERT_TRUE(at.repeated(at.space));
+  ASSERT_TRUE(at.b_follows(at.space));
+  ASSERT_TRUE(at.b.control().has(id) && at.b.claims().retained(RetentionClass::control, id)) << "never claimed there, so nothing is tested";
+  keep_heads_from(at.a, at.b);
+  ASSERT_TRUE(put(at.b, at.space, "k", {}));
+  ASSERT_NO_FATAL_FAILURE(collect_beside_a_commit(at.b, at.bed.wall));
+  ASSERT_FALSE(at.b.control().has(id)) << "not collected there, so nothing is tested";
+  ASSERT_TRUE(at.a.control().has(id) && at.a.claims().retained(RetentionClass::control, id)) << "a has heard of the release, so nothing is tested";
+  const auto sent = at.b.calls_of(store::message::repeat_object);
+  std::optional<store::ControlPush> pushed;
+  for (const auto& member : at.a.context().nodes().active())
+    if (member.id == at.b.id()) pushed = at.a.store().push_control_to(member, std::vector{id}, 1 << 20, call_deadline);
+  ASSERT_TRUE(pushed);
+  EXPECT_TRUE(pushed->answered);
+  EXPECT_GT(at.b.calls_of(store::message::repeat_object), sent) << "nothing was sent, so nothing is tested";
+  EXPECT_EQ(pushed->objects_sent, 0u);
+  EXPECT_TRUE(pushed->refused.empty()) << "a copy nobody is owed is counted as refused";
+  EXPECT_FALSE(at.b.control().has(id)) << "brought back where its heads let it go";
+  EXPECT_FALSE(at.b.claims().retained(RetentionClass::control, id)) << "claimed under a claim that is over there";
+  at.a.stop();
+  at.b.stop();
+}
+
 // The claims that went with a copy are made: the member is not sent them again once it has landed.
 TEST(NodeDeclaredSpaces, TheClaimsMadeWithAPlacedCopyAreNotSentAgain) {
   RepeatPair at;
