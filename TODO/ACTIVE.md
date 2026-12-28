@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 18:31Z).** Repair of what nothing names is written, its named cases read, and pushed (`feature/space-references` at `65da5a06`, pin `f84d4f5f`; counts and breaks in `COMPLETED.md`). The coordinator accepted it and says what closes the item (below).
+**Now (28 December, 18:38Z).** Repair of what nothing names is written, its named cases read, and pushed (`feature/space-references` at `65da5a06`, pin `f84d4f5f`; counts and breaks in `COMPLETED.md`). The coordinator accepted it and says what closes the item (below).
 
 The last break (a repaired copy with no claim) is read: both its cases red, `COMPLETED.md`.
 
@@ -17,7 +17,18 @@ Next, in order:
 2. The survey's cost at 10,000, 100,000 and 1,000,000 claimed, on a Pi. An older run stands in `2026-12-11-repair-unnamed.md` ("Measured", from `survey-cost` 9b737bb3 on the old branch, no network, CONTROL not apart). Owed: the same on this code, CONTROL apart, and the memory of the lists a lane keeps (`earlier` and `overdue`). The case is written: `BenchSurvey.DISABLED_EverythingHeld` (`dagda/test/bench_survey_test.cpp`, `DAGDA_SURVEY_OBJECTS=<n>`; the node's own survey over a connection, then what `unnamed()` costs for each object listed, with claims made beside it). Committed on `feature/space-references`, pushed once it compiles. Put the table under "Measured" beside the old one.
 3. **The whole suite once on this item's final commit, every simulator case included** (the coordinator, 28 December). Compile it as its own claimed step first. Due red: the 11 named in `COMPLETED.md` and what else is red by design in the tree.
 4. Report 1 to 3 together to the coordinator. That closes the item.
-5. (d) one owed lane for each peer; then (e) the collection rule. Both below.
+5. (d) one owed lane for each peer (design just below); then (e) the collection rule, further down.
+
+The suite's script is ready on build-host-3: `/srv/dagda-mends/suite6.sh` (once, one core, as `nobody`; it refuses unless the tree is `d68ae862` by checksum and nothing is left to build; `suite6.exit`, `suite6-run.log`). The tree there is already compiled for the survey. The last one took about 53 minutes on one core.
+
+**One owed lane for each peer: the design (28 December, not written).** The four red cases are carried onto today's code (`286b0b0e`, committed on `feature/space-references`, not compiled or pushed): `OwedPastASilentPeer.*` 3, `OwedPastASilentCheck.*` 1, with `fixtures/silent_peer.h`. To be seen red before the mend. All of it in `distributed_store.cpp`: `settle_owed`, `owed_loop`, `settle_control_owed`, `walk_claims`.
+- The owed thread starts a pass and never waits on a peer. A pass gives each present peer (this node too, for DATA) one lane, a thread; a peer whose lane from an earlier pass still runs gets no second one and counts as not heard in this pass. So a peer stuck in a long put holds back neither the others nor debts made meanwhile.
+- A lane does what is owed to its peer in this order: CONTROL offers and claims, then DATA, then that member's claims walk. CONTROL first, as in repair: it names the DATA.
+- Silence sends nothing and ends the lane until the next retry (`owed_retry`), never at once, or a silent peer would be asked without a pause. A lane that ends with an answer, and was wanted by a pass meanwhile, makes a pass due.
+- A debt is settled by the last lane to finish with it, under today's rules (every member heard, forgotten only on a yes from each). A closed number is recorded as owed plainly before the claimed debt goes, then a pass is made due.
+- A CONTROL claim sought on fewer than every node is made on every peer present, and settled at the count sought: the claims walk brings it to every member anyway, so more is no harm.
+- The bodies held at once are bounded over all lanes (four). `recover_lost_control` stays on the owed thread. A stop ends the calls and joins the lanes.
+- Still serial after this, a second step with its own red case: `claim_placed`, which claims the copies just placed peer by peer on the owed thread.
 
 In hand on `feature/space-references`, pushed:
 - *The start-up memory tests* (`792165ce`): `StoreMemoryWait.ANodeWhoseMemoryCannotHoldAnExtentOfAClassOpensAndSaysSo` and `.ANodeWithRoomForEveryClassSaysNoneIsShort`; red until the code. A background class's room is the capacity less the control, foreground and loader reserves; the reassembly reserve is not taken off (Dannan retained_memory.cpp:161-164).
