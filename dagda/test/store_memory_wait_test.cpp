@@ -215,6 +215,34 @@ TEST(StoreMemoryWait, ACancelEndsTheOneWaitForMemory) {
   EXPECT_EQ(node.context().budget().stats().cancelled_waits - cancelled_before, 1u);
 }
 
+// So does a stop, whatever the read's deadline: a node never waits out a full class to close (law 4). It is no read that
+// ran out of time, and one that comes after does not wait.
+TEST(StoreMemoryWait, AStopEndsTheWaitForMemory) {
+  Cluster cluster;
+  auto& node = cluster.add("node");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto bytes = pattern(64 * 1024, 28);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(node.data().put(id, bytes));
+  auto held = fill(node, WorkClass::loader);
+  const auto before = waits(node, WorkClass::loader);
+
+  ReadOptions loading;
+  loading.frame = FrameType::loader;
+  loading.deadline = 60s;
+  auto reading = std::async(std::launch::async, [&] { return node.store().read(id, loading); });
+  EXPECT_TRUE(wait_until([&] { return waits(node, WorkClass::loader) > before; }, 10s)) << "the read never waited for memory";
+  node.store().begin_stop();
+  EXPECT_EQ(reading.wait_for(10s), std::future_status::ready) << "the stop left the read waiting";
+  EXPECT_EQ(reading.get().object, nullptr);
+  auto after = std::async(std::launch::async, [&] { return node.store().read(id, loading); });
+  EXPECT_EQ(after.wait_for(10s), std::future_status::ready) << "a read after the stop waited for memory";
+  EXPECT_EQ(after.get().object, nullptr);
+  EXPECT_EQ(node.store().read_memory_diagnostics().timed_out, 0u);
+  held.clear();
+}
+
 // Reads that wait for memory hold no DATA credit meanwhile: as many of them as background work has
 // places would otherwise stop the background work that needs no buffer.
 TEST(StoreMemoryWait, AReadWaitingForMemoryHoldsNoDataCredit) {
