@@ -141,13 +141,14 @@ freed only when it is known to belong to no live space anywhere.
   3. Every member this node knows now has answered or was retired. One that joined since the round
      began must answer too.
 
-  This is enough because a commit that counts this copy claims it here before it is published: it
+  This is enough because a commit that counts this copy claims it here before it is published (for
+  CONTROL only once the fault below is mended): it
   came before the free and keeps the object, or comes after, finds no copy here and may not count one.
 - **A put in progress:** under a hold, its copy carries the put's claim (seen by every reader through
   the shadow), so it is not unclaimed, however long the commit takes. Without a hold only the grace
   protects it, from the last put, as today; the commit must then be refused by name, never succeed
-  over a missing object. If it is not refused today, that is a fault in its own right: its red test
-  comes first, then its fix, both in 0.9.0.
+  over a missing object. DATA is refused today, without saying which object; CONTROL a value names is
+  not refused at all (read 28 December). That fault's red tests come first, then its fix, in 0.9.0.
 
 Red tests: a copy for a space not on this disk, its claim never delivered, survives past the grace; the
 same with the member that has the space away, and with that space not open there; an old object nobody
@@ -158,6 +159,33 @@ a commit refused by name or an object that is there. For the race: a claim deliv
 answer and the free keeps the object, and so do a put and a hold; a member that joins between them is
 asked, and the object stays until it answers; answers older than the grace free nothing and are asked
 for again.
+
+#### Heads that name what nobody holds (28 December; asked for by the coordinator)
+
+The released lines can publish a commit over a CONTROL object nobody holds, so a standing cluster may
+have such heads. 0.9.0 gives the operator a check. Proposed shape, not yet agreed:
+
+- **Read only.** It claims, fetches, repairs and frees nothing, and changes no head.
+- **Each node checks the spaces it has open,** every head of each, not the first alone. It walks the
+  tree as the first complete list does, and asks the members which hold each object named. No list of
+  the domain is kept. The operator runs it on every node, or on any set that has every space open.
+- **An owner's heads** (a hosted system that keeps its own) are not Dagda's to read. They are checked
+  from the owner's inventory answer, and reported under the owner with its generation, not a head.
+- **Each object ends as one of three:** held; held by nobody, when every member answered and none has a
+  copy that opens; not known, when a member is away, silent or could not read. "Not known" is never
+  reported as lost, nor as held, and names the members waited for.
+- **A tree node that is missing** hides what lies under it: reported as such, the rest of the head
+  walked, and the head marked not fully read.
+- **The report:** space, head, object, its class, and the outcome; then the totals. A space not open,
+  or whose heads cannot be read, is listed as not checked. The exit is clean only when every space was
+  checked and every object is held.
+- **It is background work:** its reads are bounded, each with its deadline, and it can be stopped.
+
+Red tests: a head over a missing CONTROL object, and one over a missing DATA object, each reported with
+space, head and object; the second of two heads checked too; the only holder away gives "not known",
+then "held" when it returns; a corrupt only copy counts as not held; a missing tree node reported and
+its siblings still checked; a space not open listed as not checked; nothing on any node changed by the
+check; a read of the missing object fails by name.
 
 ### 4. Ends, so nothing grows without removal
 
