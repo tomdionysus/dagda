@@ -6,9 +6,9 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 11:30Z).** Two things in hand on `feature/space-references`:
+**Now (28 December, 11:45Z).** Two things in hand on `feature/space-references`:
 - *The mend for a fetched CONTROL copy recorded with no claim: committed, not pushed, never compiled.* Red tests `e4941f72` (`StoreControlFetch.AFetchedCopyTakesItsSendersClaims`, `.AReplyThatDoesNotSayItsClaimsIsRefusedByName`), mend `d6d36da0` (the reply carries the sender's claims; `ACopyWhoseClaimsCannotBeRecordedIsNotKept`, `StoreMessages.AControlObjectSaysItsSendersClaims`, a fuzz seed). `eeac9ce2` is the pushed tip and holds the proven red `NodeMaintenance.ATreeNodeFetchedByAReadGoesOnceNoHeadNamesIt` (1/1 on build-host-4, pin `f84d4f5f`). Waiting for two cores on build-host-4 (reserved 14:00Z): first the red file on the unmended tree already there (`run.sh redfetch <filter>`, 2 ran, both red at their own assertions), then the mend, which must turn all of them green. Push after that.
-- *The refill's code*, to the design settled below. Then the CONTROL twin of `ARepairedCopyGoesWithItsRegistersClaim`.
+- *The refill: committed, not pushed, never compiled.* `49f5ce09` (head offers a peer does not take: counted as `heads.<space>.head_offers_deferred`, WARN by node at most once a minute a space), `d196fa34` (the refill, `store.control_missing`, `store.control_missing_basis`, and both guide pages), and the commit after it, three cases on the fetch that asks in turn (`StoreControlFetch.APullInTurn*`). To turn green: the CONTROL-gap cases and `AHeadOfferAPeerDoesNotTakeIsCounted` in `sim_store_test.cpp`; to stay green: Repair, maintenance steps, node seams, claim walk. Owed: cases for the refill's retry and rest, the count while quiet or cut off, and an incomplete basis; the changelog's lines. The three names wait for the coordinator's word. Then the CONTROL twin of `ARepairedCopyGoesWithItsRegistersClaim`.
 - A case about CONTROL going must step the passes' own clock (`options.maintenance.time`) as well as the wall.
 - **The whole suite is read** (`aa6f945a`, Dannan `f84d4f5f`; `COMPLETED.md`): 2310 ran, 2268 passed, 42 failed: 41 red by design, 1 test fault (the no-disk case, mend (b)). **The hold on product code is lifted.**
 - **(a) The rewrite and (b) the two mended tests are done** (`COMPLETED.md`). **In hand: (c)**, red tests first, then (d) and (e) in the order below.
@@ -2065,6 +2065,12 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **How the refill paces itself** (28 December, Dagda's own). It lists again only when the inventory or what CONTROL holds has
+  changed, and spends at most a tenth of the time listing, so a store that gains constantly is not listed constantly. A step asks for
+  16 objects at most and ends once it has taken 10 s, because a silent peer costs every object its part of the bound even when a
+  later peer sends the copy. What nobody sends is asked for again after 1 s, doubling to five minutes, and at once when a member
+  joins or leaves. It pays for the bytes that came and may go into debt. The count carries what it rests on
+  (none, incomplete, complete), so a 0 from an unread head is never taken for nothing missing.
 - **The CONTROL refill asks peers in turn under one deadline and pays by the bytes that came** (28 December, Dagda's own). Asking all at once sends the same object from every peer; charging an extent for each would hold small objects to two a second at the starting rate. The missing count is made outside repair's gates, so a cut-off or busy node still shows it.
 ### A CONTROL copy brings its claims in the same reply (2026-12-28, Dagda's; told to the coordinator)
 
