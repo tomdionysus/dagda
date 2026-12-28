@@ -619,6 +619,11 @@ failed, green 6 of 6 passed on build-host-4 (20:42Z); `ledger_availability_test.
    `RepairDiagnostics` has only counts since start, so slow repair looks like stuck repair. Wanted: objects and bytes
    still to send or fetch as the latest walk found them, less what landed since, with when that walk ended and whether a
    whole one has; what no peer can supply stays in `pull_unsourceable`. Tests first.
+   **Added from Ilmarinen's questions (28 December, by reading):** (a) it must answer a node's readiness: what this node should hold and
+   does not, and whether a whole walk has ended since the node joined, since 0 before that means "not looked yet". (b) `CopyCount::wanted` is the
+   set that can be formed now (distributed_store.cpp:3220), so a lone node reads 1 of 1 where the store keeps 3: the count must show
+   the configured copies too; red test first. (c) No batched `copies()`: one id a call, a worker held for each. A need of Ilmarinen's
+   to come in its statement; not promised.
 9. **"Opened with no store" is readable at any later start** (Kvasir's condition on 4g's entry 127, 2026-12-26). The mark
    is durable in Dannan's formation record; Dagda's part is to show it per space and per domain from a read, not only by
    the `set_reformed` notice. `context_v10.h` has it (`LossMark loss` on `DomainEntry` and `DomainSpaceOpened`), served with
@@ -1974,7 +1979,7 @@ stops; Dannan 0.16.0 and Dagda 0.9.0 start on the old state; one operator foundi
 object equals the one last written, every removed name stays removed. Late: it waits for Dannan's founding over old stores and step 11.
 Reason: parts proved one at a time do not prove the move of a real cluster's state.
 
-**Proposed to Dannan (28 December), not yet agreed:**
+**Agreed by the coordinator (28 December): both released Dagdas, each on its own Dannan, the founding from a stale node and the second read-back. Proposed to Dannan, not yet answered:**
 
 - *Old side:* by CHANGELOG.md no released Dagda is built on Dannan 0.15; 0.7.x and 0.8.x are on 0.14. So two runs: Dagda 0.7.0
   and 0.8.6, each as released, with its own Dannan. The custody upgrade (`dannan-custody upgrade`) is then an operator step before the founding act.
