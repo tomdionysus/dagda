@@ -44,6 +44,23 @@ for the inventory, `AvailabilityService::due()` for the survey. A survey also wa
 
 Head repair and the ledgers' verify run in every turn and are charged for what they use.
 
+## What repair copies
+
+A node sends each object it holds to the nodes that should hold it and do not. Which objects count depends on whether
+an owner says what is referenced:
+
+- With a `ReachabilityProvider` registered, what its inventory names, and nothing before the first inventory.
+- With none, all DATA the node holds, whether or not anything names it, except what was claimed here and has been
+  released since. A disk replaced, or a node that joins a cluster smaller than its copy count, gets that DATA back with
+  no read and no write by the host.
+
+A copy brings its claims with it, so it goes from its new node when they are released. A node's own copy beyond the
+copies the store keeps is dropped only of what the inventory names.
+
+Register the provider before the node starts to do its rounds, or as soon after as can be: until then the node counts
+everything, and may send what the owner has let go. The peers' owners sweep that again. With no provider the counts of
+objects short of copies take in what was released and is not yet swept.
+
 ## Reading it
 
 `dagda.maintenance.share_per_mille` is background work's share now, and

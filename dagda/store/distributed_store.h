@@ -504,7 +504,7 @@ struct DAGDA_EXPORT DistributedStoreOptions {
 /// walk of the store or a probe of a peer (repair is diff only, the maintainer,
 /// 2026-11-04).
 struct DAGDA_EXPORT RepairLists {
-  /// What is referenced, at its generation. Without one repair does nothing.
+  /// What is referenced, at its generation. With neither one nor `unnamed` repair does nothing.
   std::shared_ptr<const contract::InventoryHorizon> inventory;
   /// What is referenced and this node lacks, sorted: what the pull considers.
   std::shared_ptr<const std::vector<ObjectId>> pull;
@@ -518,6 +518,11 @@ struct DAGDA_EXPORT RepairLists {
   /// how many copies each object has, so the one with fewest goes first. None: a
   /// pull's copies are not known, and it goes before every object whose are.
   std::shared_ptr<const ledger::PeerHolds> holds{};
+  /// Whether an object the inventory does not name counts all the same, asked of each as it is
+  /// sent: for a node with no owner, where `lacks` names everything held. None: only what the
+  /// inventory names. Such an object is sent to those that lack it, and this node's copy of it is
+  /// never dropped as surplus.
+  std::function<bool(const ObjectId&)> unnamed{};
 };
 
 /// What a repair step did (Macha's RepairResult). A step starts transfers and does not

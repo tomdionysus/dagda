@@ -323,6 +323,11 @@ Added:
   In a tree space that does not declare its values (`SpaceSpec::values_say_references`) it brings the tree nodes and
   what the codec reports, and the basis stays `incomplete`: what a value names unreported is not found.
   `docs/guide/background-work.md`.
+- **Repair copies the DATA that nothing names.** With no `ReachabilityProvider` registered, repair pushed only what a
+  register or declared space named, or nothing at all: a disk lost for good left every other object one copy short until
+  the host wrote it again. A node now sends what it holds to those that should hold it and lack it, except what was
+  claimed here and released. With a provider nothing changes: what it names, and no more.
+  `docs/guide/background-work.md`.
 - **`dagda.heads.<space>.head_offers_deferred`** counts the times a member present did not take a new head. The log line
   that said so at debug is now a warning.
 - A node publishes `dagda.store.owed`, the objects whose copies it still owes nodes that were away, and

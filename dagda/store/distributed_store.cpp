@@ -605,6 +605,9 @@ struct DistributedStore::RepairPlan {
   ObjectId id;
   size_t target = 0;
   std::set<NodeId> keepers;
+  // The inventory names it. A copy here of what it does not name is never surplus: nothing says
+  // the owners' copies are wanted either.
+  bool named = false;
   // A peer could not say whether it holds a copy.
   bool undecided = false;
   // An owner declined the offer: its own repair is fetching the object, or
@@ -679,6 +682,7 @@ struct DistributedStore::RepairState {
   // another made at its address is never taken for it.
   std::shared_ptr<const ledger::PeerLacks> push_source;
   uint64_t push_generation = 0;
+  bool push_everything = false;
   std::shared_ptr<const std::vector<ObjectId>> pull_source;
   std::shared_ptr<const ledger::PeerHolds> holds_source;
   bool listed = false;
@@ -5455,7 +5459,7 @@ void DistributedStore::finish_push(RepairPlan& plan, RepairResult& result) {
     state.push_retries.erase(plan.id);
   // No owner known means nowhere it is kept, not every owner keeping
   // it: the copy stays until a host is known.
-  if (!plan.unreadable && plan.target > 0 && plan.keepers.size() >= plan.target && !plan.keepers.contains(_self) &&
+  if (plan.named && !plan.unreadable && plan.target > 0 && plan.keepers.size() >= plan.target && !plan.keepers.contains(_self) &&
       !_claims.retained(contract::RetentionClass::data, plan.id)) {
     const uint64_t extent = std::max<uint64_t>(1, _options.extent_size);
     const auto admitted = admit_data(FrameType::speculative, extent, no_caller_deadline);
@@ -5654,13 +5658,16 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
   const auto place = (_context.events().count(dannan::status::NodeEvents::membership) << 8) + _data.online_backends();
   const bool place_moved = place != state.place_epoch;
   state.place_epoch = place;
-  // Nothing referenced is known: there is nothing to repair towards.
-  if (!lists.inventory) {
+  // Nothing referenced is known, and an owner is to say: there is nothing to repair towards.
+  const bool everything = static_cast<bool>(lists.unnamed);
+  if (!lists.inventory && !everything) {
     result.complete = state.quiet();
     report_repair(result);
     return result;
   }
-  const auto live = lists.inventory->lookup(contract::RetentionClass::data);
+  const auto named = lists.inventory ? lists.inventory->lookup(contract::RetentionClass::data) : contract::IdLookup();
+  // What counts, asked of each object as it is planned: with no owner, all but what the claims let go.
+  const auto live = everything ? contract::IdLookup([&](const ObjectId& id) { return named.contains(id) || lists.unnamed(id); }) : named;
 
   // One queue of transfers, the object with fewest copies first, whichever way its
   // bytes travel (the repair redesign, stage 2: TODO/2026-11-16-repair-redesign.md).
@@ -5669,11 +5676,11 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
   // neither a keeper nor sent a copy); a pull is one this node should own and lacks.
   // Diff only: the lists are the survey's, nothing walks the store or probes a peer.
   const auto* lacks = lists.lacks.get();
-  const auto generation = lists.inventory->generation();
+  const auto generation = lists.inventory ? lists.inventory->generation() : 0;
   static const std::vector<ObjectId> nothing;
   const auto& pull_list = lists.pull ? *lists.pull : nothing;
-  const bool relisted =
-      lists.lacks != state.push_source || generation != state.push_generation || lists.pull != state.pull_source || lists.holds != state.holds_source;
+  const bool relisted = lists.lacks != state.push_source || generation != state.push_generation || everything != state.push_everything ||
+                        lists.pull != state.pull_source || lists.holds != state.holds_source;
   if (relisted || state.requeue) {
     if (relisted && (state.queue_at || !state.passed.empty())) {
       // A list changed under a pass: what it passed may have changed, so another pass
@@ -5684,12 +5691,14 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       std::sort(state.passed.begin(), state.passed.end());
     }
     state.requeue = false;
-    if (lists.lacks != state.push_source || generation != state.push_generation) state.pushed.clear();
+    // Lists of everything held stand whatever the inventory's generation: what was sent since is still known held.
+    if (lists.lacks != state.push_source || everything != state.push_everything || (!everything && generation != state.push_generation)) state.pushed.clear();
     state.push_source = lists.lacks;
     state.push_generation = generation;
+    state.push_everything = everything;
     state.pull_source = lists.pull;
     state.holds_source = lists.holds;
-    state.listed = lacks && lacks->generation == generation;
+    state.listed = lacks && lacks->everything == everything && (everything || lacks->generation == generation);
     // Every id of every peer's list, with how many peers list it.
     const auto counted = [](const std::map<NodeId, std::shared_ptr<const std::vector<ObjectId>>>& by_peer) {
       std::vector<ObjectId> all;
@@ -5825,6 +5834,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       auto planning = std::make_shared<Plan>();
       auto& plan = *planning;
       plan.id = ids[i];
+      plan.named = named.contains(plan.id);
       plan.retrying = retrying;
       const auto nodes = ranked(plan.id);
       plan.target = std::min(_options.replication, nodes.size());

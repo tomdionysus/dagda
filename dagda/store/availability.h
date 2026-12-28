@@ -95,8 +95,12 @@ struct DAGDA_EXPORT AvailabilitySnapshot {
 /// not, or knows them where this node's does not: those it hands to `learn`, so holders come to
 /// agree, each by its own surveys. It is no change that asks the peers again.
 ///
-/// Nothing is surveyed while a disk is being seeded or before the first
-/// inventory.
+/// Nothing is surveyed while a disk is being seeded or, with an owner, before the first
+/// inventory. With no owner everything held is surveyed, inventory or not, and
+/// unnamed() says which of it counts: asked of an object as it is sent, not of each
+/// difference found. The copies counted then take in what was released and is not yet
+/// swept. A node whose owner registers late sends what the owner let go until it does;
+/// the collector of a peer that has its owner sweeps it.
 ///
 /// refresh() has one owner (the node's maintenance); every reader is
 /// thread-safe and waits on nothing.
@@ -111,12 +115,22 @@ class DAGDA_EXPORT AvailabilityService {
 
   /// Records what other holders say of the classes of objects held here (StoragePool::learn_classes).
   using LearnClasses = std::function<void(std::span<const ledger::ObjectClasses>)>;
+  /// What DATA counts while no owner's provider says what is referenced: everything held, but for
+  /// what was claimed here and is wholly released, which the collector may take.
+  struct Unowned {
+    /// Whether there is no owner now. Thread-safe; waits on nothing.
+    std::function<bool()> now;
+    /// Whether an object was claimed here and every claim is released (contract::ClaimStore::released).
+    std::function<bool(const ObjectId&)> released;
+  };
   /// The most objects one call of it is given.
   static constexpr size_t learn_batch = 256;
 
   /// `ledger` supplies the inventory and this node's held view; both outlive
   /// the service. `learn` is called within refresh(), and may wait on the state device.
-  AvailabilityService(dannan::Context& context, const contract::ObjectLedger& ledger, LearnClasses learn, AvailabilityOptions options = {});
+  /// `unowned`: none, and only what an inventory names is ever surveyed.
+  AvailabilityService(dannan::Context& context, const contract::ObjectLedger& ledger, LearnClasses learn, AvailabilityOptions options = {},
+                      Unowned unowned = {});
   /// Not copied: it is one node's.
   AvailabilityService(const AvailabilityService&) = delete;
   /// Not assigned.
@@ -145,6 +159,10 @@ class DAGDA_EXPORT AvailabilityService {
   /// leaves the last one standing: what this node has gained since is no longer
   /// lacking, and a reader takes it with missing_here().
   Holds peer_holds() const { return _holds.handle(); }
+  /// While no owner says what is referenced, whether an object no inventory names counts all the
+  /// same; none while one does, when only what the inventory names counts. The answer is
+  /// thread-safe and may wait on the state device.
+  std::function<bool(const ObjectId&)> unnamed() const;
   /// The last survey found no reachable node holding it.
   bool unavailable(const ObjectId& id) const;
   /// When refresh() next has something to do with no new event.
@@ -157,6 +175,7 @@ class DAGDA_EXPORT AvailabilityService {
   const contract::ObjectLedger& _ledger;
   const LearnClasses _learn;
   const AvailabilityOptions _options;
+  const Unowned _unowned;
   const dannan::contract::TimeSource& _time;
   const dannan::status::ScopedLogger _logger;
   // The questions refresh() waits on, which the stop ends.
@@ -168,6 +187,7 @@ class DAGDA_EXPORT AvailabilityService {
 
   // refresh()'s own: what the last survey saw.
   bool _surveyed = false;
+  bool _surveyed_everything = false;  // With no owner.
   contract::ObjectLedger::InventoryHandle _joined_inventory;
   contract::HeldIdentity _joined_identity;
   dannan::contract::TimePoint _surveyed_at{};

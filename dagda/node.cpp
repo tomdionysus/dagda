@@ -648,7 +648,9 @@ void Node::open() {
   if (!availability.time) availability.time = _options.maintenance.time;
   availability.replication = _options.store.replication;
   _availability = std::make_unique<store::AvailabilityService>(
-      _context, *_ledger, [this](std::span<const ledger::ObjectClasses> learnt) { _data->learn_classes(learnt); }, availability);
+      _context, *_ledger, [this](std::span<const ledger::ObjectClasses> learnt) { _data->learn_classes(learnt); }, availability,
+      store::AvailabilityService::Unowned{[this] { return registered_provider() == nullptr; },
+                                          [this](const store::ObjectId& id) { return _claims->released(contract::RetentionClass::data, id); }});
 
   _unkept_survey = std::make_unique<store::UnkeptSurvey>(_context, _options.store.control_call);
 

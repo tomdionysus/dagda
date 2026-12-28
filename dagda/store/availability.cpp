@@ -103,17 +103,24 @@ class RemoteTrie final : public ledger::TrieSource {
 
 }  // namespace
 
-AvailabilityService::AvailabilityService(dannan::Context& context, const contract::ObjectLedger& ledger, LearnClasses learn, AvailabilityOptions options)
+AvailabilityService::AvailabilityService(dannan::Context& context, const contract::ObjectLedger& ledger, LearnClasses learn, AvailabilityOptions options,
+                                         Unowned unowned)
     : _context(context),
       _ledger(ledger),
       _learn(std::move(learn)),
       _options(options),
+      _unowned(std::move(unowned)),
       _time(options.time ? *options.time : context.time().source()),
       _logger(context.logger("dagda.availability")) {}
 
 bool AvailabilityService::unavailable(const ObjectId& id) const {
   const auto current = _snapshot.handle();
   return current && current->survey.is_unavailable(id);
+}
+
+std::function<bool(const ObjectId&)> AvailabilityService::unnamed() const {
+  if (!_unowned.now || !_unowned.now()) return {};
+  return [released = _unowned.released](const ObjectId& id) { return !released(id); };
 }
 
 bool AvailabilityService::refresh(const std::function<void()>& pause) {
@@ -128,9 +135,10 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
   // and wake the owner at once for nothing.
   _due.reset();
   if (_retry_at && *_retry_at > now) _due = _retry_at;
+  const bool everything = _unowned.now && _unowned.now();
   // A disk being seeded: what this node holds cannot be named yet. Before
-  // the first inventory there is nothing referenced to join.
-  if (!view.identity.complete || !view.trie || !inventory) {
+  // an owner's first inventory there is nothing referenced to join.
+  if (!view.identity.complete || !view.trie || (!inventory && !everything)) {
     later(now + _options.seed_retry);
     return false;
   }
@@ -160,7 +168,7 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     grew = grew || peers[i].second > _surveyed_peers[i].second;
   }
   // What must be asked of the peers again, whatever it costs.
-  const bool must_ask = !_surveyed || membership != _surveyed_membership || !same_peers || shrank || retry;
+  const bool must_ask = !_surveyed || everything != _surveyed_everything || membership != _surveyed_membership || !same_peers || shrank || retry;
   const bool missing = _surveyed && previous && (!previous->survey.unavailable.empty() || !previous->survey.unknown.empty());
   // What the inventory or this node's holdings changed, or a peer holding
   // more while something is missing (a peer taking bulk writes grows all
@@ -179,13 +187,16 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
   const bool ask = must_ask || !gained_only || (grew && missing);
 
   if (changed) {
-    _missing.publish(inventory->not_held(contract::RetentionClass::data, view.trie->parts(), pause));
+    _missing.publish(inventory ? inventory->not_held(contract::RetentionClass::data, view.trie->parts(), pause) : std::vector<ObjectId>{});
     _joined_inventory = inventory;
     _joined_identity = view.identity;
   }
   const auto missing_here = _missing.handle();
   AvailabilitySnapshot next;
-  next.generation = inventory->generation();
+  next.generation = inventory ? inventory->generation() : 0;
+  const auto counted = everything ? contract::IdLookup([](const ObjectId&) { return true; }) : inventory->lookup(contract::RetentionClass::data);
+  // Held here and lacking here: what the lists are about.
+  const auto objects = everything ? view.trie->size() + missing_here->size() : inventory->size(contract::RetentionClass::data);
   next.surveyed_unix_ms = _context.time().unix_ms();
   bool retry_needed = false;
   if (ask) {
@@ -201,17 +212,18 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
       if (!learnt.empty()) _learn(learnt);
       learnt.clear();
     };
-    next.survey = ledger::survey_by_diff(view.trie, *missing_here, inventory->lookup(contract::RetentionClass::data), sources, diffs, pause, _options.diff,
+    next.survey = ledger::survey_by_diff(view.trie, *missing_here, counted, sources, diffs, pause, _options.diff,
                                          [&](const ObjectId& id, const ledger::HeldClasses& classes) {
                                            learnt.push_back({id, classes});
                                            if (learnt.size() >= learn_batch) tell();
                                          });
     tell();
     ledger::PeerLacks lacks;
-    lacks.generation = inventory->generation();
+    lacks.generation = next.generation;
+    lacks.everything = everything;
     lacks.complete = true;
     ledger::PeerHolds holds;
-    holds.generation = inventory->generation();
+    holds.generation = next.generation;
     holds.complete = true;
     // Macha's lines (ledger/availability.cpp:101, service/availability_service.cpp:473-479
     // at 98b816d): each peer that could not finish, then each diff.
@@ -231,7 +243,7 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
       holds.holds.emplace(hosts[i].id, std::make_shared<const std::vector<ObjectId>>(std::move(diffs[i].holds)));
     }
     if (next.survey.peers_failed && _surveyed && previous) ledger::keep_unavailable(next.survey, previous->survey, view.held);
-    next.copies = ledger::count_copies(inventory->size(contract::RetentionClass::data), lacks, holds, hosts.size(), _options.replication, pause);
+    next.copies = ledger::count_copies(objects, lacks, holds, hosts.size(), _options.replication, pause);
     _lacks.publish(std::move(lacks));
     _holds.publish(std::move(holds));
   } else {
@@ -251,9 +263,8 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
   _surveyed_at = now;
   _surveyed_cost = _time.now() - refresh_started;
   // Macha's line but its path table's word (table=), which stays in Macha's.
-  const auto referenced = inventory->size(contract::RetentionClass::data);
-  _logger.debug("availability surveyed generation=" + std::to_string(next.generation) + " referenced=" + std::to_string(referenced) +
-                " local=" + std::to_string(referenced - std::min<size_t>(referenced, missing_here->size())) +
+  _logger.debug("availability surveyed generation=" + std::to_string(next.generation) + (everything ? " everything=" : " referenced=") +
+                std::to_string(objects) + " local=" + std::to_string(objects - std::min<size_t>(objects, missing_here->size())) +
                 " unavailable=" + std::to_string(next.survey.unavailable.size()) + " unknown=" + std::to_string(next.survey.unknown.size()) +
                 " below_copies=" + std::to_string(next.copies.below) + " last_copy=" + std::to_string(next.copies.last_copy) +
                 " peers=" + std::to_string(next.survey.peers_asked) + " peers_failed=" + std::to_string(next.survey.peers_failed) + " rounds=" +
@@ -269,6 +280,7 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     _retry_at.reset();
   }
   _surveyed = true;
+  _surveyed_everything = everything;
   _surveyed_membership = membership;
   _surveyed_peers = std::move(peers);
   return true;

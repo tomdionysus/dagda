@@ -68,11 +68,15 @@ struct DAGDA_EXPORT PeerDiff {
 };
 
 // Per peer, what is referenced, held here and lacking on that peer, as of a
-// survey; a peer missing from the map could not say. What repair pushes.
+// survey; a peer missing from the map could not say. What repair pushes, once it has
+// asked of each object whether it counts.
 struct DAGDA_EXPORT PeerLacks {
   // The inventory's generation: the lists say nothing about an object
-  // referenced since.
+  // referenced since. Zero without one.
   uint64_t generation = 0;
+  // They name everything held here that the peer lacks, whether or not an inventory names it:
+  // no owner says what is referenced.
+  bool everything = false;
   std::map<dannan::identity::NodeId, std::shared_ptr<const std::vector<ObjectId>>> lacks;
   // Every extent-hosting peer answered.
   bool complete = false;
