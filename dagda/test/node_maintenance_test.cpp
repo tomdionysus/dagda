@@ -2528,6 +2528,8 @@ TEST(NodeMaintenance, ACommitBeforeEveryPassStarvesNoGroupBesideAUser) {
   options.repair.foreground_quiet = 24h;
   auto& a = cluster.add("a", options);
   a.start();
+  // The loop's first pass finds no owner, and ends with nothing moving the time.
+  ASSERT_TRUE(test::wait_until([&] { return local_turns >= 1; }));
   a.dagda_node().activity().note(dannan::sched::FrameType::foreground, 64 * 1024);
   // The loop has passed with no owner to move the time, so it rests at a time that stands still. The registration
   // waits for that pass to end, and the time moved once then makes the next one due; the owner does the rest.
@@ -2538,6 +2540,12 @@ TEST(NodeMaintenance, ACommitBeforeEveryPassStarvesNoGroupBesideAUser) {
   const uint64_t local_before = local_turns;
   time.advance(RestlessOwner::look);
   const auto repair_turns = [&] { return a.repair().gates().ran - repair_before; };
+  // The owner moves the time once it is looked at. Until then this does.
+  ASSERT_TRUE(test::wait_until([&] {
+    if (owner.known_generation() > 0) return true;
+    time.advance(RestlessOwner::look);
+    return false;
+  }));
   // Real time only bounds a hang.
   const bool all = test::wait_until(
       [&] { return owner.walks >= 2 * wanted && owner.collector_turns >= wanted && repair_turns() >= wanted && local_turns - local_before >= wanted; }, 60s);

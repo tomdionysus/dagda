@@ -79,7 +79,7 @@ class AgreeNodes {
           // A message arrives whole or not at all here, so silence is time without the answer.
           send(i, index(to), type, std::move(payload), silence.count() > 0 ? std::min(deadline, silence) : deadline, std::move(done));
         },
-        [](const dannan::identity::NodeId&, const std::string&) { return true; }, &_time,
+        [this](const dannan::identity::NodeId& node, const std::string&) { return _nodes.at(index(node))->serves; }, &_time,
         [this](std::chrono::milliseconds after, std::function<void()> task) { return world.schedule_cancel(after, std::move(task)); },
         [this, i](const std::string& key, std::optional<dannan::net::Bytes> value) {
           if (value)
@@ -93,7 +93,7 @@ class AgreeNodes {
             if (at.second == key && up(at.first) && !_cut.contains({at.first, i})) out.emplace_back(id(at.first), value);
           return out;
         });
-    node.agreement->serve(space, space, node.store);
+    if (node.serves) node.agreement->serve(space, space, node.store);
     std::vector<dannan::identity::NodeId> genesis = _genesis.nodes;
     node.founding = std::make_unique<agree::SpaceFounding>(agree::SpaceFounding::Parts{
         node.id,
@@ -112,11 +112,12 @@ class AgreeNodes {
               [done = std::move(done)](std::optional<dannan::net::Bytes> reply, dannan::agree::Unanswered why) { done(std::move(reply), std::move(why.why)); });
         },
         [this](std::chrono::milliseconds after, std::function<void()> task) { world.after(static_cast<uint64_t>(after.count()), std::move(task)); },
+        [this] { return _time.now(); },
         [agreement = node.agreement.get(), this](std::string name, std::chrono::milliseconds deadline, std::function<void(dannan::agree::Outcome)> done) {
           agreement->found(std::move(name), deadline, world.io.get_executor(), std::move(done));
         },
         world.io.get_executor(), crypto.dannan().entropy, dannan::status::ScopedLogger(sink, "founding")});
-    node.founding->serve(space, node.store);
+    if (node.serves) node.founding->serve(space, node.store);
   }
   // Node `i` stops: its adverts go, and its disk keeps what was synced.
   void stop(size_t i) {
@@ -141,6 +142,8 @@ class AgreeNodes {
   void heal() { _cut.clear(); }
   // Node `i` runs a program from before the act: it does not know the message.
   void set_old(size_t i, bool old) { _nodes.at(i)->old = old; }
+  // Node `i` is a member that does not serve the space, nor say it does: before it is started.
+  void set_bystander(size_t i) { _nodes.at(i)->serves = false; }
   // Node `i` has left the agreed roster for good.
   void retire(size_t i) { _retired.insert(id(i)); }
   // Node `i` keeps a roster of its own: these and no others.
@@ -148,6 +151,8 @@ class AgreeNodes {
   // Only the next `count` requests of an act are delivered, as if the node running it stopped there;
   // none given, all are.
   void pass_founding(std::optional<size_t> count) { _founding_left = count; }
+  // Of the requests of an act still to come, the one after the next `count` is lost, and no other.
+  void lose_founding(size_t count) { _founding_lost = count; }
   size_t founding_requests() const { return _requests.size(); }
   // Every request of an act that node `to` was sent is delivered to it again.
   void redeliver_founding(size_t to) {
@@ -234,6 +239,7 @@ class AgreeNodes {
     std::unique_ptr<dannan::agree::Agreement> agreement;
     std::unique_ptr<agree::SpaceFounding> founding;
     bool old = false;
+    bool serves = true;
   };
 
   template <class Told = dannan::agree::Outcome, class Call>
@@ -275,6 +281,7 @@ class AgreeNodes {
           _founding_left = 0;
           return;
         }
+        if (_founding_lost && (*_founding_lost)-- == 0) return _founding_lost.reset();
         _requests.emplace_back(to, body);
         return founding(to).handle(body,
                                    [reply](dannan::net::Bytes back) { reply(dannan::net::Message{agree::message::founding_reply, std::move(back), {}}); });
@@ -291,6 +298,7 @@ class AgreeNodes {
   std::set<dannan::identity::NodeId> _retired;
   std::map<size_t, std::set<dannan::identity::NodeId>> _known;
   std::optional<size_t> _founding_left;
+  std::optional<size_t> _founding_lost;
   std::vector<std::pair<size_t, dannan::net::Bytes>> _requests;
   std::vector<std::unique_ptr<Node>> _nodes;
 };

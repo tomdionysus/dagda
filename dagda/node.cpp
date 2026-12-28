@@ -684,6 +684,7 @@ void Node::open() {
                                     done(std::nullopt, "this node has never heard from it");
                                   },
                                   [this](std::chrono::milliseconds delay, std::function<void()> task) { _context.time().after(delay, std::move(task)); },
+                                  [this] { return _context.time().now(); },
                                   [this](std::string space, std::chrono::milliseconds deadline, std::function<void(dannan::agree::Outcome)> done) {
                                     _context.agreement().found(std::move(space), deadline, _context.time().executor(), std::move(done));
                                   },

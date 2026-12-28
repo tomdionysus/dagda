@@ -23,6 +23,7 @@
 #include "dagda/export.h"
 #include "dannan/agree/agreement.h"
 #include "dannan/context.h"
+#include "dannan/contract/time_source.h"
 #include "dannan/crypto/ports.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/net/message.h"
@@ -132,7 +133,10 @@ class DAGDA_EXPORT SpaceFounding {
     std::function<void(const dannan::identity::NodeId&, dannan::net::MessageType, dannan::net::Bytes, std::chrono::milliseconds, Answer)> call;
     /// Runs a task later.
     std::function<void(std::chrono::milliseconds, std::function<void()>)> after;
-    /// Agreement::found() for a space: its last step.
+    /// The steady time, by which an act ends.
+    std::function<dannan::contract::TimePoint()> now;
+    /// Agreement::found() for a space, the last step. Called only on a node that serves the space:
+    /// one that does not may not propose in it, and asks a member that votes to do this.
     std::function<void(std::string, std::chrono::milliseconds, std::function<void(dannan::agree::Outcome)>)> agree;
     /// Where its own work runs.
     boost::asio::any_io_executor executor;
@@ -157,6 +161,7 @@ class DAGDA_EXPORT SpaceFounding {
   void handle(std::span<const uint8_t> request, std::function<void(dannan::net::Bytes)> reply);
 
   /// Founds `space`, or finishes an act that was interrupted, here or on another node. Safe to repeat.
+  /// This node need not serve the space.
   /// It destroys nothing, but where every member has lost the space it makes an empty one, so an
   /// operator with a backup restores that first.
   void found(std::string space, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(FoundingReport)> done);

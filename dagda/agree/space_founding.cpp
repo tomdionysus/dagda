@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <boost/asio/post.hpp>
+#include <limits>
 #include <map>
 #include <utility>
 
@@ -32,15 +33,17 @@ namespace {
 
 constexpr uint8_t version = 1;
 constexpr size_t max_space = 1024;
+constexpr size_t max_why = 1024;
 constexpr size_t max_bound = 64;
 constexpr size_t max_roster = 65536;
 
-enum class Step : uint8_t { ask = 0, bind = 1, open = 2 };
+enum class Step : uint8_t { ask = 0, bind = 1, open = 2, agree = 3 };
 
 struct Request {
   Step step = Step::ask;
   Token act{};
-  Token opening{};  // Bind only: the opening the member told.
+  Token opening{};      // Bind only: the opening the member told.
+  uint32_t within = 0;  // Agree only: the milliseconds the member has for it.
   std::string space;
 };
 
@@ -50,6 +53,9 @@ struct Reply {
   DurableStore::Founding store;
   // Who the member counts as members: each node keeps its own roster.
   std::vector<NodeId> roster;
+  // Agree only: whether the space's table is agreed, and why not.
+  bool agreed = false;
+  std::string why;
 };
 
 Bytes encode(const Request& request) {
@@ -58,6 +64,7 @@ Bytes encode(const Request& request) {
   out.u8(static_cast<uint8_t>(request.step));
   out.raw(request.act);
   out.raw(request.opening);
+  out.u32(request.within);
   out.string(request.space);
   return out.take();
 }
@@ -67,10 +74,11 @@ Request decode_request(std::span<const uint8_t> bytes) {
   if (const auto got = in.u8(); got != version) throw dannan::net::DecodeError("a founding request of version " + std::to_string(got));
   Request out;
   const auto step = in.u8();
-  if (step > static_cast<uint8_t>(Step::open)) throw dannan::net::DecodeError("a founding request with an unknown step");
+  if (step > static_cast<uint8_t>(Step::agree)) throw dannan::net::DecodeError("a founding request with an unknown step");
   out.step = static_cast<Step>(step);
   out.act = in.fixed<16>();
   out.opening = in.fixed<16>();
+  out.within = in.u32();
   out.space = in.string(max_space);
   in.finish();
   return out;
@@ -80,7 +88,8 @@ Bytes encode(const Reply& reply) {
   dannan::net::Writer out;
   out.u8(version);
   out.u8(reply.serving ? 1 : 0);
-  out.u8(static_cast<uint8_t>((reply.store.kept ? 1 : 0) | (reply.store.failed ? 2 : 0) | (reply.store.done ? 4 : 0) | (reply.votes ? 8 : 0)));
+  out.u8(static_cast<uint8_t>((reply.store.kept ? 1 : 0) | (reply.store.failed ? 2 : 0) | (reply.store.done ? 4 : 0) | (reply.votes ? 8 : 0) |
+                              (reply.agreed ? 16 : 0)));
   out.raw(reply.store.opening);
   out.u8(reply.store.opened ? 1 : 0);
   out.raw(reply.store.opened.value_or(Token{}));
@@ -88,6 +97,7 @@ Bytes encode(const Reply& reply) {
   for (const auto& act : reply.store.bound) out.raw(act);
   out.u32(static_cast<uint32_t>(reply.roster.size()));
   for (const auto& id : reply.roster) out.raw(id.bytes);
+  out.string(reply.why.substr(0, max_why));
   return out.take();
 }
 
@@ -101,6 +111,7 @@ Reply decode_reply(std::span<const uint8_t> bytes) {
   out.store.failed = (flags & 2) != 0;
   out.store.done = (flags & 4) != 0;
   out.votes = (flags & 8) != 0;
+  out.agreed = (flags & 16) != 0;
   out.store.opening = in.fixed<16>();
   const bool opened = in.u8() != 0;
   const auto by = in.fixed<16>();
@@ -111,8 +122,20 @@ Reply decode_reply(std::span<const uint8_t> bytes) {
   const auto members = in.u32();
   if (members > max_roster) throw dannan::net::DecodeError("a founding reply with too long a roster");
   for (uint32_t i = 0; i < members; ++i) out.roster.push_back(NodeId{in.fixed<16>()});
+  out.why = in.string(max_why);
   in.finish();
   return out;
+}
+
+// A peer's answer read, or why there is none.
+std::optional<Reply> read_reply(const std::optional<Bytes>& payload, std::string& why) {
+  if (!payload) return std::nullopt;
+  try {
+    return decode_reply(*payload);
+  } catch (const std::exception& error) {
+    why = std::string("its answer cannot be read: ") + error.what();
+    return std::nullopt;
+  }
 }
 
 // What one member said last, and how the report has it.
@@ -201,7 +224,7 @@ class SpaceFounding::Core : public std::enable_shared_from_this<Core> {
              bool look_only) DANNAN_EXCLUDES(_mutex) {
     auto act = std::make_shared<Act>();
     act->space = std::move(space);
-    act->deadline = deadline;
+    act->until = _parts.now() + deadline;
     act->executor = std::move(executor);
     act->done = std::move(done);
     act->look_only = look_only;
@@ -236,7 +259,7 @@ class SpaceFounding::Core : public std::enable_shared_from_this<Core> {
   struct Act {
     Token id{};
     std::string space;
-    std::chrono::milliseconds deadline{0};
+    dannan::contract::TimePoint until;
     boost::asio::any_io_executor executor;
     std::function<void(FoundingReport)> done;
     bool look_only = false;
@@ -247,6 +270,8 @@ class SpaceFounding::Core : public std::enable_shared_from_this<Core> {
     size_t waiting = 0;
     // Those told to open.
     std::set<NodeId> opening;
+    // Those asked to agree the space's table.
+    std::set<NodeId> agreeing;
   };
   using ActPtr = std::shared_ptr<Act>;
 
@@ -266,6 +291,11 @@ class SpaceFounding::Core : public std::enable_shared_from_this<Core> {
     });
   }
 
+  // What is left of an act's time.
+  std::chrono::milliseconds left(const ActPtr& act) const {
+    return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(act->until - _parts.now()));
+  }
+
   // This node's own part of an act: what its store proves, and does.
   void answer(const Request& request, std::function<void(Reply)> told) DANNAN_REQUIRES(_mutex) {
     const auto roster = _parts.members();
@@ -276,7 +306,7 @@ class SpaceFounding::Core : public std::enable_shared_from_this<Core> {
     reply.serving = true;
     const auto store = found->second.store;
     // The store is held weakly: its last work may outlive it, and must not keep it.
-    auto then = [weak = std::weak_ptr<DurableStore>(store), reply = std::move(reply), told = std::move(told)](DurableStore::Founding founding) mutable {
+    auto then = [weak = std::weak_ptr<DurableStore>(store), reply, told](DurableStore::Founding founding) mutable {
       const auto held = weak.lock();
       reply.votes = held && held->ready();
       reply.store = std::move(founding);
@@ -289,30 +319,35 @@ class SpaceFounding::Core : public std::enable_shared_from_this<Core> {
         return store->bind(request.act, request.opening, std::move(then));
       case Step::open:
         return store->open_for(request.act, std::move(then));
+      case Step::agree:
+        if (!store->ready()) {
+          reply.why = "its store does not vote";
+          return told(std::move(reply));
+        }
+        reply.votes = true;
+        return _parts.agree(request.space, std::chrono::milliseconds(request.within),
+                            [reply = std::move(reply), told = std::move(told)](dannan::agree::Outcome outcome) mutable {
+                              reply.agreed = outcome.committed;
+                              reply.why = std::move(outcome.why);
+                              told(std::move(reply));
+                            });
     }
   }
 
   void send(const ActPtr& act, const NodeId& to, Step step, const Token& token, const Token& opening, void (Core::*next)(const ActPtr&))
       DANNAN_REQUIRES(_mutex) {
     ++act->waiting;
-    const Request request{step, token, opening, act->space};
+    const Request request{step, token, opening, 0, act->space};
     if (to == _parts.self)
       return answer(request, [weak = weak_from_this(), act, to, next](Reply reply) {
         if (const auto self = weak.lock())
           self->go_on(act, [act, to, next, reply = std::move(reply)](Core& core) DANNAN_REQUIRES(core._mutex) { core.arrived(act, to, reply, {}, next); });
       });
-    _parts.call(to, message::founding, encode(request), std::min(_options.ask, act->deadline),
+    _parts.call(to, message::founding, encode(request), std::min(_options.ask, left(act)),
                 [weak = weak_from_this(), act, to, next](std::optional<Bytes> payload, std::string why) {
                   const auto self = weak.lock();
                   if (!self) return;
-                  std::optional<Reply> reply;
-                  if (payload) {
-                    try {
-                      reply = decode_reply(*payload);
-                    } catch (const std::exception& error) {
-                      why = std::string("its answer cannot be read: ") + error.what();
-                    }
-                  }
+                  auto reply = read_reply(payload, why);
                   self->go_on(act, [act, to, next, reply = std::move(reply), why = std::move(why)](Core& core)
                                        DANNAN_REQUIRES(core._mutex) { core.arrived(act, to, reply, why, next); });
                 });
@@ -335,7 +370,7 @@ class SpaceFounding::Core : public std::enable_shared_from_this<Core> {
     for (const auto& id : _parts.genesis)
       if (!roster.contains(id)) act->members[id].member = {id, State::retired, false, "it has left the roster"};
     if (!roster.contains(_parts.self)) return finish(act, Result::held, "this node is not in the agreed roster it knows");
-    _parts.after(act->deadline, [weak = weak_from_this(), act] {
+    _parts.after(left(act), [weak = weak_from_this(), act] {
       if (const auto self = weak.lock())
         self->go_on(act, [act](Core& core) DANNAN_REQUIRES(core._mutex) { core.finish(act, Result::held, "the deadline passed while " + act->stage); });
     });
@@ -436,15 +471,43 @@ class SpaceFounding::Core : public std::enable_shared_from_this<Core> {
     return out;
   }
 
+  // Only a node that serves the space may propose in it: any other asks the members that vote.
   void agree(const ActPtr& act, Result result) DANNAN_REQUIRES(_mutex) {
     act->stage = "the space's table was being agreed";
-    _parts.agree(act->space, act->deadline, [weak = weak_from_this(), act, result](dannan::agree::Outcome outcome) {
+    if (!_spaces.contains(act->space)) return agree_through(act, result, "no member that answered votes");
+    _parts.agree(act->space, left(act), [weak = weak_from_this(), act, result](dannan::agree::Outcome outcome) {
       if (const auto self = weak.lock())
-        self->go_on(act, [act, result, outcome = std::move(outcome)](Core& core) DANNAN_REQUIRES(core._mutex) {
-          if (!outcome.committed) return core.finish(act, Result::held, "the space's table is not agreed yet, so run this again: " + outcome.why);
-          core.finish(act, result, {});
-        });
+        self->go_on(act, [act, result, outcome = std::move(outcome)](Core& core)
+                             DANNAN_REQUIRES(core._mutex) { core.agreed(act, result, outcome.committed, outcome.why); });
     });
+  }
+  void agreed(const ActPtr& act, Result result, bool committed, const std::string& why) DANNAN_REQUIRES(_mutex) {
+    if (!committed) return finish(act, Result::held, "the space's table is not agreed yet, so run this again: " + why);
+    finish(act, result, {});
+  }
+  // One member after another, each with its share of the time left, so that one that has stopped
+  // leaves time to ask the next. What each showed of its store stands in the report whatever it answers.
+  void agree_through(const ActPtr& act, Result result, std::string why) DANNAN_REQUIRES(_mutex) {
+    std::vector<NodeId> untried;
+    for (const auto& [id, heard] : act->members)
+      if (heard.member.votes && !act->agreeing.contains(id)) untried.push_back(id);
+    if (untried.empty()) return agreed(act, result, false, why);
+    const auto to = untried.front();
+    act->agreeing.insert(to);
+    const auto within = std::max(std::chrono::milliseconds(1), left(act) / static_cast<int64_t>(untried.size()));
+    const auto told_within = static_cast<uint32_t>(std::min<int64_t>(within.count(), std::numeric_limits<uint32_t>::max()));
+    _parts.call(to, message::founding, encode(Request{Step::agree, act->id, {}, told_within, act->space}), within,
+                [weak = weak_from_this(), act, result, to](std::optional<Bytes> payload, std::string failure) {
+                  const auto self = weak.lock();
+                  if (!self) return;
+                  const auto reply = read_reply(payload, failure);
+                  const bool committed = reply && reply->agreed;
+                  auto said = dannan::identity::to_string(to) + ": " + (reply ? reply->why : failure);
+                  self->go_on(act, [act, result, committed, said = std::move(said)](Core& core) DANNAN_REQUIRES(core._mutex) {
+                    if (committed) return core.agreed(act, result, true, {});
+                    core.agree_through(act, result, said);
+                  });
+                });
   }
 
   void finish(const ActPtr& act, Result result, std::string why) DANNAN_REQUIRES(_mutex) {
@@ -505,7 +568,7 @@ class SpaceFounding::Core : public std::enable_shared_from_this<Core> {
     } else {
       auto act = std::make_shared<Act>();
       act->space = space;
-      act->deadline = _options.ask;
+      act->until = _parts.now() + _options.ask;
       act->executor = _parts.executor;
       act->done = [](auto&&) {};
       act->look_only = true;
