@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 20:30Z).** Repair of what nothing names is closed (`d68ae862`, pin `f84d4f5f`; the whole suite in `COMPLETED.md`).
+**Now (28 December, 20:35Z).** Repair of what nothing names is closed (`d68ae862`, pin `f84d4f5f`; the whole suite in `COMPLETED.md`).
 
 Running:
 - build-host-2, three cores, claim `lanes`: the full build of `b75b9b42` (lanes and memory waits) is **clean, 255 of 255, no errors** (`/srv/dagda-mends`). The first start (20:22Z) was a run fault: the test directories in the new tree were not the test user's, so 286 cases stopped before their bodies; it counts for nothing. Started again: the 287 named cases of the owed pass and the memory waits (`run.sh named1`, filter in `build/scratch/lanes/filter1.txt`, `named1.exit`, `named1.log`). `LedgerShadowClaims`' and other due reds are not among them. Then the breaks (`breaks.sh`), then the claim is released.
@@ -48,7 +48,12 @@ Next, in order (the first two are done):
 - *Three changes to that shape, found by reading `remove_here` (28 December, 20:30Z; to be told to the coordinator with the code).*
   1. *An author the listing already covers is left out of the record as it is written.* The delete's clock names every author the caller has seen, and it would be stored once for each object. The entry is needed only while no complete listing covers its number: left out when a space that can say its references covers it in the last listing and that listing does not name the object. The same test ends an entry later, so there is one predicate for both. A delete on a member that is up to date then writes no record and costs no sync.
   2. *The judge asks the record first, before the space is looked for.* Had the claim come before the delete, the delete's own clock would have released it, whatever its space. So a claim whose space cannot be told, or whose heads cannot be read, is still answered `over` when a record covers it.
-  3. *A clock too long for one record* (16 KiB, about 680 authors): to settle. Read first what the delete's message allows. It must never be cut short silently.
+  3. *A clock is kept once, not once for each object.* The message allows `max_remove_clock` authors (store/messages.h) and `max_remove_batch` objects; one record holds about 680 authors, and a member that never opened the space, or has no listing yet after a start, can leave none out. So one trie holds three kinds of record, told apart by their first byte:
+     - an object's, under its id: the time of its first delete, and the hashes of the clocks that cover it;
+     - a clock's head, under a hash of its content: how many objects name it, its number of authors, and each page's first author;
+     - a clock's pages, under a hash of the clock and the page's number: authors in order, up to 512 a page.
+     The same delete asked again gives the same hash, so it adds nothing. A question about one claim reads the object's record, a head and one page. Every change of one batch goes in one `apply()`, so an object's record and its clocks' counts are never apart; a clock goes with the last object that names it. At most two clocks come of one delete: the whole one for objects the listing still names, the shortened one for the rest. An object under more clocks than its record holds: the clocks are merged into one, never cut short.
+     The class: `ledger::DeleteRecords` in `ledger/delete_records.{h,cpp}`; `note(ids, clock, listing, now)`, `covers(id, dot)`, a bounded `end(listing, limit)`, and the count and oldest time. Its unit tests come first.
 - *Where it goes:* a port the store server is given (the root wires the node's), so that `storage_server.cpp` knows no space. Bytes and claim are written under the one stripe if any of the object's claims says write; bytes missing and not held: absent.
 - *Senders:* `claim_on_members`, `claim_step`, `claim_placed_on`, `push_control_to`, `offer_control_on` in distributed_store.cpp; the space is carried from heads/spaces.cpp `retain_on_peers` and `owe_peers`, which drop it today (`retention_dot`). `over` and `stands` end that member's debt; `absent` places the bytes; `unchecked`, or no answer, keeps it.
 
