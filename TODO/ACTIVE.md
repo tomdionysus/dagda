@@ -6,27 +6,27 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 15:15Z).** Two runs, pin `f84d4f5f`, two cores each:
-- build-host-4 (claimed to 16:36Z): repair's slice one compiles, then its named cases run (`slice1.exit`). Due red: `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (test 18), `.OneHolderSendsAReplacedNodeEachControlObject`, `.APeerThatRefusesTheControlQuestionStillGetsItsData`, the CONTROL halves of `.AReplacedNodeGetsBackWhatNothingNames` and `.ANodeThatJoinsASmallClusterGetsWhatNothingNames`, and `SmallClaimedObjects.ComeBackForWhatTheyWeigh`. Due green: `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim` and `.AHolderBackAfterTheReleaseLeavesNoCopyBehind` (the second still to be seen red with the claims left off the copy).
-- build-host-3 (claimed to 16:09Z): the breaks `nolist` and `firstmissing` again (`breaks2.exit`); both must be red. A `break-firstmissing.exit` older than `breaks2.sh`'s run is the first run's.
+**Now (28 December, 15:25Z).** One run, pin `f84d4f5f`: build-host-4 (two cores, claimed to 16:36Z) compiles repair's slice one, then runs its named cases (`slice1.exit`).
+- Due green: `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim`, `.AHolderBackAfterTheReleaseLeavesNoCopyBehind`, and the DATA halves of the two `StoreRepair` cases next named.
+- Due red: `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (test 18), `.OneHolderSendsAReplacedNodeEachControlObject`, `.APeerThatRefusesTheControlQuestionStillGetsItsData`, the CONTROL halves of `.AReplacedNodeGetsBackWhatNothingNames` and `.ANodeThatJoinsASmallClusterGetsWhatNothingNames`, and `SmallClaimedObjects.ComeBackForWhatTheyWeigh` (the restore's charge).
 
-**On `feature/space-references`, local, nothing pushed past `eeac9ce2`:** the CONTROL-gap mends (`54f16bc3`, `bd71d068`; squash the two before the push, the first may not compile alone), a new case on the walk going on past a missing node (`c270a4e1`), and repair's slice one, DATA with no owner, with its guide page and changelog entry (`dc9126ea`, compiling, not yet run).
+**`feature/space-references` is pushed as far as `60fa9a88`** (the CONTROL-gap mends and their cases). `54f16bc3` and `bd71d068` are one commit now, `0ee9cc4e`, with the same content; the record's counts under `bd71d068` stand for it. Local, not pushed until they compile: slice one (`2a52607f`, was `dc9126ea`) and slice two (`216edd3b`, was `065b51ff`).
+
+The coordinator has the report (sent 15:18Z): the counts, the breaks, and two choices of Dagda's own (Decisions). Work goes on under both unless it objects.
 
 Next, in order:
-1. Read the two runs by name; release each claim as its run ends.
-2. Tell the coordinator: the repair group's end (127 ran, 5 red, all due), the sim reds after the mend (none: 15 ran, 15 passed), the neighbours (273 ran, 16 red, all due), the declared-space finding and its mend (Decisions), the breaks.
-3. Squash, scan for names and hosts, push `feature/space-references` (fast-forward).
-4. **Slice two, the class through the claims path: written, not compiled** (the branch's tip). Compile it with slice three.
-5. **Slice three, CONTROL's survey and push:** the shape is in `2026-12-11-repair-unnamed.md`. The guide's "All DATA" then takes in CONTROL.
-6. `Restorer::restore` (repair.cpp:32) charges what came, not an extent. Then measure the survey on a Pi at 10,000, 100,000 and 1,000,000 claimed.
-7. (d) one owed lane for each peer; then (e) the collection rule. Both below.
+1. Read slice one's run by name; release the claim as it ends.
+2. **Slice three, CONTROL's survey and push:** the shape is in `2026-12-11-repair-unnamed.md`; no code yet. The guide's "All DATA" then takes in CONTROL. Compile it with slice two, run the named cases, push, report.
+3. `Restorer::restore` (repair.cpp:32) charges what came, not an extent. Then measure the survey on a Pi at 10,000, 100,000 and 1,000,000 claimed.
+4. `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` seen red once with the claims left off the copy.
+5. (d) one owed lane for each peer; then (e) the collection rule. Both below.
 
-In hand on `feature/space-references`, all local, nothing pushed past `eeac9ce2`:
+In hand on `feature/space-references`, pushed:
 - *The start-up memory tests* (`792165ce`): `StoreMemoryWait.ANodeWhoseMemoryCannotHoldAnExtentOfAClassOpensAndSaysSo` and `.ANodeWithRoomForEveryClassSaysNoneIsShort`; red until the code. A background class's room is the capacity less the control, foreground and loader reserves; the reassembly reserve is not taken off (Dannan retained_memory.cpp:161-164).
 - *Work done after its sender gave up* (`8682757f`): `StoreLateWork.AClaimIsNotMadeOnceItsSenderHasGivenUp` and `.AClaimedPutIsNotStoredOnceItsSenderHasGivenUp`. They build the messages by hand, so they must carry the time left once the messages do.
 - *The freeing rule's hole* (`f3f3df6b`): `StoreUnkept.AClaimThatPassesToAMemberAlreadyAskedKeepsTheObject` (needs the second round) and `.AClaimThatPassesAtEveryQuestionKeepsTheObject` (needs the watches). By reading, the hole is in today's code for CONTROL: `UnkeptSurvey::unkept` (unkept.cpp:68) asks each peer once, one after another.
 - *The two late paths' red tests* (`3bf6825e`): `NodeDeclaredSpaces.TheWalkOfAMemberBehindMakesNoClaimItsHeadsArePast` and `.ACopyRepairPlacesIsNotClaimedWhereTheHeadsArePastItsClaim`. The second counts messages by `brings()`, which must follow the push when bytes and claim travel in one new message.
-- *The mend for a commit over a missing object: committed, not pushed* (`7394bf45`, under it). `ClaimBarrier::retain_control_here` answers `ControlClaimed` (recorded, and what no node present gave); a CONTROL object in `Introduced::brought` and not carried is refused as DATA is; both refusals name the first eight objects and count the rest. To turn green: `NodeDeclaredSpaces.ACommitOverAMissing{Data,Control}ObjectIsRefusedAndSaysWhich`. To stay green: `...ACommitThatStillNames{Data,Control}WhoseHolderIsAwayIsMade`, seen red once with the carried objects checked too. New: `HeadsCommit.AControlObjectNobodyPresentGivesRefusesTheCommitAndSaysWhich`. `HeadsCommit.AnObjectNobodyPresentHolds...` now asserts the id as well (stricter). A merge is not refused: it brings nothing of its own.
+- *The mend for a commit over a missing object: committed and pushed* (`7394bf45`, under it). `ClaimBarrier::retain_control_here` answers `ControlClaimed` (recorded, and what no node present gave); a CONTROL object in `Introduced::brought` and not carried is refused as DATA is; both refusals name the first eight objects and count the rest. To turn green: `NodeDeclaredSpaces.ACommitOverAMissing{Data,Control}ObjectIsRefusedAndSaysWhich`. To stay green: `...ACommitThatStillNames{Data,Control}WhoseHolderIsAwayIsMade`, seen red once with the carried objects checked too. New: `HeadsCommit.AControlObjectNobodyPresentGivesRefusesTheCommitAndSaysWhich`. `HeadsCommit.AnObjectNobodyPresentHolds...` now asserts the id as well (stricter). A merge is not refused: it brings nothing of its own.
   - *Seen on the way, not settled:* a node-local space claims no CONTROL object a value names (`NodeLocalClaimBarrier`), so nothing would keep one; it refuses DATA. Read whether any codec can name one there.
 - A case about CONTROL going must step the passes' own clock (`options.maintenance.time`) as well as the wall.
 - *Cases 100 to 102 are mended* (`aa6f945a`; `COMPLETED.md`): 3 ran, 100 and 101 red by their own assertions, 102 green. The merge case under `mergehold` counts: line 592 proves the object this node's to sweep before the merge, and it held; line 631 fails because the sweep took the object and its record with it.
@@ -2070,9 +2070,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **CONTROL's push takes two turns, around DATA's step** (28 December, Dagda's own; the coordinator told, 15:18Z). Objects with fewer copies than the copy count go before DATA; those short only of "every node" go after it. Reason: what could be lost goes first, and a joining node's whole CONTROL set does not hold DATA back.
 - **With no owner registered, repair copies every DATA object held, except what was claimed here and wholly released (Dagda, 28 December 2026; the design accepted 11 December).** The filter is asked at the push, not in the survey, so a survey needs no inventory; lists made in one mode are never read in the other, and a change of mode asks the peers again. Known limits, in the guide: the counts of copies take in what was released and not yet swept; a node whose owner registers late sends what the owner let go until then, and the peers' owners sweep it.
 - **Repair drops a surplus local copy only of what an inventory names (Dagda, 28 December 2026).** With no inventory, or for an object the inventory does not name, the push may send copies and never removes the one here. Reason: with the filter gone from the survey, objects nothing names reach `finish_push`, and the design says that with no inventory nothing is removed. Cost: a surplus copy of an unnamed object stays, as it does today.
-- **Repair's second list reads register and declared spaces too while the inventory is missing or incomplete** (28 December, Dagda's own; the coordinator to be told). Chosen over having the inventory name a tree in part: it asks no peer, leaves the collector's inventory as it is, and costs nothing when the inventory is whole.
+- **Repair's second list reads register and declared spaces too while the inventory is missing or incomplete** (28 December, Dagda's own; the coordinator told, 15:18Z). Chosen over having the inventory name a tree in part: it asks no peer, leaves the collector's inventory as it is, and costs nothing when the inventory is whole.
 
 - **A fetched CONTROL copy takes its sender's claims from the reply that carries it** (the coordinator, 28 December). `control_object_reply`
   carries them and they are recorded before the bytes, so there is no moment with a copy and no claim. The cost, one state write on a read
