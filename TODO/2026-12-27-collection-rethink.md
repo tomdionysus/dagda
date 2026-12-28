@@ -181,12 +181,24 @@ object and generation included:
   or whose heads cannot be read, is listed as not checked. The exit is clean only when every space was
   checked and every object is held.
 - **It is background work:** its reads are bounded, each with its deadline, and it can be stopped.
+- **It opens no store** (the coordinator, 28 December). The check runs inside the running node, over the
+  stores that node already has open, and asks the members the same way. No tool opens a node's store
+  beside it. Why: opening a `LocalStore` removes `.tmp` and `.compact-` files, cuts a pack's torn tail,
+  may write the accounting file and make directories, and takes no lock itself. On a running node those
+  are writes under way: an append is two writes, header then body, at an offset the node keeps in memory,
+  so a cut from outside can lose a record and misplace every later one in that pack. A copy that does
+  not open is reported by the check, never mended or removed by it.
 
 Red tests: a head over a missing CONTROL object, and one over a missing DATA object, each reported with
 space, head and object; the second of two heads checked too; the only holder away gives "not known",
 then "held" when it returns; a corrupt only copy counts as not held; a missing tree node reported and
 its siblings still checked; a space not open listed as not checked; nothing on any node changed by the
-check; a read of the missing object fails by name.
+check; a read of the missing object fails by name. And, by itself: with the node's opening scan done, a
+`.tmp` file under `objects`, a `.compact-` file under `packs` and a pack with a torn tail are planted in
+its CONTROL store and a DATA backend; the check runs to its end; all three are there byte for byte, and
+no file under either root was made, removed or changed. Seen red with the check opening a `LocalStore`
+on the root. (Not written yet: the check has no call to test. It is written first, with the call's
+declaration, before any of the check's code.)
 
 ### 4. Ends, so nothing grows without removal
 
