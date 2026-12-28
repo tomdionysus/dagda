@@ -979,7 +979,12 @@ struct DistributedStore::OwedPass {
 class DistributedStore::OwedLanes {
  public:
   using Pass = std::shared_ptr<OwedPass>;
-  using Body = std::function<void(std::stop_token, NodeId, Pass)>;
+  // What a lane has to do: a pass, the claims of copies that landed on its peer, or both.
+  struct Work {
+    Pass pass;
+    std::vector<PlacedCopy> placed;
+  };
+  using Body = std::function<void(std::stop_token, NodeId, Work)>;
 
   // `peer` is back: it is asked again, whatever a lane still waiting on it comes to say.
   void back(const NodeId& peer) DANNAN_EXCLUDES(_mutex) {
@@ -995,41 +1000,46 @@ class DistributedStore::OwedLanes {
     std::vector<std::jthread> ended;
     Lock lock(_mutex);
     if (everyone) _quiet.clear();
-    for (auto lane = _lanes.begin(); lane != _lanes.end();) {
-      if (!lane->second.ended) {
-        ++lane;
-        continue;
-      }
-      ended.push_back(std::move(lane->second.thread));
-      lane = _lanes.erase(lane);
-    }
+    take_ended(ended);
     for (const auto& [peer, record] : pass->peers) {
       if (!pass->asks(peer)) continue;
       if (const auto found = _lanes.find(peer); found != _lanes.end()) {
-        found->second.next = pass;
+        found->second.next.pass = pass;
         continue;
       }
       if (const auto quiet = _quiet.find(peer); quiet != _quiet.end() && quiet->second == record.incarnation) continue;
-      auto& lane = _lanes[peer];
-      try {
-        lane.thread = std::jthread([body, peer, pass](std::stop_token stop) { body(stop, peer, pass); });
-      } catch (...) {
-        _lanes.erase(peer);
-        throw;
-      }
+      start(peer, {pass, {}}, body);
     }
   }
 
-  // The lane's own last word on a pass: the next one to work through, or nothing when it has ended.
-  // `silent` for the peer as it ran under `incarnation`.
-  Pass done(const NodeId& peer, bool silent, const NodeId& incarnation) DANNAN_EXCLUDES(_mutex) {
+  // Gives the peer's lane the copies that landed on it, the lane keeping `most` at the most. Those it did
+  // not take are left in `copies`. A quiet peer is asked: it has just answered. The owed thread's.
+  void give_placed(const NodeId& peer, std::vector<PlacedCopy>& copies, size_t most, const Body& body) DANNAN_EXCLUDES(_mutex) {
+    // Joined as this goes, after the lock.
+    std::vector<std::jthread> ended;
+    Lock lock(_mutex);
+    take_ended(ended);
+    const auto found = _lanes.find(peer);
+    if (found == _lanes.end()) {
+      start(peer, {nullptr, copies}, body);
+      copies.clear();
+      return;
+    }
+    auto& waiting = found->second.next.placed;
+    const auto taken = static_cast<std::ptrdiff_t>(std::min(copies.size(), most - std::min(most, waiting.size())));
+    waiting.insert(waiting.end(), copies.begin(), copies.begin() + taken);
+    copies.erase(copies.begin(), copies.begin() + taken);
+  }
+
+  // The lane's own last word on its work: what to do next, or nothing when it has ended. `silent`, the
+  // incarnation that did not answer the pass, if one did not.
+  Work done(const NodeId& peer, const std::optional<NodeId>& silent) DANNAN_EXCLUDES(_mutex) {
     Lock lock(_mutex);
     auto& lane = _lanes.at(peer);
-    auto next = std::move(lane.next);
-    lane.next.reset();
+    auto next = std::exchange(lane.next, {});
     if (silent && !lane.back) {
-      _quiet.insert_or_assign(peer, incarnation);
-      next.reset();
+      _quiet.insert_or_assign(peer, *silent);
+      next.pass.reset();
     }
     lane.back = false;
     lane.ended = !next;
@@ -1088,11 +1098,30 @@ class DistributedStore::OwedLanes {
  private:
   static constexpr size_t most_bodies = 4;
   struct Lane {
-    Pass next;
+    Work next;
     bool back = false;
     bool ended = false;
     std::jthread thread;
   };
+  void take_ended(std::vector<std::jthread>& ended) DANNAN_REQUIRES(_mutex) {
+    for (auto lane = _lanes.begin(); lane != _lanes.end();) {
+      if (!lane->second.ended) {
+        ++lane;
+        continue;
+      }
+      ended.push_back(std::move(lane->second.thread));
+      lane = _lanes.erase(lane);
+    }
+  }
+  void start(const NodeId& peer, Work work, const Body& body) DANNAN_REQUIRES(_mutex) {
+    auto& lane = _lanes[peer];
+    try {
+      lane.thread = std::jthread([body, peer, work = std::move(work)](std::stop_token stop) { body(stop, peer, work); });
+    } catch (...) {
+      _lanes.erase(peer);
+      throw;
+    }
+  }
   mutable dannan::contract::Mutex _mutex;
   std::condition_variable_any _body_free;
   size_t _bodies DANNAN_GUARDED_BY(_mutex) = 0;
@@ -2895,29 +2924,38 @@ void DistributedStore::mark_walks(OwedPass& pass) {
 
 bool DistributedStore::stopping(const std::stop_token& stop) const { return stop.stop_requested() || _stopping.load(std::memory_order_acquire); }
 
-void DistributedStore::owed_lane(const std::stop_token& stop, const NodeId& peer, std::shared_ptr<OwedPass> pass) {
-  while (pass) {
-    // Each section ends on its own silence: what one question is not answered for keeps nothing after it waiting.
-    bool silent = false;
-    const auto section = [&](const char* what, const std::function<bool()>& run) {
-      if (stopping(stop)) return;
-      try {
-        if (!run()) silent = true;
-      } catch (const std::exception& error) {
-        _logger.debug(std::string("owed copies: ") + what + " peer=" + dannan::identity::to_string(peer) + " error=" + error.what());
-      }
-    };
-    const auto& target = pass->peers.at(peer);
-    section("CONTROL", [&] { return pay_control(stop, target, *pass); });
-    section("DATA", [&] { return pay_data(stop, target, *pass); });
-    if (pass->behind.contains(peer))
-      section("claims", [&] {
-        walk_claims(stop, target, pass->apart);
-        return true;
-      });
-    pass = _owed_lanes->done(peer, silent, target.incarnation);
-    if (stopping(stop)) return;
+void DistributedStore::owed_lane(const std::stop_token& stop, const NodeId& peer, std::shared_ptr<OwedPass> pass, std::vector<PlacedCopy> placed) {
+  // Stopped, it still takes what it was given, asking nothing: the copies that landed unmarked are marked.
+  while (pass || !placed.empty()) {
+    if (!placed.empty()) claim_placed_on(stop, peer, placed);
+    std::optional<NodeId> quiet;
+    if (pass) quiet = pay_pass(stop, peer, *pass);
+    auto next = _owed_lanes->done(peer, quiet);
+    pass = std::move(next.pass);
+    placed = std::move(next.placed);
   }
+}
+
+std::optional<NodeId> DistributedStore::pay_pass(const std::stop_token& stop, const NodeId& peer, OwedPass& pass) {
+  // Each section ends on its own silence: what one question is not answered for keeps nothing after it waiting.
+  bool silent = false;
+  const auto section = [&](const char* what, const std::function<bool()>& run) {
+    if (stopping(stop)) return;
+    try {
+      if (!run()) silent = true;
+    } catch (const std::exception& error) {
+      _logger.debug(std::string("owed copies: ") + what + " peer=" + dannan::identity::to_string(peer) + " error=" + error.what());
+    }
+  };
+  const auto& target = pass.peers.at(peer);
+  section("CONTROL", [&] { return pay_control(stop, target, pass); });
+  section("DATA", [&] { return pay_data(stop, target, pass); });
+  if (pass.behind.contains(peer))
+    section("claims", [&] {
+      walk_claims(stop, target, pass.apart);
+      return true;
+    });
+  return silent ? std::optional(target.incarnation) : std::nullopt;
 }
 
 bool DistributedStore::pay_control(const std::stop_token& stop, const NodeRecord& target, OwedPass& pass) {
@@ -3056,7 +3094,7 @@ void DistributedStore::owed_loop(std::stop_token stop) {
       all = _time.now() >= next_pass;
       if (pass) _owed_due = false;
     }
-    claim_placed(stop);
+    claim_placed();
     // Copies landing bring no pass forward: a pass clears the marks of those that are owed nothing more,
     // and a long repair would have a mark written and cleared for each copy.
     if (!pass) continue;
@@ -3067,8 +3105,8 @@ void DistributedStore::owed_loop(std::stop_token stop) {
     try {
       const auto built = build_owed_pass(lost, stop);
       if (!built || stopping(stop)) return;
-      _owed_lanes->give(built, all, [this](std::stop_token lane, NodeId peer, std::shared_ptr<OwedPass> given) {
-        _context.threads().once("dagda.owed-lane", [&] { owed_lane(lane, peer, std::move(given)); });
+      _owed_lanes->give(built, all, [this](std::stop_token lane, NodeId peer, OwedLanes::Work given) {
+        _context.threads().once("dagda.owed-lane", [&] { owed_lane(lane, peer, std::move(given.pass), std::move(given.placed)); });
       });
     } catch (const std::exception& error) {
       _logger.warn("owed copies: the pass stopped: " + std::string(error.what()));
@@ -3121,7 +3159,7 @@ void DistributedStore::note_placed(const NodeId& peer, contract::RetentionClass 
   _owed_wake.notify_all();
 }
 
-void DistributedStore::claim_placed(const std::stop_token& stop) {
+void DistributedStore::claim_placed() {
   std::vector<PlacedCopy> placed;
   std::set<NodeId> missed;
   {
@@ -3130,24 +3168,52 @@ void DistributedStore::claim_placed(const std::stop_token& stop) {
     missed.swap(_placed_missed);
   }
   if (placed.empty() && missed.empty()) return;
-  std::map<std::pair<NodeId, contract::RetentionClass>, std::vector<PlacedCopy>> by_peer;
+  std::map<NodeId, std::vector<PlacedCopy>> by_peer;
   for (const auto& copy : placed) {
     if (copy.answer == PlacedCopy::Answer::refused)
       _claim_debts->landed(copy.peer, copy.ticket);
     else if (copy.answer == PlacedCopy::Answer::landed)
-      by_peer[{copy.peer, copy.object_class}].push_back(copy);
+      by_peer[copy.peer].push_back(copy);
     else if (copy.ticket)
       _claim_debts->failed(copy.peer, copy.ticket);
     else if (_claims.retained(copy.object_class, copy.id))
       missed.insert(copy.peer);
   }
-  std::map<NodeId, NodeRecord> present;
-  for (const auto& node : _context.nodes().active()) present.emplace(node.id, node);
-  for (auto& [placed_as, copies] : by_peer) {
-    const auto& [peer, object_class] = placed_as;
+  for (auto& [peer, copies] : by_peer) {
+    try {
+      _owed_lanes->give_placed(peer, copies, _options.placed_claims, [this](std::stop_token lane, NodeId on, OwedLanes::Work given) {
+        _context.threads().once("dagda.owed-lane", [&] { owed_lane(lane, on, std::move(given.pass), std::move(given.placed)); });
+      });
+    } catch (const std::exception& error) {
+      _logger.warn("claims owed: no lane for peer=" + dannan::identity::to_string(peer) + ": " + error.what());
+    }
+    // Past the lane's bound: the member is walked for every claim it lacks instead.
+    for (const auto& copy : copies)
+      if (copy.ticket)
+        _claim_debts->failed(peer, copy.ticket);
+      else if (_claims.retained(copy.object_class, copy.id))
+        missed.insert(peer);
+  }
+  for (const auto& peer : missed) {
+    try {
+      _claim_debts->failed(peer, _claim_debts->owe({peer}));
+    } catch (const std::exception& error) {
+      _logger.warn("claims owed: cannot mark peer=" + dannan::identity::to_string(peer) + ": " + error.what());
+    }
+  }
+}
+
+void DistributedStore::claim_placed_on(const std::stop_token& stop, const NodeId& peer, std::vector<PlacedCopy>& placed) {
+  std::map<contract::RetentionClass, std::vector<PlacedCopy>> by_class;
+  for (const auto& copy : placed) by_class[copy.object_class].push_back(copy);
+  placed.clear();
+  std::optional<NodeRecord> target;
+  for (const auto& node : _context.nodes().active())
+    if (node.id == peer) target = node;
+  // One step not made, and the rest are left to the walk unasked.
+  bool made = target.has_value();
+  for (auto& [object_class, copies] : by_class) {
     std::sort(copies.begin(), copies.end(), [](const PlacedCopy& a, const PlacedCopy& b) { return a.id < b.id; });
-    const auto target = present.find(peer);
-    bool made = target != present.end();
     for (size_t at = 0; at < copies.size();) {
       const size_t first = at;
       std::vector<ObjectId> ids;
@@ -3165,8 +3231,8 @@ void DistributedStore::claim_placed(const std::stop_token& stop) {
       uint64_t late = 0;
       try {
         if (unmarked) late = _claim_debts->owe({peer});
-        made = made && !stop.stop_requested() && !_stopping.load(std::memory_order_acquire);
-        if (made && !ids.empty()) made = claim_step(target->second, object_class, ids, by_dot);
+        made = made && !stopping(stop);
+        if (made && !ids.empty()) made = claim_step(*target, object_class, ids, by_dot);
       } catch (const std::exception& error) {
         _logger.warn("claims owed: copies placed on peer=" + dannan::identity::to_string(peer) + ": " + error.what());
         made = false;
@@ -3180,13 +3246,6 @@ void DistributedStore::claim_placed(const std::stop_token& stop) {
       };
       for (size_t i = first; i < at; ++i) settle(copies[i].ticket);
       settle(late);
-    }
-  }
-  for (const auto& peer : missed) {
-    try {
-      _claim_debts->failed(peer, _claim_debts->owe({peer}));
-    } catch (const std::exception& error) {
-      _logger.warn("claims owed: cannot mark peer=" + dannan::identity::to_string(peer) + ": " + error.what());
     }
   }
 }

@@ -1301,8 +1301,12 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   std::shared_ptr<OwedPass> build_owed_pass(std::set<ObjectId>& lost, const std::stop_token& stop);
   // Marks every member known, drops the marks of the retired, and leaves in the pass who is to be walked.
   void mark_walks(OwedPass& pass);
-  // One peer's lane, over this pass and any given to it meanwhile.
-  void owed_lane(const std::stop_token& stop, const dannan::identity::NodeId& peer, std::shared_ptr<OwedPass> pass);
+  // One peer's lane, over this pass, the copies that landed on it, and what it is given meanwhile. Either
+  // may be empty.
+  struct PlacedCopy;
+  void owed_lane(const std::stop_token& stop, const dannan::identity::NodeId& peer, std::shared_ptr<OwedPass> pass, std::vector<PlacedCopy> placed);
+  // Pays the peer what the pass owes it. The incarnation that left a question unanswered, if one did.
+  std::optional<dannan::identity::NodeId> pay_pass(const std::stop_token& stop, const dannan::identity::NodeId& peer, OwedPass& pass);
   // Each false when the peer did not answer, the rest of the section left to a later pass that begins past
   // the debt it did not answer for.
   bool pay_control(const std::stop_token& stop, const dannan::membership::NodeRecord& target, OwedPass& pass);
@@ -1355,8 +1359,11 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   // Leaves the answer to the owed thread, which reads the ledger. Called on the executor.
   void note_placed(const dannan::identity::NodeId& peer, contract::RetentionClass object_class, const ObjectId& id, uint64_t ticket,
                    const dannan::net::CallOutcome& outcome) DANNAN_EXCLUDES(_owed_mutex);
-  // Makes the claims of the copies that landed since the last call. The owed thread's.
-  void claim_placed(const std::stop_token& stop) DANNAN_EXCLUDES(_owed_mutex);
+  // Gives the copies that landed since the last call to their peers' lanes, which make the claims: a peer
+  // that does not answer holds back no other. The owed thread's.
+  void claim_placed() DANNAN_EXCLUDES(_owed_mutex);
+  // Makes the claims of the copies that landed on `peer`, and settles their marks. The lane's.
+  void claim_placed_on(const std::stop_token& stop, const dannan::identity::NodeId& peer, std::vector<PlacedCopy>& placed);
   // A copy fetched from a peer carries that peer's claims on the object, made here before the copy is
   // stored: one stored first could be left by a crash with none, and never be freed. Both wait on the
   // peer and on the state device, so they are for a store job or a caller's thread, holding no DATA
