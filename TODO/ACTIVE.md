@@ -10,13 +10,13 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 - Due green: `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim`, `.AHolderBackAfterTheReleaseLeavesNoCopyBehind`, and the DATA halves of the two `StoreRepair` cases next named.
 - Due red: `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (test 18), `.OneHolderSendsAReplacedNodeEachControlObject`, `.APeerThatRefusesTheControlQuestionStillGetsItsData`, the CONTROL halves of `.AReplacedNodeGetsBackWhatNothingNames` and `.ANodeThatJoinsASmallClusterGetsWhatNothingNames`, and `SmallClaimedObjects.ComeBackForWhatTheyWeigh` (the restore's charge).
 
-**`feature/space-references` is pushed as far as `60fa9a88`** (the CONTROL-gap mends and their cases). `54f16bc3` and `bd71d068` are one commit now, `0ee9cc4e`, with the same content; the record's counts under `bd71d068` stand for it. Local, not pushed until they compile: slice one (`2a52607f`, was `dc9126ea`) and slice two (`216edd3b`, was `065b51ff`).
+**`feature/space-references` is pushed as far as `60fa9a88`** (the CONTROL-gap mends and their cases). `54f16bc3` and `bd71d068` are one commit now, `0ee9cc4e`, with the same content; the record's counts under `bd71d068` stand for it. Local, not pushed until they compile: slice one (`2a52607f`, was `dc9126ea`) slice two (`216edd3b`, was `065b51ff`), and slice three's first part (`b6faeafd`: the wire, the server's pins, the survey's class).
 
 The coordinator has the report (sent 15:18Z): the counts, the breaks, and two choices of Dagda's own (Decisions). Work goes on under both unless it objects.
 
 Next, in order:
 1. Read slice one's run by name; release the claim as it ends.
-2. **Slice three, CONTROL's survey and push:** the shape is in `2026-12-11-repair-unnamed.md`; every place it touches is read; the code is being written now. Trie pins are four for each trie, not eight in all (a test holds DATA's four). The guide's "All DATA" then takes in CONTROL. Compile it with slice two, run the named cases, push, report.
+2. **Slice three, CONTROL's survey and push:** the shape is in `2026-12-11-repair-unnamed.md`; the wire and the survey are written (`b6faeafd`); left are `push_control_to`, `Repair::push_control`, the node's second survey and the guide. Trie pins are four for each trie, not eight in all (a test holds DATA's four). The guide's "All DATA" then takes in CONTROL. Compile it with slice two, run the named cases, push, report.
 3. `Restorer::restore` (repair.cpp:32) charges what came, not an extent. Then measure the survey on a Pi at 10,000, 100,000 and 1,000,000 claimed.
 4. `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` seen red once with the claims left off the copy.
 5. (d) one owed lane for each peer; then (e) the collection rule. Both below.
@@ -2090,6 +2090,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   joins or leaves. It pays for the bytes that came and may go into debt. The count carries what it rests on
   (none, incomplete, complete), so a 0 from an unread head is never taken for nothing missing.
 - **The CONTROL refill asks peers in turn under one deadline and pays by the bytes that came** (28 December, Dagda's own). Asking all at once sends the same object from every peer; charging an extent for each would hold small objects to two a second at the starting rate. The missing count is made outside repair's gates, so a cut-off or busy node still shows it.
+### One CONTROL object goes out from the holder whose id is nearest its own by exclusive or (Dagda, 2026-12-28)
+Not by `data_order`, as first planned: that weighs by DATA capacity, and a member that hosts no DATA has none though it holds CONTROL.
+Every holder works out the same sender from the diffs alone, and no node is special.
+
 ### A CONTROL copy brings its claims in the same reply (2026-12-28, Dagda's; told to the coordinator)
 
 - `control_object_reply` carries the sender's claims, recorded before the bytes are stored. It replaces the plan to ask

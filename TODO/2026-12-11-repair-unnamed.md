@@ -36,6 +36,13 @@ The fix goes on that line, beside the CONTROL refill. Points 1 to 4 stand. Point
   `DistributedStore::push_control_to` does one batch to one peer (probe, `owe_placed`, puts at the speculative class, `note_placed`) and sends nothing when the probe fails. `Repair` takes the CONTROL survey as a
   last constructor argument that may be null, so a host that builds its own `Repair` pushes DATA alone until it gives one; `Repair::survey_due()` answers for both surveys. `RepairOwing` gains `push` and
   `push_credit`. `backlog()` counts CONTROL's short copies too.
+- *Written so far (28 December, not compiled, a local commit on feature/space-references):* the wire, the server's pins and the survey's class argument (`AvailabilityService`'s last constructor argument,
+  `contract::RetentionClass surveyed`). Left: the second survey in node.{h,cpp}, `push_control_to`, `Repair::push_control`, the guide.
+- *Who sends one object, changed while writing:* not `data_order`, which weighs by DATA capacity, and a member that hosts no DATA has none though it holds CONTROL. The sender is the holder whose node id is nearest the
+  object's id by exclusive or: every holder works out the same one, with no capacity in it. Holders are this node and the peers whose diff was answered that do not list the object.
+- *A batch (`push_control_to`):* up to 256 ids to one probe; bytes sent are held to the credit, and to half of what the link carries in `RepairOptions::control_fetch`, one object at least, so a slow link
+  does not time every batch out. `control_fetch` bounds the batch, and the turn's push as a whole stops at it between batches. Before each send the object counts when the inventory names it for CONTROL or `unnamed()` says so.
+- *`Repair::pass`:* `push_control(turn, short)` after the refill and before `transfer`; `push_control(turn, rest)` after it, only when the step is complete with nothing in flight.
 - *Quiet:* the CONTROL survey's lacks join the lists `Repair::quiet_on` compares, its `due()` joins the wake-up, and `begin_stop` reaches both surveys. `settle` takes the stage's end as it takes the refill's.
 
 Tests, red first, none compiled on this line yet: the three `StoreRepair.AReplacedNode*`, `SmallClaimedObjects.*`, `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim`,
