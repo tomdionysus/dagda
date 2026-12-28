@@ -23,6 +23,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -2857,6 +2858,198 @@ TEST(NodeDeclaredSpaces, ALateRepeatStillBringsAMemberWhatAnotherSpaceThereNames
   EXPECT_TRUE(at.b.control().has(id)) << "called over while another space's head names it";
   at.a.stop();
   at.b.stop();
+}
+
+// A claim made again on `b`, by hand and as its sender would, on an object `b` never saw. The claim's number is one
+// `b`'s heads are past, and nothing there names the object: whether it is over is `b`'s to judge, and what it
+// cannot judge so is written.
+struct Judged : Pair {
+  ClusterNode& c = bed.cluster.add("c", bed.options(2));
+  heads::Dot past;
+
+  // `b` follows a commit of `a`'s, and lists what its heads name.
+  void list_past_a_commit() {
+    past = put(a, space, "k", {});
+    ASSERT_TRUE(past);
+    ASSERT_TRUE(b.api().heads().read(space, HeadRead::converged, call_deadline).finished);
+    ASSERT_EQ(past.author, author);
+    ASSERT_NO_FATAL_FAILURE(sweep(b));
+  }
+  void start() {
+    ASSERT_NO_FATAL_FAILURE(open());
+    ASSERT_EQ(open_space(c), space);
+    ASSERT_NO_FATAL_FAILURE(list_past_a_commit());
+  }
+  // `b` learnt who `a` writes as, and starts again where nobody answers for that; `between`, while it is stopped.
+  void start_again(const std::function<void()>& between) {
+    a.interpose([](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) {
+      return type == heads::message::Types{}.get_authors ? std::optional(refused()) : std::nullopt;
+    });
+    b.stop();
+    ASSERT_TRUE(std::filesystem::exists(proofs(b))) << "no proof is kept, so nothing is tested";
+    between();
+    b.start();
+    ASSERT_TRUE(bed.cluster.converged());
+    ASSERT_EQ(open_space(b), space);
+    ASSERT_NO_FATAL_FAILURE(sweep(b));
+  }
+  std::filesystem::path proofs(ClusterNode& node) const { return heads::space_directory(node.state(), space) / "author-proofs.meta"; }
+
+  std::optional<store::message::Repeated> repeated(uint64_t n, const heads::Dot& dot, std::optional<heads::SpaceId> named = std::nullopt) {
+    const auto bytes = test::numbered(n);
+    const auto id = store::object_id(bytes);
+    EXPECT_FALSE(b.data().has(id)) << "held already, so nothing is tested";
+    store::message::RepeatRequest request;
+    request.time_left = std::chrono::duration_cast<std::chrono::milliseconds>(call_deadline);
+    request.claims = {{named, {dot.author, dot.sequence}, {id}}};
+    request.data = std::span<const uint8_t>(bytes);
+    for (const auto& record : a.context().nodes().active()) {
+      if (record.id != b.id()) continue;
+      const auto outcome = a.context().routes().call_and_wait(record, store::message::repeat_object, store::message::encode_repeat(request),
+                                                              dannan::sched::FrameType::loader, call_deadline);
+      if (!outcome.reply || outcome.reply->type != store::message::repeat_reply) return std::nullopt;
+      return store::message::decode_repeated(outcome.reply->payload, 1).front();
+    }
+    return std::nullopt;
+  }
+  void expect(store::message::Repeated answer, uint64_t n, const heads::Dot& dot, std::optional<heads::SpaceId> named = std::nullopt) {
+    const auto got = repeated(n, dot, named);
+    ASSERT_TRUE(got) << "the member did not answer the claim";
+    EXPECT_EQ(*got, answer);
+    const bool stands = answer == store::message::Repeated::stands;
+    const auto id = store::object_id(test::numbered(n));
+    EXPECT_EQ(b.data().has(id), stands);
+    EXPECT_EQ(b.claims().claims(RetentionClass::data, id).adds.contains(dot.author), stands);
+  }
+  void stop() {
+    a.stop();
+    b.stop();
+    c.stop();
+  }
+};
+
+// The one space whose heads list the author speaks for the claim, once the author is proved a space's own; and what
+// proved it is kept, so a member that starts again where nobody answers judges the same.
+TEST(NodeDeclaredSpaces, AClaimThatNamesNoSpaceIsJudgedByTheOneItsAuthorWritesIn) {
+  Judged at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  at.expect(store::message::Repeated::over, 120, at.past);
+  at.expect(store::message::Repeated::over, 121, at.past, at.space);
+  ASSERT_NO_FATAL_FAILURE(at.start_again([] {}));
+  at.expect(store::message::Repeated::over, 122, at.past);
+  at.stop();
+}
+
+// A number the member's heads have not come to is a commit it has not seen: nothing there says it is over.
+TEST(NodeDeclaredSpaces, AClaimAboveWhatTheMembersHeadsCoverIsWritten) {
+  Judged at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  auto later = at.past;
+  later.sequence += 100;
+  at.expect(store::message::Repeated::stands, 123, later);
+  at.expect(store::message::Repeated::stands, 124, later, at.space);
+  at.stop();
+}
+
+// Past the number, but with no listing since: what those heads name is not known yet, so the claim is neither made
+// nor called over, and is asked again. The next listing settles it.
+TEST(NodeDeclaredSpaces, AClaimTheMemberHasNotListedPastIsNeitherWrittenNorCalledOver) {
+  Judged at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  const auto unlisted = put(at.a, at.space, "k", {});
+  ASSERT_TRUE(unlisted);
+  ASSERT_TRUE(at.b.api().heads().read(at.space, HeadRead::converged, call_deadline).finished);
+  at.expect(store::message::Repeated::unchecked, 125, unlisted, at.space);
+  ASSERT_NO_FATAL_FAILURE(sweep(at.b));
+  at.expect(store::message::Repeated::over, 125, unlisted, at.space);
+  at.stop();
+}
+
+// Nobody has answered for the author, so the member cannot tell which space it speaks for.
+TEST(NodeDeclaredSpaces, AClaimThatNamesNoSpaceIsWrittenWhileItsAuthorIsNotProved) {
+  Judged at;
+  at.answer(refused);
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  at.expect(store::message::Repeated::stands, 126, at.past);
+  at.stop();
+}
+
+// An author no head there lists: its space is not open here, or its heads have moved on without it.
+TEST(NodeDeclaredSpaces, AClaimThatNamesNoSpaceIsWrittenWhereNoHeadListsItsAuthor) {
+  Judged at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  heads::Dot unlisted;
+  unlisted.author.bytes.fill(0x5e);
+  unlisted.sequence = 1;
+  at.expect(store::message::Repeated::stands, 127, unlisted);
+  at.stop();
+}
+
+// A member calls the id its own and a node's in one answer: a node's id speaks for no one space.
+TEST(NodeDeclaredSpaces, AnAuthorAnsweredForAsANodesIdEndsNoClaim) {
+  Judged at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  at.answer([author = at.author] {
+    return dannan::net::Handled::processed(
+        dannan::net::Message{heads::message::Types{}.authors_reply, heads::message::encode_authors({{{author}, author}, {}, {}}), {}});
+  });
+  ASSERT_EQ(open_space(at.c), at.space);
+  ASSERT_NO_FATAL_FAILURE(at.list_past_a_commit());
+  at.expect(store::message::Repeated::stands, 128, at.past);
+  at.stop();
+}
+
+// The kept proofs count only as this node wrote them, for this directory.
+TEST(NodeDeclaredSpaces, KeptProofsThatWereAlteredEndNoClaim) {
+  Judged at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  ASSERT_NO_FATAL_FAILURE(at.start_again([&] { test::flip_byte_at(at.proofs(at.b), 40); }));
+  at.expect(store::message::Repeated::stands, 129, at.past);
+  at.stop();
+}
+
+TEST(NodeDeclaredSpaces, KeptProofsAnotherNodeWroteEndNoClaim) {
+  Judged at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  // `c` has learnt the same of the same author, so its file would prove it if it opened here.
+  ASSERT_TRUE(at.c.api().heads().read(at.space, HeadRead::converged, call_deadline).finished);
+  ASSERT_NO_FATAL_FAILURE(sweep(at.c));
+  const auto kept = at.c.dagda_node().spaces()->find(at.space)->replica().author_proofs();
+  ASSERT_TRUE(kept.own.contains(at.author)) << "it proves nothing there either, so nothing is tested";
+  ASSERT_NO_FATAL_FAILURE(
+      at.start_again([&] { std::filesystem::copy_file(at.proofs(at.c), at.proofs(at.b), std::filesystem::copy_options::overwrite_existing); }));
+  at.expect(store::message::Repeated::stands, 130, at.past);
+  at.stop();
+}
+
+TEST(NodeDeclaredSpaces, KeptProofsInADirectoryPutBackEndNoClaim) {
+  Judged at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  dannan::test::TempDir saved;
+  ASSERT_NO_FATAL_FAILURE(at.start_again([&] {
+    const auto directory = heads::space_directory(at.b.state(), at.space);
+    std::filesystem::copy(directory, saved.path() / "space", std::filesystem::copy_options::recursive);
+    std::filesystem::remove_all(directory);
+    std::filesystem::copy(saved.path() / "space", directory, std::filesystem::copy_options::recursive);
+  }));
+  at.expect(store::message::Repeated::stands, 131, at.past);
+  at.stop();
+}
+
+// Proved, and then read to be a node's: the later reading wins, and is asked for because a new author came.
+TEST(NodeDeclaredSpaces, AProofThatALaterReadingContradictsEndsNoClaim) {
+  Judged at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  at.expect(store::message::Repeated::over, 132, at.past);
+  at.answer([author = at.author] {
+    return dannan::net::Handled::processed(
+        dannan::net::Message{heads::message::Types{}.authors_reply, heads::message::encode_authors({{{author}, author}, {}, {}}), {}});
+  });
+  ASSERT_TRUE(put(at.c, at.space, "c", {}));
+  ASSERT_TRUE(at.b.api().heads().read(at.space, HeadRead::converged, call_deadline).finished);
+  ASSERT_NO_FATAL_FAILURE(sweep(at.b));
+  at.expect(store::message::Repeated::stands, 133, at.past);
+  at.stop();
 }
 
 // The head is still here and a node of its tree is not: every read that takes a head says it.
