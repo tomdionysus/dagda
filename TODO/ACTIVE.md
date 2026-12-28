@@ -6,12 +6,12 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 22:01Z).** The late claimer is written whole on `feature/space-references` (local tip `6166a458`), senders, migration tools and the count of unplaced claims and the guide's trust model and put-back limits included; its third compile (`tip3`) is running. Everything after `4c1f5ed2` waits for `tip4`.
+**Now (28 December, 22:07Z).** The late claimer is written whole on `feature/space-references` (local tip `6166a458`). It compiles clean up to `4c1f5ed2` (`tip3`, 91 of 91, exit 0, 22:05Z); the tip is compiling as `tip4`. None of its tests has run.
 
 Running:
-- build-host-2, three cores, claim `lanes`, until 22:54Z at most: the compile alone of `4c1f5ed2` (`compile.sh tip3`; `tip3-build.log`, `tip3.exit`). `tip2` (`e3b9ed05`) failed on two causes in the library, both mended there: `RepeatHere` took a logger type that does not exist, and a `std::min` of two types. The tests were not reached, so more errors may follow. `a0deb14d` adds test cases and guide text only and is not shipped. The guide names the delete record's three figures (docs/guide/registers.md).
+- build-host-2, three cores, claim `lanes`, until 23:05Z at most: the compile alone of `6166a458` (`compile.sh tip4`; `tip4-build.log`, `tip4.exit`). The host's tree is that commit.
 
-When it ends: mend what it names, ship the tip (`build/scratch/6166a458/src` holds it, staged; restage after a mend) and compile it as `tip4`, its own step; run the named cases with exact counts; then the breaks, `build/scratch/lateb/` (`breaks.py`, 47, all matching the tree; `lateb.sh`), in four runs by filter:
+When it ends: mend what it names, compile again if anything was mended; run the named cases with exact counts; then the breaks, `build/scratch/lateb/` (`breaks.py`, 47, all matching the tree; `lateb.sh`), in four runs by filter:
 - the default filter: `j-*`, `m-*`, `d-*`, `p-owed`, `p-made`, `p-prompt`, `p-control`, `c-*`, `u-*`. Cases 98, 99 and 102 guard what must still be paid, and are to be seen red under `j-anynumber`, `j-names` and `d-anynumber`;
 - `StoreMemoryWait.*`: `w-*`;
 - `OwedPast*`: `p-silent`;
