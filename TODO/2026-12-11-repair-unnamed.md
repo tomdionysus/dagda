@@ -16,6 +16,21 @@ The fix goes on that line, beside the CONTROL refill. Points 1 to 4 stand. Point
 - **`claim_placed` writes claims outside the late claimer's rule** (`ACTIVE.md`). When the message that carries bytes and claim together lands, repair's push uses it for both classes and `claim_placed`
   goes under the same check at the write.
 
+**Slice three's shape (28 December, by reading; no code yet).**
+
+- *The survey is a second `AvailabilityService`, for CONTROL.* The class becomes a constructor argument; it chooses `held_view`, `not_held`, `lookup` and `size`, the trie's name and the `Unowned` question. Each
+  has its own retries, pacing and published lists, so a peer that refuses the CONTROL question fails that survey alone, with nothing to write for it. The CONTROL one learns no classes, and compares records by
+  presence only. A peer is asked if it hosts extents, as today: read first whether a member that hosts none holds CONTROL too, in which case the filter differs by class.
+- *On the wire:* `TrieName::held_control = 1`; `decode_trie_question` takes both, and an older node refuses it by name. `StorageServer::answer_trie` (storage_server.cpp:177) picks `_control.held_view()` or
+  `_data.held_view()` at the root question. The pins are found by the root's hash alone, so two equal tries of the two classes are the same records and one pin serves both; `pinned_max` is doubled, since a
+  surveying peer now pins two.
+- *The push is a stage of `Repair`, `push_control(turn)`, shaped as `refill_control`:* for each peer in `peer_lacks()`, the ids it lacks that count (an owner: the survey's filter; none: `unnamed()`), this node being
+  the first in the object's ranked order among itself and the peers that answered and do not lack it. It asks presence, marks `owe_placed(peer, control, id)`, sends `put_control_object` within a quarter of a
+  connection, gives each answer to `note_placed`, and charges the bank the bytes sent. A refusal is retried on the refill's kind of backoff, by the same sender.
+- *Order, a small change from point 6:* two turns of that stage about DATA's in place of one mixed queue, since DATA's queue is keyed by id alone and an id may be in both classes. Objects with fewer copies than the
+  copy count go before DATA's step; those short only of "every node" go once DATA's step is complete. Told to the coordinator with the report.
+- *Quiet:* the CONTROL survey's lacks join the lists `Repair::quiet_on` compares, its `due()` joins the wake-up, and `begin_stop` reaches both surveys. `settle` takes the stage's end as it takes the refill's.
+
 Tests, red first, none compiled on this line yet: the three `StoreRepair.AReplacedNode*`, `SmallClaimedObjects.*`, `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim`,
 `.AHolderBackAfterTheReleaseLeavesNoCopyBehind`, `StoreRepair.ANodeThatJoinsASmallClusterGetsWhatNothingNames` (`3f393cc9`), and for the refill
 `NodeDeclaredSpaces.AControlObjectRepairBroughtGoesOnceNothingNamesIt` (`3384d5a6`). Written, not compiled: `NodeDeclaredSpaces.AControlObjectAPeersRepairSentGoesOnceNothingNamesIt`, `StoreRepair.OneHolderSendsAReplacedNodeEachControlObject`, `StoreRepair.APeerThatRefusesTheControlQuestionStillGetsItsData`. The last two refuse or count `put_control_object` and must follow the push when it moves to the bytes-and-claim message.

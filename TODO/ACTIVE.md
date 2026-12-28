@@ -10,14 +10,14 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 - build-host-4 (claimed to 16:36Z): repair's slice one compiles, then its named cases run (`slice1.exit`). Due red: `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (test 18), `.OneHolderSendsAReplacedNodeEachControlObject`, `.APeerThatRefusesTheControlQuestionStillGetsItsData`, the CONTROL halves of `.AReplacedNodeGetsBackWhatNothingNames` and `.ANodeThatJoinsASmallClusterGetsWhatNothingNames`, and `SmallClaimedObjects.ComeBackForWhatTheyWeigh`. Due green: `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim` and `.AHolderBackAfterTheReleaseLeavesNoCopyBehind` (the second still to be seen red with the claims left off the copy).
 - build-host-3 (claimed to 16:09Z): the breaks `nolist` and `firstmissing` again (`breaks2.exit`); both must be red. A `break-firstmissing.exit` older than `breaks2.sh`'s run is the first run's.
 
-**On `feature/space-references`, local, tip `dc9126ea`, nothing pushed past `eeac9ce2`:** the CONTROL-gap mends (`54f16bc3`, `bd71d068`; squash the two before the push, the first may not compile alone), a new case on the walk going on past a missing node (`c270a4e1`), and repair's slice one, DATA with no owner, with its guide page and changelog entry (`dc9126ea`, compiling, not yet run).
+**On `feature/space-references`, local, nothing pushed past `eeac9ce2`:** the CONTROL-gap mends (`54f16bc3`, `bd71d068`; squash the two before the push, the first may not compile alone), a new case on the walk going on past a missing node (`c270a4e1`), and repair's slice one, DATA with no owner, with its guide page and changelog entry (`dc9126ea`, compiling, not yet run).
 
 Next, in order:
 1. Read the two runs by name; release each claim as its run ends.
 2. Tell the coordinator: the repair group's end (127 ran, 5 red, all due), the sim reds after the mend (none: 15 ran, 15 passed), the neighbours (273 ran, 16 red, all due), the declared-space finding and its mend (Decisions), the breaks.
 3. Squash, scan for names and hosts, push `feature/space-references` (fast-forward).
-4. **Slice two, the class through the claims path:** `owe_placed`, `note_placed`, `claim_placed` and `PlacedCopy` take the retention class; `claim_placed` groups by class, reads the claims of that class and calls `claim_step` with it.
-5. **Slice three, CONTROL's trie and push:** a second trie name beside `held_data` (trie_diff.h:113; trie_diff.cpp:211 refuses an unknown one); `StorageServer::answer_trie` picks the view by name (`_pins` is shared and capped); a second survey in `AvailabilityService::refresh`, whose refusal by an old peer leaves its DATA survey standing and sends it no CONTROL; one sender for each object, the first holder in rank among the peers that answered; a quarter of a connection for its messages, as `offer_control_on` has; CONTROL before DATA at the same number of copies; every node is its place; the push asks presence, so it and the refill never both send. The guide's "All DATA" then takes in CONTROL.
+4. **Slice two, the class through the claims path: written, not compiled** (the branch's tip). Compile it with slice three.
+5. **Slice three, CONTROL's survey and push:** the shape is in `2026-12-11-repair-unnamed.md`. The guide's "All DATA" then takes in CONTROL.
 6. `Restorer::restore` (repair.cpp:32) charges what came, not an extent. Then measure the survey on a Pi at 10,000, 100,000 and 1,000,000 claimed.
 7. (d) one owed lane for each peer; then (e) the collection rule. Both below.
 
