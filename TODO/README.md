@@ -20,6 +20,9 @@ their state as of 2026-12-11:
 | `2026-12-21-collection-liveness.md` | P0: a holder with no word on what is referenced frees nothing | Open; reading only, held for the maintainer |
 | `2026-12-24-collector-proof.md` | How the collector learns that an author is a space's own; the fix for 0.9.0 | Accepted 2026-12-24; nothing built yet |
 | `2026-12-26-cluster-design-dagda-half.md` | Dagda's half of the cluster design (Dannan's draft 4f): the state table's rows, every condition raised and how it was taken | Agreed 2026-12-26; the build order is in `ACTIVE.md`; step 1 (the version 10 header) done |
+| `2026-12-27-collection-rethink.md` | The collection rule rethought (draft 3): old data safe, new data safe, the way back, the operator's check | The master for 0.9.0; tests first, product code not begun |
+| `2026-12-27-collection-rule.md` | The collection rule as it stood before the rethink, several heads included | Input to draft 3 |
+| `2026-12-28-macha-control-evidence.md` | What Macha changes to read a CONTROL claim's evidence | For Macha's session, when it opens; needs 0.9.0 |
 | `2026-12-11-repair-unnamed.md` | Repair of what nothing names, 0.8.6 | Accepted 2026-12-11; after the restore guard |
 | `2026-12-11-journal-damage.md` | Damage in the middle of a journal, 0.8.6 | Accepted 2026-12-11: the mend in 0.8.5, the rest second in 0.8.6 |
 
