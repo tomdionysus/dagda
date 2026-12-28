@@ -2505,8 +2505,9 @@ DistributedStore::ClaimedOn DistributedStore::claimed_on(const NodeRecord& targe
     return _data.reassert_durable(id, std::nullopt) ? ClaimedOn::holds : ClaimedOn::lacks;
   }
   // The barrier's probe with nobody's epoch, which no process can hold: answered from disk, the claim made first.
+  // Background work, and a type the control frame refuses.
   message::BarrierRequest probe{DurabilityTicket{}, {id}, claim};
-  const auto outcome = call_and_wait(target, message::object_durability_barrier, message::encode_barrier(probe), FrameType::control, _options.control_call);
+  const auto outcome = call_and_wait(target, message::object_durability_barrier, message::encode_barrier(probe), FrameType::speculative, _options.control_call);
   if (!outcome.reply || outcome.reply->type != dannan::net::message::ok) return ClaimedOn::silent;
   try {
     const auto answer = message::decode_probe_answer(outcome.reply->payload);
