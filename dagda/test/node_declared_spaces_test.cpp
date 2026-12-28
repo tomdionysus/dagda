@@ -22,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -43,6 +44,7 @@
 #include "dagda/ledger/holds.h"
 #include "dagda/node.h"
 #include "dagda/store/messages.h"
+#include "dagda/store/remove.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dagda/test/fixtures/heads_merge.h"
@@ -2245,7 +2247,73 @@ TEST(NodeDeclaredSpaces, ALateRepeatOfAClaimDoesNotPlaceAgainTheDataAMemberRemov
   at.b.stop();
 }
 
-// LDC's condition: that a claim is over ends the debt of its own number alone. A later commit that names the object
+// No head reaches `node` from `source`: neither offered to it, nor answered when it asks.
+void keep_heads_from(ClusterNode& node, ClusterNode& source) {
+  const auto& numbers = source.options().exchange.types;
+  const std::set<dannan::net::MessageType> offers{numbers.put_history_entry, numbers.put_commit, numbers.accept_commit, numbers.notice};
+  const std::set<dannan::net::MessageType> reads{numbers.get_heads,    numbers.get_committed,     numbers.get_current,
+                                                 numbers.get_identity, numbers.get_history_entry, numbers.get_history_record};
+  const auto refused = [] { return dannan::net::Handled::failed(503, "held_back", "no head reaches this node"); };
+  node.interpose([=](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    return offers.contains(type) ? std::optional(refused()) : std::nullopt;
+  });
+  source.interpose([=, id = node.id()](dannan::net::MessageType type, const dannan::membership::NodeRecord& peer,
+                                       const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    return peer.id == id && reads.contains(type) ? std::optional(refused()) : std::nullopt;
+  });
+}
+
+// A caller's delete that reaches `node` alone, as when the deleting node stops before the rest.
+std::optional<store::RemoveState> delete_on(ClusterNode& asker, ClusterNode& node, const store::ObjectId& id, const contract::RetentionClock& observed) {
+  const store::message::WritePrincipal writer{{dannan::contract::Principal::Kind::node, dannan::identity::to_string(asker.id())}, "test"};
+  for (const auto& record : asker.context().nodes().active()) {
+    if (record.id != node.id()) continue;
+    const auto outcome = asker.context().routes().call_and_wait(record, store::message::remove_objects, store::message::encode_remove({observed, {id}, writer}),
+                                                                dannan::net::FrameType::loader, call_deadline);
+    if (!outcome.reply || outcome.reply->type != store::message::remove_objects_reply) return std::nullopt;
+    const auto removal = store::message::decode_removal(outcome.reply->payload);
+    if (removal.refused || removal.objects.size() != 1) return std::nullopt;
+    return removal.objects.front().state;
+  }
+  return std::nullopt;
+}
+
+// A caller's delete that arrives before the heads: the member has accepted neither the commit that named the
+// object nor the one that dropped it, and holds no claim on it yet, so its heads cannot say that the claim is
+// over. Only what the delete itself leaves there can, and a collection pass comes between.
+TEST(NodeDeclaredSpaces, ALateRepeatOfAClaimDoesNotBringBackWhatADeleteRemovedBeforeItsHeadCame) {
+  RepeatPair at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  const auto id = data_object(at.a, 100);
+  ASSERT_EQ(data_object(at.b, 100), id);
+  ASSERT_TRUE(at.repeated(at.space));
+  ASSERT_TRUE(at.b_follows(at.space));
+  ASSERT_NO_FATAL_FAILURE(sweep(at.b));
+  const auto before = accepted_head(at.b, at.space);
+  keep_heads_from(at.b, at.a);
+  at.gate.shut(at.b.id(), id);
+  const auto named = put(at.a, at.space, "k", {ref_to(id)});
+  ASSERT_TRUE(named);
+  ASSERT_TRUE(test::wait_until([&] { return at.gate.reached(); })) << "the repeat never went to the member";
+  ASSERT_TRUE(put(at.a, at.space, "k", {}));
+  ASSERT_FALSE(at.b.claims().retained(RetentionClass::data, id)) << "claimed there already, which is another case";
+  ASSERT_EQ(delete_on(at.a, at.b, id, {{named.author, named.sequence}}), store::RemoveState::removed);
+  ledger::PassDue due;
+  due.garbage_due = true;
+  due.gc_due = true;
+  for (int pass = 0; pass < 2; ++pass) (void)at.b.dagda_node().collector()->pass(due);
+  ASSERT_EQ(accepted_head(at.b, at.space), before) << "a head reached the member, so nothing is tested";
+  ASSERT_FALSE(at.b.data().has(id));
+  ASSERT_TRUE(at.a.data().has(id)) << "nothing left to send, so nothing is tested";
+  at.gate.open();
+  ASSERT_TRUE(at.repeated(at.space));
+  EXPECT_FALSE(at.b.data().has(id)) << "placed again by the repeat of a claim that a delete ended";
+  EXPECT_FALSE(at.b.claims().retained(RetentionClass::data, id)) << "claimed under a number that a delete ended";
+  at.a.stop();
+  at.b.stop();
+}
+
+// That a claim is over ends the debt of its own number alone. A later commit that names the object
 // again owes it under its own number, and its own repeat pays it.
 TEST(NodeDeclaredSpaces, ALaterCommitThatNamesTheObjectAgainIsStillPaidOnAMemberThatRemovedIt) {
   RepeatPair at;
