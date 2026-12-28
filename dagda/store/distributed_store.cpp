@@ -3080,7 +3080,10 @@ bool DistributedStore::pay_control(const std::stop_token& stop, const NodeRecord
     if (pass.votes.over(debt) || (target.id == _self && !slice.writer)) continue;
     bool silent = false;
     ControlOffer sent;
-    bool yes = target.id == _self || offer_control_on(target, slice.ids, FrameType::speculative, sent, {}, slice.put, &silent);
+    // A claim goes first and the object only where it is lacked, both in one message: offered on its own, an
+    // object a delete had removed there would come back.
+    const bool yes = slice.writer ? pay_control_claim(target, slice.ids, slice.debts.front().dot, *slice.writer, silent)
+                                  : offer_control_on(target, slice.ids, FrameType::speculative, sent, {}, slice.put, &silent);
     if (sent.put_closed) {
       if (pass.votes.end(debt)) {
         owe_plainly(slice.debts);
@@ -3088,8 +3091,6 @@ bool DistributedStore::pay_control(const std::stop_token& stop, const NodeRecord
       }
       continue;
     }
-    if (yes && slice.writer)
-      yes = retain_on(target, contract::RetentionClass::control, slice.ids, slice.debts.front().dot, *slice.writer, nullptr, {}, &silent);
     if (silent) {
       _owed_lanes->control_unanswered(target.id, slice.debts.front());
       return false;
@@ -3097,6 +3098,38 @@ bool DistributedStore::pay_control(const std::stop_token& stop, const NodeRecord
     if (yes) settle_control(pass, at, pass.votes.add(debt, target.id));
   }
   return true;
+}
+
+bool DistributedStore::pay_control_claim(const NodeRecord& target, const std::vector<ObjectId>& ids, const contract::RetentionDot& dot,
+                                         const message::WritePrincipal& writer, bool& silent) {
+  const auto ends = _time.now() + claim_bound();
+  const std::function<std::chrono::milliseconds()> remaining = [&] {
+    return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(ends - _time.now()));
+  };
+  std::vector<message::RepeatedClaim> claims{{std::nullopt, dot, ids}};
+  std::optional<std::vector<message::Repeated>> answers;
+  if (target.id == _self) {
+    if (const auto refusal = scope_refusal(writer)) {
+      _logger.debug("claims owed: local claim refused " + *refusal);
+      return false;
+    }
+    const message::RepeatRequest request{contract::RetentionClass::control, claim_bound(), std::move(claims), std::nullopt, std::nullopt, std::nullopt};
+    const RepeatHere here({_data, _control, _claims, _ledger, _deletes.records}, _space_heads, request, _logger);
+    const auto slot = admit_control();
+    if (!slot) return false;
+    auto made = here.make([&] { return remaining().count() <= 0; });
+    if (made.end == RepeatHere::End::done) answers = std::move(made.answers);
+  } else {
+    answers = repeat_on(target, contract::RetentionClass::control, std::move(claims), remaining, nullptr, &writer, &silent);
+  }
+  if (!answers) return false;
+  std::vector<ObjectId> lacking;
+  for (size_t i = 0; i < ids.size(); ++i) {
+    if ((*answers)[i] == message::Repeated::unchecked) return false;
+    if ((*answers)[i] == message::Repeated::absent) lacking.push_back(ids[i]);
+  }
+  if (lacking.empty()) return true;
+  return target.id != _self && send_control_claimed(target, std::nullopt, dot, lacking, remaining, writer);
 }
 
 bool DistributedStore::pay_data(const std::stop_token& stop, const NodeRecord& target, OwedPass& pass) {
@@ -3403,15 +3436,15 @@ DistributedStore::MemberClaims DistributedStore::claim_on_member(const NodeRecor
   };
   ask(contract::RetentionClass::control, control, control_lacking);
   ask(contract::RetentionClass::data, data, out.lacking);
-  if (!control_lacking.empty() && !send_control_claimed(target, space, dot, control_lacking, remaining)) out.settled = false;
+  if (!control_lacking.empty() && !send_control_claimed(target, space, dot, control_lacking, remaining, writer_of({}, {}))) out.settled = false;
   return out;
 }
 
-bool DistributedStore::send_control_claimed(const NodeRecord& target, const contract::SpaceId& space, const contract::RetentionDot& dot,
-                                            const std::vector<ObjectId>& lacking, const std::function<std::chrono::milliseconds()>& remaining) {
+bool DistributedStore::send_control_claimed(const NodeRecord& target, const std::optional<contract::SpaceId>& space, const contract::RetentionDot& dot,
+                                            const std::vector<ObjectId>& lacking, const std::function<std::chrono::milliseconds()>& remaining,
+                                            const message::WritePrincipal& writer) {
   // Pipelined as an offer's puts are. A window at a time, so each message says the time left when it goes.
   const size_t window = std::max<size_t>(1, std::min(dannan::net::max_pending_replies, dannan::net::max_outbound_messages) / 4);
-  const auto writer = writer_of({}, {});
   bool settled = true;
   for (size_t at = 0; at < lacking.size(); at += window) {
     const auto bound = std::min(_options.metadata_call, remaining());
@@ -3604,18 +3637,19 @@ bool DistributedStore::claim_step(const NodeRecord& target, contract::RetentionC
 
 std::optional<std::vector<message::Repeated>> DistributedStore::repeat_on(const NodeRecord& target, contract::RetentionClass object_class,
                                                                           std::vector<message::RepeatedClaim> claims,
-                                                                          const std::function<std::chrono::milliseconds()>& remaining,
-                                                                          const ObjectData* object) {
+                                                                          const std::function<std::chrono::milliseconds()>& remaining, const ObjectData* object,
+                                                                          const message::WritePrincipal* writer, bool* silent) {
   size_t expected = 0;
   for (const auto& claim : claims) expected += claim.ids.size();
   const bool data = object && object_class == contract::RetentionClass::data;
   const auto bound = std::min(object ? _options.object_transfer_call : _options.control_call, remaining());
   if (bound.count() <= 0) return std::nullopt;
-  message::RepeatRequest request{object_class, bound, std::move(claims), std::nullopt, writer_of({}, {}), std::nullopt};
+  message::RepeatRequest request{object_class, bound, std::move(claims), std::nullopt, writer ? *writer : writer_of({}, {}), std::nullopt};
   if (object) request.data = (*object)->bytes;
   if (data) request.classes = (*object)->classes;
   const auto outcome = call_and_wait(target, data ? message::repeat_object : message::repeat_claims, message::encode_repeat(request),
                                      data ? FrameType::speculative : FrameType::control, bound);
+  if (silent && !outcome.reply) *silent = true;
   if (!outcome.reply || outcome.reply->type != message::repeat_reply) {
     _logger.debug("claims owed: repeat peer=" + target.host + " claims=" + std::to_string(expected) + " error=" + outcome_text(outcome));
     return std::nullopt;

@@ -3547,9 +3547,11 @@ class OwedPastASilentPeer : public ::testing::Test {
   using Type = dannan::net::MessageType;
 
   OwedPastASilentPeer(std::set<Type> held = {store::message::have_object, store::message::put_object, store::message::have_control_objects,
-                                             store::message::put_control_object, store::message::retain_objects},
+                                             store::message::put_control_object, store::message::retain_objects, store::message::repeat_claims,
+                                             store::message::repeat_object},
                       std::chrono::milliseconds retry = std::chrono::seconds(8))
-      : silent(std::move(held), {store::message::have_object, store::message::put_object, store::message::put_control_object, store::message::retain_objects}),
+      : silent(std::move(held), {store::message::have_object, store::message::put_object, store::message::put_control_object, store::message::retain_objects,
+                                 store::message::repeat_claims, store::message::repeat_object}),
         world(50),
         nodes(world, 3, faults(), 0, 0, false) {
     nodes.configure = [this](size_t i, dannan::NodeConfig& config) {
@@ -3652,7 +3654,10 @@ TEST_F(OwedPastASilentPeer, AControlClaimReachesTheOtherAndTheSilentOneIsSentNot
   the_other_is_paid_at_once(paid);
   the_silence_outlasts_the_call();
   EXPECT_EQ(silent.asked(store::message::put_control_object), 0u) << "silence was taken for lacking it, and the object sent";
-  EXPECT_EQ(silent.asked(store::message::retain_objects), 0u) << "a peer that has not answered was sent the claim";
+  EXPECT_EQ(silent.asked(store::message::retain_objects), 0u) << "a peer was sent a claim it does not judge";
+  // The claim is itself the question, and the member says whether it stands there.
+  EXPECT_GT(silent.asked(store::message::repeat_claims), 0u);
+  EXPECT_EQ(silent.carried(data), 0u) << "silence was taken for lacking it, and the object sent beside the claim";
   the_silent_one_is_paid_once_it_answers(paid);
 }
 
@@ -3704,11 +3709,10 @@ TEST_F(OwedPastASilentCheck, AnObjectNeverAnsweredForDoesNotHoldBackTheRest) {
   the_silent_one_is_paid_once_it_answers([&](size_t i) { return stores->api(i).objects().has(first); });
 }
 
-// The claims that follow a copy to a peer: what goes unanswered is which objects it holds, asked before
-// they are made there.
+// The claims that follow a copy to a peer: they go unanswered.
 class OwedPastASilentClaim : public OwedPastASilentPeer {
  protected:
-  OwedPastASilentClaim() : OwedPastASilentPeer({store::message::have_objects}) {}
+  OwedPastASilentClaim() : OwedPastASilentPeer({store::message::repeat_claims}) {}
 };
 
 TEST_F(OwedPastASilentClaim, ACopyReachesTheOtherWhileTheClaimsOfOneThatLandedGoUnanswered) {

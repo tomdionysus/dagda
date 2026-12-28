@@ -50,6 +50,13 @@ class SilentPeer {
     return found == _asked.end() ? 0 : found->second;
   }
 
+  /// How many of those calls carried `needle` in their payload.
+  size_t carried(const dannan::net::Bytes& needle) const {
+    return static_cast<size_t>(std::count_if(_payloads.begin(), _payloads.end(), [&](const dannan::net::Bytes& payload) {
+      return std::search(payload.begin(), payload.end(), needle.begin(), needle.end()) != payload.end();
+    }));
+  }
+
   /// `inner` with this peer's silence laid over it.
   std::shared_ptr<dannan::net::Transport> over(std::shared_ptr<dannan::net::Transport> inner) { return std::make_shared<Over>(std::move(inner), *this); }
 
@@ -61,7 +68,10 @@ class SilentPeer {
         _held.contains(type) && (_needle.empty() || std::search(payload.begin(), payload.end(), _needle.begin(), _needle.end()) != payload.end());
     if (!_peer && holds) _peer = peer;
     if (_peer != peer) return false;
-    if (holds || _watched.contains(type)) ++_asked[type];
+    if (holds || _watched.contains(type)) {
+      ++_asked[type];
+      _payloads.push_back(payload);
+    }
     return holds;
   }
 
@@ -121,6 +131,7 @@ class SilentPeer {
   bool _armed = false;
   std::optional<dannan::identity::NodeId> _peer;
   std::map<dannan::net::MessageType, size_t> _asked;
+  std::vector<dannan::net::Bytes> _payloads;
 };
 
 }  // namespace dagda::test

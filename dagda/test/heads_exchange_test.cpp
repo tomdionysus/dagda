@@ -1033,7 +1033,7 @@ TEST(HeadsExchange, ACommitIsClaimedHereWhenThePeerNeverAnswersTheClaim) {
   ASSERT_TRUE(writes(a, "established"));
   ASSERT_TRUE(exchange_on(a).wait_replicated(10s));
 
-  stall(b, store::message::retain_objects, silent);
+  stall(b, store::message::repeat_claims, silent);
   write_key(a, "claimed");
   // The commit is claimed here before the caller is answered; the peer's claim is the
   // replicator's, and it gives up on a peer that never answers.
@@ -1105,7 +1105,7 @@ struct OneSilentPeer {
 TEST(HeadsExchange, APeerSilentOnTheClaimsHoldsNoHeadBackFromTheOthers) {
   OneSilentPeer nodes;
   ASSERT_TRUE(nodes.ready());
-  stall(*nodes.b, store::message::retain_objects, nodes.silent);
+  stall(*nodes.b, store::message::repeat_claims, nodes.silent);
   write_key(*nodes.a, "first");
   ASSERT_TRUE(nodes.silent.wait_for_entries(1, 15s));
   EXPECT_TRUE(nodes.offered_to(*nodes.c)) << "the head waited for the silent peer's claims";

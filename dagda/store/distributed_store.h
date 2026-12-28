@@ -1338,6 +1338,11 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   // the debt it did not answer for.
   bool pay_control(const std::stop_token& stop, const dannan::membership::NodeRecord& target, OwedPass& pass);
   bool pay_data(const std::stop_token& stop, const dannan::membership::NodeRecord& target, OwedPass& pass);
+  // Makes a CONTROL claim of `writer`'s on `target`, which may be this node, and sends a peer the objects it
+  // says it lacks, each with the claim. True when each claim stands there or is over there. `silent` is set
+  // when the peer did not answer the claims, and it is then sent no object.
+  bool pay_control_claim(const dannan::membership::NodeRecord& target, const std::vector<ObjectId>& ids, const contract::RetentionDot& dot,
+                         const message::WritePrincipal& writer, bool& silent);
   // True when `target` holds the object, sent now if it said it lacks it. Under a claim it makes that
   // before it says what it holds, and one that does not answer is sent nothing. A number closed there, or
   // released here, is owed to nobody: the copies are then owed plainly.
@@ -1386,23 +1391,26 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
                                const std::function<std::chrono::milliseconds()>& remaining);
   // Sends `target` CONTROL objects it lacks, each with its claim. False when any is left without an answer
   // that settles it, or is not here to send.
-  bool send_control_claimed(const dannan::membership::NodeRecord& target, const contract::SpaceId& space, const contract::RetentionDot& dot,
-                            const std::vector<ObjectId>& lacking, const std::function<std::chrono::milliseconds()>& remaining);
+  bool send_control_claimed(const dannan::membership::NodeRecord& target, const std::optional<contract::SpaceId>& space, const contract::RetentionDot& dot,
+                            const std::vector<ObjectId>& lacking, const std::function<std::chrono::milliseconds()>& remaining,
+                            const message::WritePrincipal& writer);
   // The same as repeat_on() for one DATA object on this node itself.
   std::optional<message::Repeated> repeat_here(const message::RepeatedClaim& claim, const std::function<std::chrono::milliseconds()>& remaining,
                                                const ObjectData& object);
   // One message of claims made again on `target`, at most max_repeat_batch ids, with the bytes of the one object
   // they name when `object` is given. The member's answer for each id of each claim in order, or nothing when it
-  // gave none within `remaining`.
+  // gave none within `remaining`. For this node itself when no `writer` is given. `silent` is set when the
+  // message had no reply at all.
   std::optional<std::vector<message::Repeated>> repeat_on(const dannan::membership::NodeRecord& target, contract::RetentionClass object_class,
                                                           std::vector<message::RepeatedClaim> claims,
-                                                          const std::function<std::chrono::milliseconds()>& remaining, const ObjectData* object = nullptr);
+                                                          const std::function<std::chrono::milliseconds()>& remaining, const ObjectData* object = nullptr,
+                                                          const message::WritePrincipal* writer = nullptr, bool* silent = nullptr);
 
   // A copy pushed to a peer carries this node's claims on the object, made there once it lands: a node
   // that never claimed an object never frees its copy. Marks `peer` behind, durably, before the bytes go,
   // when the object is claimed here; the ticket, or zero, goes to note_placed() with the answer.
   uint64_t owe_placed(const dannan::identity::NodeId& peer, contract::RetentionClass object_class, const ObjectId& id);
-  // Leaves the answer to the owed thread, which reads the ledger. Called on the executor.
+  // Leaves the answer to the owed thread, which gives it to the peer's lane. Called on the executor.
   void note_placed(const dannan::identity::NodeId& peer, contract::RetentionClass object_class, const ObjectId& id, uint64_t ticket,
                    const dannan::net::CallOutcome& outcome) DANNAN_EXCLUDES(_owed_mutex);
   // Gives the copies that landed since the last call to their peers' lanes, which make the claims: a peer
