@@ -11,6 +11,13 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 Running:
 - build-host-2, three cores, claim `lanes`, until 22:54Z at most: the compile alone of `4c1f5ed2` (`compile.sh tip3`; `tip3-build.log`, `tip3.exit`). `tip2` (`e3b9ed05`) failed on two causes in the library, both mended there: `RepeatHere` took a logger type that does not exist, and a `std::min` of two types. The tests were not reached, so more errors may follow. `a0deb14d` adds test cases and guide text only and is not shipped. The guide names the delete record's three figures (docs/guide/registers.md).
 
+When it ends (28 December, 21:55Z): mend what it names, ship the tip (`build/scratch/c6c4d411/src` holds it, staged) and compile it as `tip4`, its own step; run the named cases with exact counts; then the breaks, `build/scratch/lateb/` (`breaks.py`, 47, all matching the tree; `lateb.sh`), in four runs by filter:
+- the default filter: `j-*`, `m-*`, `d-*`, `p-owed`, `p-made`, `p-prompt`, `p-control`, `c-*`, `u-*`. Cases 98, 99 and 102 guard what must still be paid, and are to be seen red under `j-anynumber`, `j-names` and `d-anynumber`;
+- `StoreMemoryWait.*`: `w-*`;
+- `OwedPast*`: `p-silent`;
+- `Migrate*`: `g-keep`, `g-lost`, `g-changed`.
+No break yet for the error at the open where a class never fits (node.cpp ~:606).
+
 Next, in order (the first two are done):
 3. The owed lanes, on `feature/space-references` after `d68ae862`, **local only, not pushed until green**. *Seen red without them* (19:33Z, `COMPLETED.md`): five of six `OwedPast*` cases, by their own assertions. The sixth, `OwedPastASilentCheck.AnObjectNeverAnsweredForDoesNotHoldBackTheRest`, is green without the lanes: it guards a fault only lanes could bring, and the `cursor` break turned it red. Green on `b75b9b42`, all seven lane cases; all seven breaks turned their own cases red. Reported to the coordinator, the three mended test faults by name. Next: a break for each guard of the memory waits.
 4. `claim_placed`'s serial step: **compiled, green.** Its case `OwedPastASilentClaim.ACopyReachesTheOtherWhileTheClaimsOfOneThatLandedGoUnanswered` (`4e6defb9`) is green on `b75b9b42`; still to be seen red, on `941f706e`. The owed thread now only sorts the copies that landed and gives them to their peers' lanes (`claim_placed_on`); a lane keeps `placed_claims` at most, and past that the member is walked.
