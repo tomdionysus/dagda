@@ -54,6 +54,7 @@ add_library(dagda SHARED
   ledger/availability.cpp
   ledger/claim_walk.cpp
   ledger/collector.cpp
+  ledger/delete_records.cpp
   ledger/held_ledger.cpp
   ledger/holds.cpp
   ledger/node_horizon_builder.cpp

@@ -74,6 +74,7 @@ add_executable(dagda_tests
   ledger_named_claims_test.cpp
   ledger_object_trie_test.cpp
   ledger_claim_debts_test.cpp
+  ledger_delete_records_test.cpp
   ledger_owed_copies_test.cpp
   ledger_reference_counts_test.cpp
   ledger_retention_test.cpp
