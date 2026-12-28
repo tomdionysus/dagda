@@ -10,7 +10,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 - **The whole suite runs once on `aa6f945a`** (tip of `feature/space-references`) on build-host-4, 2 cores claimed; the tree was proved the tip by checksum (469 files) and the build had nothing left to do. `suite5.exit` and `suite5-run.log` there; sort the reds with `reds.py`, look at the 65 by name, counts to `COMPLETED.md` and the coordinator. **No new product code until it is read.**
 - *Cases 100 to 102 are mended* (`aa6f945a`; `COMPLETED.md`): 3 ran, 100 and 101 red by their own assertions, 102 green. The merge case under `mergehold` counts: line 592 proves the object this node's to sweep before the merge, and it held; line 631 fails because the sweep took the object and its record with it.
 - **Finding: claims reach a member by two paths outside the late claimer's rule:** `claim_placed` (distributed_store.cpp:2701, a copy placed earlier is claimed later by the owed thread, under the claims standing then) and the walk (`walk_claims`, :2852). To have their own red test and the same check at the write (agreed).
-- **A stored copy and a delete that comes late or out of order** (agreed, in place of a clock on each copy): a put for a space carries its claim (`PutClaim`), which no delete's clock ends, so it is safe by reading; a put with no claim is not, until a commit names the object. Red tests: late and reordered, each on a claimed put (seen red with the put's claim broken) and on an unclaimed one. Mend: a put answered "stored" for a space always carries a claim, and the unclaimed put says in its own API words what may happen to it. **Condition, in hand now:** list every caller in the stack that puts without a claim, Dagda's own paths included; one that takes "stored" as durable before a commit moves to a claimed put, and its owner is told.
+- **A stored copy and a delete that comes late or out of order** (agreed, in place of a clock on each copy): a put for a space carries its claim (`PutClaim`), which no delete's clock ends, so it is safe by reading; a put with no claim is not, until a commit names the object. Red tests: late and reordered, each on a claimed put (seen red with the put's claim broken) and on an unclaimed one. Mend: a put answered "stored" for a space always carries a claim, and the unclaimed put says in its own API words what may happen to it. **Condition, met by reading:** every caller is listed under Decisions; sent to the coordinator, who agrees the split before any code.
 - *Between, before the suite is read:* the late claimer's remaining red tests that need no declaration; two wait for the new message's declaration (a check that cannot run, an old frame), and one for the operator's figure (a record past the grace, with its age).
 - *Owed still:* the breaks for the late repeat's guards, which need its mend.
 - *Macha's live check (28 December, relayed):* one head, 17,930 CONTROL objects, each held on all four live nodes, hashes good. DATA and older generations not walked. The nodes run Dagda 0.5.0. **0.5.0 (`e08dc8b4`) has the CONTROL fault too, by reading:** distributed_store.cpp:2985-2986 drops what it cannot make local and answers true when nothing is left; the commit's barrier sees only that (space.cpp:521-525), and a direct caller gets `held_here` alone (:3032), with no list. A commit's DATA is refused.
@@ -2052,6 +2052,23 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   claim, so a late or reordered delete cannot take the copy; the end time alone does not close the reordered case. A put with no claim is
   not protected until a commit names the object, and the API says so where that put is declared. Red tests: late and reordered, each on a
   claimed and an unclaimed put.
+- **Who puts without a claim today (read 28 December): everyone,** as the claimed form exists only from 0.9.0 (contract 10). None ends its
+  own promise at "stored": each commits a record naming the object before it answers its own caller, or falls back.
+  - *Moves to a claimed put, its owner waiting on 0.9.0:* Tir ML's checkpoints (tirml/trainer/dagda_checkpoints.cpp:155). The only
+    caller that also deletes by itself (:224), so a chunk that goes and comes back in a later checkpoint is the race itself.
+  - *Nearest to taking "stored" as durable:* Macha's torrent extents (src/torrent/torrent_manager.cpp:1296) are journalled as published
+    long before the ingest names them. Safe by its fallback: a refused commit copies from staging (src/acquisition/ingest.cpp:2203-2229).
+    A hold does not outlive a restart and the journal does, so a claimed put would not cover it.
+  - *Put, then commit at once; a lost copy is a refused commit, or one copy short until repair:* Macha's file extents
+    (src/filesystem/filesystem.cpp:427), media index and artwork (src/catalogue/catalogue.cpp:1640, :2265, :2279); Ilmarinen's pack and
+    LFS pieces (ilmarinen/repo/pack_store.cpp:207); Lir's large retained payloads (lir/broker/retained.cpp:104); Mimir's checkpoints
+    (mimir/cluster/dagda_checkpoint_store.cpp:95); Fintan's segments (fintan/store/dagda_store.cpp:81, :96); Epona's objects
+    (epona/adapter/stored_objects.cpp:74, its callers not read).
+  - *CONTROL, which has no claimed form on a peer:* Ilmarinen's indexes (pack_store.cpp:252), Macha's catalogue and namespace nodes
+    (catalogue.cpp:1932, src/metadata/namespace_control_store.cpp:18, :30). A lost one is not refused today: the
+    commit-over-a-missing-object fault, mended in 0.9.0.
+  - *Dagda's own:* tree nodes are put under the commit's hold (dagda/heads/control_node_store.cpp:28); replayed nodes (:18) are not.
+  - *None found:* Lugh, Hearth, Louhi, Manannan.
 - **Every path that writes a claim on a member checks at the write,** `claim_placed` and the walk as well as the commit's repeat.
 
 ### 0.9.0's gate holds a joint upgrade run with Dannan (the coordinator, 2026-12-28)
