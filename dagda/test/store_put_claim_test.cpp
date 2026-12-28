@@ -294,8 +294,9 @@ TEST(StoreFrameClasses, ACallInAClassItsTypeRefusesIsSeen) {
   const auto peer = std::find_if(peers.begin(), peers.end(), [&](const auto& record) { return record.id == b.id(); });
   ASSERT_NE(peer, peers.end());
   auto& routes = a.checked_context().routes();
+  const std::vector<ObjectId> ids{object_id(pattern(64, 1))};
   const auto ask = [&](dannan::sched::FrameType frame) {
-    return routes.call_and_wait(*peer, message::have_valid_objects, message::encode_ids({object_id(pattern(64, 1))}), frame, 5s);
+    return routes.call_and_wait(*peer, message::have_valid_objects, message::encode_ids(ids), frame, 5s);
   };
   EXPECT_TRUE(ask(dannan::sched::FrameType::speculative).reply);
   EXPECT_TRUE(routes.take_refused().empty());
