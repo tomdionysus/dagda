@@ -2249,20 +2249,32 @@ TEST(NodeDeclaredSpaces, ALateRepeatOfAClaimDoesNotPlaceAgainTheDataAMemberRemov
   at.b.stop();
 }
 
-// No head reaches `node` from `source`: neither offered to it, nor answered when it asks.
-void keep_heads_from(ClusterNode& node, ClusterNode& source) {
+// No head reaches `node` from `source`: neither offered to it, nor answered when it asks. What `also` picks is
+// refused at `node` besides.
+void keep_heads_from(ClusterNode& node, ClusterNode& source, std::function<bool(const dannan::net::Message&)> also = {}) {
   const auto& numbers = source.options().exchange.types;
   const std::set<dannan::net::MessageType> offers{numbers.put_history_entry, numbers.put_commit, numbers.accept_commit, numbers.notice};
   const std::set<dannan::net::MessageType> reads{numbers.get_heads,    numbers.get_committed,     numbers.get_current,
                                                  numbers.get_identity, numbers.get_history_entry, numbers.get_history_record};
   const auto refused = [] { return dannan::net::Handled::failed(503, "held_back", "no head reaches this node"); };
-  node.interpose([=](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-    return offers.contains(type) ? std::optional(refused()) : std::nullopt;
-  });
+  node.interpose(
+      [=](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message& message) -> std::optional<dannan::net::Handled> {
+        return offers.contains(type) || (also && also(message)) ? std::optional(refused()) : std::nullopt;
+      });
   source.interpose([=, id = node.id()](dannan::net::MessageType type, const dannan::membership::NodeRecord& peer,
                                        const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
     return peer.id == id && reads.contains(type) ? std::optional(refused()) : std::nullopt;
   });
+}
+
+// A claim on `id`, or a copy of it, from whatever path: a commit's repeat, a copy placed earlier, the walk, repair.
+bool brings(const dannan::net::Message& message, const store::ObjectId& id) {
+  if (message.type == store::message::retain_objects) {
+    const auto ids = store::message::decode_retain(message.payload).ids;
+    return std::find(ids.begin(), ids.end(), id) != ids.end();
+  }
+  if (message.type != store::message::put_object && message.type != store::message::put_object_deferred) return false;
+  return store::message::decode_object(message.payload).id == id;
 }
 
 // A caller's delete that reaches `node` alone, as when the deleting node stops before the rest.
@@ -2287,6 +2299,9 @@ struct DeleteBeforeItsHead : RepeatPair {
   store::ObjectId id;
   heads::Dot named;
   heads::HeadIdentity before;
+  // Until the delete is made there, the member takes no claim and no copy of the object: the repeat is not the
+  // only path that brings one, and the others do not pass the gate.
+  std::shared_ptr<std::atomic<bool>> held_back = std::make_shared<std::atomic<bool>>(true);
 
   void stop_the_repeat(int n) {
     ASSERT_NO_FATAL_FAILURE(start());
@@ -2296,7 +2311,7 @@ struct DeleteBeforeItsHead : RepeatPair {
     ASSERT_TRUE(b_follows(space));
     ASSERT_NO_FATAL_FAILURE(sweep(b));
     before = accepted_head(b, space);
-    keep_heads_from(b, a);
+    keep_heads_from(b, a, [held = held_back, what = id](const dannan::net::Message& message) { return held->load() && brings(message, what); });
     gate.shut(b.id(), id);
     named = put(a, space, "k", {ref_to(id)});
     ASSERT_TRUE(named);
@@ -2314,6 +2329,7 @@ struct DeleteBeforeItsHead : RepeatPair {
     ASSERT_EQ(accepted_head(b, space), before) << "a head reached the member, so nothing is tested";
     ASSERT_FALSE(b.data().has(id));
     ASSERT_TRUE(a.data().has(id)) << "nothing left to send, so nothing is tested";
+    held_back->store(false);
   }
   void expect_it_stays_away() {
     gate.open();
