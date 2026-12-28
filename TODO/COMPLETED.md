@@ -5413,3 +5413,9 @@ Mended in `b28e3b26` on feature/cluster-merges (it reads as `foreground`; every 
 
 `runredfour.sh` on `6e741af1`, one build, no error. Red, all by design: `LedgerShadowClaims` 16 ran, 16 failed; `StoreMemoryWait` 6 of 6; `StoreMendedCopy` 3 of 3; `NodeSpaceFacts` 4 of 4; `StoreRemove.TheClaimsThatNameTheirSpaceAreListedAsSuch` 1 of 1.
 Green: `StoreUnkept`, 10 ran, 10 passed, with `AMoreThanOneBatchIsAskedInBatches` no longer resting on the order of random node ids. That was the coordinator's condition for that case; stage 2 waits for its other runs.
+
+## The 15 CONTROL-gap cases green (2026-12-28, build-host-3)
+
+The content of `bd71d068`, Dannan `f84d4f5f`, third run, read 14:53Z: 15 ran, 15 passed (first run 13 of 15, second 14 of 15). Two mends:
+- `54f16bc3`: the claims' walk noted an object missing, waited for credit, and found it here when it went on; the round's end still counted the note. What is held when the round ends is no longer counted.
+- `bd71d068`: the inventory's walk ends at the first tree node it cannot read and names nothing of that tree. Repair's second list reads register and declared spaces too while the inventory is missing or incomplete, from what this node holds, asking no peer. The inventory and the collector are untouched.
