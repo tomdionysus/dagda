@@ -4,6 +4,15 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 28 December: the CONTROL-gap mends' neighbours, and their breaks
+
+The content of `bd71d068`, pin `f84d4f5f`, build-host-3: **273 ran, 257 passed, 16 failed, all due** (`NodeDeclaredSpaces.*`, register reachability, `StoreRepair` 127, `StoreControl*`, `NodeMaintenance.*`).
+
+- `NodeDeclaredSpaces`: `WhatAMergeBringsStaysWithThePeersHeadThePrimary` (until the arrival walk), `AControlObjectAPeersRepairSentGoesOnceNothingNamesIt` (repair's survey of CONTROL), the five late repeats, the two late paths, the two late deletes on an unclaimed put.
+- `StoreRepair`: `AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (test 18), and until repair of what nothing names: `AReplacedNodeGetsBackWhatNothingNames`, `ANodeThatJoinsASmallClusterGetsWhatNothingNames`, `OneHolderSendsAReplacedNodeEachControlObject`, `APeerThatRefusesTheControlQuestionStillGetsItsData`.
+
+Breaks, first run: `carried` 2 ran, both red; `noclaims` 1 ran, red. `nolist` did not compile (the break's own fault). `firstmissing` 4 ran, all green: **no case guarded the walk's going on past a missing tree node**, since the existing one's other object is named by the root itself. `NodeDeclaredSpaces.AMissingTreeNodeDoesNotStopTheReadOfTheRestOfTheTree` (`c270a4e1`) takes each tree node away in turn; with it the five cases ran, 5 passed (15:11Z). `nolist` and `firstmissing` are being run again.
+
 ## 28 December: the CONTROL-gap cases with declared spaces covered
 
 `0fa90e3c` with the declared and register spaces read while the inventory is not whole, pin `f84d4f5f`, build-host-3, read 14:51Z: 15 ran, 14 passed, 1 failed. All eight CONTROL-gap cases are green, declared and undeclared. Red: `NodeDeclaredSpaces.WhatAnUndeclaredHeadNamesIsCountedMissingAndTheCollectorIsToldNothing`, a stale note of the claims' walk (`ACTIVE.md`).

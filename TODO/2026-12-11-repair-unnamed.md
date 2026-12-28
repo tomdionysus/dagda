@@ -7,7 +7,7 @@ The fix goes on that line, beside the CONTROL refill. Points 1 to 4 stand. Point
 - **Point 5, DATA: built since.** A copy repair pushes is marked as owing its claims before it is sent (`owe_placed`, distributed_store.cpp:2672, from `send_now` :5929) and its claims are made once it lands
   (`claim_placed` :2702). The mark is on disk, so a holder that stops between the two owes them still, and the open choice at the end of point 5 is gone. All three functions name DATA alone.
 - **Point 6, CONTROL: "no claim has to go with it" no longer holds.** Register and declared spaces give a CONTROL epoch now, and CONTROL claimed here and released is swept. So CONTROL follows
-  DATA's rule at the push: no inventory, no filter; spaces only, pass over what was claimed here and released; an owner, what it names. And its claims go with it: `owe_placed`, `note_placed` and
+  DATA's rule at the push: an owner, what it names; no owner, with an inventory or without, everything but what was claimed here and wholly released. And its claims go with it: `owe_placed`, `note_placed` and
   `claim_placed` take the retention class.
 - **Beside the refill, not twice.** The refill is the member's own fetch of what its heads name, with the claims in the reply. The push serves what no head names. An object both would bring is
   sent once: the push asks presence before it sends, and the refill passes over what has arrived.
