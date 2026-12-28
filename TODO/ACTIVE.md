@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 23:45Z).** The late claimer is written whole on `feature/space-references` (local tip `6dfa7c90`, not pushed). All fourteen of the first run's reds that were not due are settled; every one was a fault of its test's setup but the clocks' key order (`8d1ef21c`). What stays red is the six due. Counts in `COMPLETED.md`.
+**Now (28 December, 23:45Z).** The late claimer is written whole on `feature/space-references` (local tip `cb5cd5a8`, not pushed; the breaks run on `6dfa7c90`, the last commit being docs only). All fourteen of the first run's reds that were not due are settled; every one was a fault of its test's setup but the clocks' key order (`8d1ef21c`). What stays red is the six due. Counts in `COMPLETED.md`.
 
 Running: the 47 breaks on build-host-2 (claim `lanes`), four filters one after another by `all.sh`: `late` (34), `past` (1), `migrate` (3), `memory` (9). Results in `breaks-out/*.out`, `all.exit` at the end; the script puts the sources back itself. Read each: a break with nothing new red is a guard with no test, and gets one. Then release the claim and report to the coordinator.
 
@@ -18,6 +18,10 @@ The fourteen, cause and mend:
 - *Id 100:* the test refused the notice and every head read, but the member still learned of the newer generation from the roster's advert, so it rightly kept the copy (`kept_referenced`). Its twin 102 passed by a race. The writer now adverts under a name the member does not read (`generation_advert`), and the failure text gives the removal's `why`.
 - *Id 137 (and 104):* one repair pass was run where the working case loops until its survey has found the member short. Now looped. 137 had a second fault: "nobody is behind" is also true before the owed lanes' first pass has founded its record, so the founding walk came after the count was taken, two messages, one naming the object. Seen by a trace (old check passed, walk not ended, then the two). The case, and `MemberPastTheClaim`, now wait for that walk's end (`6dfa7c90`).
 - *`SimStore.ACopyPlacedByANodeStoppedBeforeItsClaimIsClaimedAfterTheRestart`:* a copy the node sends itself now carries its claim, so the gap is gone there. The case now uses a durable write's own copy, which goes plainly and is claimed after. To name to the coordinator as a changed setup, not a changed assertion.
+
+*A finding by reading, its red test next (28 December): repair sends a copy again at every step to a member that said its claims are over.* `send_now` (distributed_store.cpp:6714) counts a copy landed only when it is `held`; `over` marks the plan `failed`, `finish_push` (:6207) puts the object on `redo`, and the next step sends the whole object again (:7003), for as long as a copy is here. Bytes for nothing, nothing unsafe. CONTROL (`push_control_to`), prompt copies and owed copies already take `over` as an answer.
+- *Test, red first:* `StoreRepair.ACopyWhoseClaimsAreOverThereIsAskedOnceASurvey` (store_repair_test.cpp): three nodes, two copies kept, an object ranked first here, claimed here; the second owner answers `repeat_object` with `over` from an `interpose`. Ten `landed_step`s over the same lists send it once and end complete; the third node is sent nothing; a new survey's lists ask once more.
+- *Mend:* a set `let_go` of (peer, object) beside `RepairState::pushed`, with the same life (one survey's lists, cleared at :6451). Such a member counts toward the planned copies, so no node past the owners is sent one, but never as a keeper, so no copy here is dropped for it.
 
 *Latent, found on the way:* `ObjectTrie::build` can write a leaf at depth 32 that `decode` then refuses. Hashed object ids never reach it. A refusal by name at the write would not change the format; not scheduled.
 
