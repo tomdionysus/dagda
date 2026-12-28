@@ -2280,35 +2280,81 @@ std::optional<store::RemoveState> delete_on(ClusterNode& asker, ClusterNode& nod
 
 // A caller's delete that arrives before the heads: the member has accepted neither the commit that named the
 // object nor the one that dropped it, and holds no claim on it yet, so its heads cannot say that the claim is
-// over. Only what the delete itself leaves there can, and a collection pass comes between.
+// over. Only what the delete itself leaves there can.
+struct DeleteBeforeItsHead : RepeatPair {
+  store::ObjectId id;
+  heads::Dot named;
+  heads::HeadIdentity before;
+
+  void stop_the_repeat(int n) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    id = data_object(a, n);
+    ASSERT_EQ(data_object(b, n), id);
+    ASSERT_TRUE(repeated(space));
+    ASSERT_TRUE(b_follows(space));
+    ASSERT_NO_FATAL_FAILURE(sweep(b));
+    before = accepted_head(b, space);
+    keep_heads_from(b, a);
+    gate.shut(b.id(), id);
+    named = put(a, space, "k", {ref_to(id)});
+    ASSERT_TRUE(named);
+    ASSERT_TRUE(test::wait_until([&] { return gate.reached(); })) << "the repeat never went to the member";
+    ASSERT_TRUE(put(a, space, "k", {}));
+    ASSERT_FALSE(b.claims().retained(RetentionClass::data, id)) << "claimed there already, which is another case";
+  }
+  // The delete, then two collection steps, which forget a record that nothing keeps.
+  void delete_there(store::RemoveState expected) {
+    ASSERT_EQ(delete_on(a, b, id, {{named.author, named.sequence}}), expected);
+    ledger::PassDue due;
+    due.garbage_due = true;
+    due.gc_due = true;
+    for (int pass = 0; pass < 2; ++pass) (void)b.dagda_node().collector()->pass(due);
+    ASSERT_EQ(accepted_head(b, space), before) << "a head reached the member, so nothing is tested";
+    ASSERT_FALSE(b.data().has(id));
+    ASSERT_TRUE(a.data().has(id)) << "nothing left to send, so nothing is tested";
+  }
+  void expect_it_stays_away() {
+    gate.open();
+    ASSERT_TRUE(repeated(space));
+    EXPECT_FALSE(b.data().has(id)) << "placed there by the repeat of a claim that a delete ended";
+    EXPECT_FALSE(b.claims().retained(RetentionClass::data, id)) << "claimed under a number that a delete ended";
+    a.stop();
+    b.stop();
+  }
+};
+
 TEST(NodeDeclaredSpaces, ALateRepeatOfAClaimDoesNotBringBackWhatADeleteRemovedBeforeItsHeadCame) {
-  RepeatPair at;
-  ASSERT_NO_FATAL_FAILURE(at.start());
-  const auto id = data_object(at.a, 100);
-  ASSERT_EQ(data_object(at.b, 100), id);
-  ASSERT_TRUE(at.repeated(at.space));
-  ASSERT_TRUE(at.b_follows(at.space));
-  ASSERT_NO_FATAL_FAILURE(sweep(at.b));
-  const auto before = accepted_head(at.b, at.space);
-  keep_heads_from(at.b, at.a);
-  at.gate.shut(at.b.id(), id);
-  const auto named = put(at.a, at.space, "k", {ref_to(id)});
-  ASSERT_TRUE(named);
-  ASSERT_TRUE(test::wait_until([&] { return at.gate.reached(); })) << "the repeat never went to the member";
-  ASSERT_TRUE(put(at.a, at.space, "k", {}));
-  ASSERT_FALSE(at.b.claims().retained(RetentionClass::data, id)) << "claimed there already, which is another case";
-  ASSERT_EQ(delete_on(at.a, at.b, id, {{named.author, named.sequence}}), store::RemoveState::removed);
-  ledger::PassDue due;
-  due.garbage_due = true;
-  due.gc_due = true;
-  for (int pass = 0; pass < 2; ++pass) (void)at.b.dagda_node().collector()->pass(due);
-  ASSERT_EQ(accepted_head(at.b, at.space), before) << "a head reached the member, so nothing is tested";
-  ASSERT_FALSE(at.b.data().has(id));
-  ASSERT_TRUE(at.a.data().has(id)) << "nothing left to send, so nothing is tested";
+  DeleteBeforeItsHead at;
+  ASSERT_NO_FATAL_FAILURE(at.stop_the_repeat(100));
+  ASSERT_NO_FATAL_FAILURE(at.delete_there(store::RemoveState::removed));
+  at.expect_it_stays_away();
+}
+
+// The delete comes before the object itself, so it removes nothing there: it ends the claim all the same.
+TEST(NodeDeclaredSpaces, ALateRepeatOfAClaimDoesNotBringWhatADeleteNamedBeforeTheObjectCame) {
+  DeleteBeforeItsHead at;
+  ASSERT_NO_FATAL_FAILURE(at.stop_the_repeat(101));
+  ASSERT_TRUE(at.b.data().remove(at.id));
+  ASSERT_NO_FATAL_FAILURE(at.delete_there(store::RemoveState::absent));
+  at.expect_it_stays_away();
+}
+
+// A delete ends only the claims its clock covers. A later commit names the object again while no listing there
+// covers what the delete left: it is owed under its own number, and paid.
+TEST(NodeDeclaredSpaces, ALaterCommitIsStillPaidWhereADeleteCameBeforeItsHead) {
+  DeleteBeforeItsHead at;
+  ASSERT_NO_FATAL_FAILURE(at.stop_the_repeat(102));
+  ASSERT_NO_FATAL_FAILURE(at.delete_there(store::RemoveState::removed));
+  const auto again = put(at.a, at.space, "k", {ref_to(at.id)});
+  ASSERT_TRUE(again);
   at.gate.open();
   ASSERT_TRUE(at.repeated(at.space));
-  EXPECT_FALSE(at.b.data().has(id)) << "placed again by the repeat of a claim that a delete ended";
-  EXPECT_FALSE(at.b.claims().retained(RetentionClass::data, id)) << "claimed under a number that a delete ended";
+  ASSERT_EQ(accepted_head(at.b, at.space), at.before) << "a head reached the member, so nothing is tested";
+  EXPECT_TRUE(at.b.data().has(at.id)) << "the later commit's copy was never paid";
+  const auto claims = at.b.claims().claims(RetentionClass::data, at.id).adds;
+  const auto by_a = claims.find(again.author);
+  ASSERT_NE(by_a, claims.end()) << "no claim under the later commit";
+  EXPECT_GE(by_a->second, again.sequence) << "claimed under the number that a delete ended";
   at.a.stop();
   at.b.stop();
 }
