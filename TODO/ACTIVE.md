@@ -32,6 +32,8 @@ Next, in order (the first two are done):
   - *d. Rotation of the domain key:* a design, not code, and whether 0.9.0 needs it once a is in.
 - *Read since:* `own_files` seals under the node-local key. *Not settled:* whether every read of a history frame computes the record's hash again.
 
+**Pushes of `feature/upgrade-check` are held (28 December)** until the coordinator or the maintainer answers a question already with them; commits stay local. Findings not yet mended are kept out of pushed files from now on.
+
 **The late claimer's message: written with its wire tests, on `feature/space-references`, not compiled.** `dagda/repeat_claims` (control lane; CONTROL bytes allowed), `dagda/repeat_object` (data lane; one DATA object's bytes with its claims) and `dagda/repeat_reply`, in `store/messages.{h,cpp}` (`RepeatRequest`, `RepeatedClaim`, `Repeated`); tests `StoreMessages.ARepeat*` 4 and `EachTypeIsItsNamesNumber` (34 types); two fuzz cases. A node from before 0.9.0 refuses both by name. Nothing sends or serves them yet. Next: the remaining red tests of the late claimer (the claims that name no space, a check that cannot run, a record past the grace counted apart), then the handler, which judges and writes under the object's claim stripe, and the senders.
 
 The suite's script on build-host-3: `/srv/dagda-mends/suite6.sh` (once, one core, as `nobody`; it refuses unless the tree is `d68ae862` by checksum and nothing is left to build; `suite6.exit`, `suite6-run.log`). The last one took about 53 minutes on one core.
