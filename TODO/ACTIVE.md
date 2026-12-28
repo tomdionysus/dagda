@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 21:05Z).** Repair of what nothing names is closed (`d68ae862`, pin `f84d4f5f`; the whole suite in `COMPLETED.md`).
+**Now (28 December, 21:16Z).** Repair of what nothing names is closed (`d68ae862`, pin `f84d4f5f`; the whole suite in `COMPLETED.md`).
 
 Running:
 - build-host-2, three cores, claim `lanes`, until 22:24Z at most: the compile alone of `35ac34c7` (`compile.sh tip1`; `tip1-build.log`, `tip1.exit`), the first of anything after `b75b9b42`. The breaks of the owed lanes are all read and the sources restored and built again (`COMPLETED.md`).
@@ -44,7 +44,12 @@ Next, in order (the first two are done):
 - *Known edge:* a head set aside after a listing read it makes a later listing cover less. A copy may then come back until a listing covers the number again: room only.
 - This takes the place of the handler's `standing` test (`8d07d56f`), and the walk no longer stalls, for the same reason.
 - Assertions replaced, by name: `StoreRepeatedClaim.IsUncheckedWhileTheLastListingIsBehindTheHeads` is now two, `IsMadeOnlyOnACopyHeldWhileItsSpaceIsNotListed` and `IsMadeWhileTheLastListingIsBehindTheHeads`; in `NodeDeclaredSpaces.AClaimMadeThereAlreadyStandsBeforeAnyListingCoversIt` the next commit's claim is `stands`, not `unchecked`; the case of id 125 is now `AClaimTheMemberHasNotListedPastBringsNoCopy`, on a member started again. New: `AClaimTheMembersListingIsBehindIsMadeWithItsCopy` (135) and `AClaimTheMemberHasNotListedPastIsMadeOnACopyThere` (134). Breaks to see red: each of the two answers given as `unchecked`; `held` allowed to bring bytes.
-- The body of the handler is now `store::RepeatHere` over a `RepeatReplica`, in `store/repeated_claim.{h,cpp}` (`e00ff543`); the server keeps the scope check, the admission and the events. Next: `claim_on_members` uses it for this node, with the space carried from `heads/spaces.cpp`.
+- The body of the handler is now `store::RepeatHere` over a `RepeatReplica`, in `store/repeated_claim.{h,cpp}` (`e00ff543`); the server keeps the scope check, the admission and the events. `claim_on_members` uses it for this node, with the space carried from `heads/spaces.cpp`.
+
+**The senders: the first is written (28 December, `78b4b610`, local, not compiled).** `DistributedStore::claim_on_members` sends each member the commit's claims by `repeat_claims`, one task for each member, and each member judges them. CONTROL a member says it lacks is sent with its claims beside it. DATA is placed again only on a member that answered `absent` (or on this node, by `RepeatHere`), and only while too few hold it. `over` and `stands` end a member's debt; `unchecked`, silence or a failed placing keep it. `ClaimBarrier::retain_on_peers` now names the space, and the store reads a space's heads through `Stores::space_heads`. In the tests, `brings()` knows the new messages. Next, in order:
+1. The other tests that name the old claim messages must cover the new ones: `sim_store_test.cpp` `OwedPastASilentPeer` (the held and counted types, and :3655), `store_distributed_store_test.cpp` :534 and :578, `heads_exchange_test.cpp` :1036 and :1108, `store_scope_test.cpp:197`. Each keeps what it asserts.
+2. The placed copies: `pay_control`, `pay_copy`, `settle_control`, `build_owed_pass`, `push_control_to`, `offer_control_on` and the peer branch of `put_on`; repair's pushes carry the claims beside the bytes.
+3. Mend what the compile of `35ac34c7` finds, then compile the tip as its own claimed step, then the named cases.
 
 **The delete's record is wired (28 December, `35ac34c7`, local, not compiled).** `remove_here` records every object a delete names, held here or not, before it releases a claim; the judge asks the records first; the collector ends what a listing covers. Settled in the writing: (i) the records and the wall clock travel as one small struct, `store::DeleteNotes`; (ii) the judge takes the ledger as a pointer beside the records, so a node with no ledger still asks its records and the rule lives in one place; (iii) a failure to look through the records is logged at WARN and the pass goes on, since a record kept too long costs room only; 1024 records a pass. Status: `dagda.store.delete_records`, `.delete_records_past_grace`, `.delete_records_oldest_ms`; the guide does not name them yet.
 
