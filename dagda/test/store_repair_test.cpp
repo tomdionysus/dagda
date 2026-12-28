@@ -5283,6 +5283,15 @@ TEST(StoreRepair, ANodeThatJoinsASmallClusterGetsWhatNothingNames) {
   EXPECT_EQ(held(control, c.control()), control.size());
 }
 
+// The CONTROL object a message brings a copy of: a plain put, or the sender's claims with the bytes.
+std::optional<ObjectId> control_copy(MessageType type, const dannan::net::Message& request) {
+  if (type == message::put_control_object) return message::decode_object_view(request.payload).id;
+  if (type != message::repeat_claims) return std::nullopt;
+  const auto repeat = message::decode_repeat(request.payload);
+  if (!repeat.data || repeat.object_class != contract::RetentionClass::control) return std::nullopt;
+  return repeat.claims.front().ids.front();
+}
+
 // Every node holds CONTROL, so every one of them finds a replaced node short of all of it. One
 // sends each object and the others leave it to that one, or the node would be sent the whole
 // tree once for each peer. The replaced node takes none of it here, so a second sender would
@@ -5295,9 +5304,10 @@ TEST(StoreRepair, OneHolderSendsAReplacedNodeEachControlObject) {
   ASSERT_NO_FATAL_FAILURE(nodes.replace(Replaced::store));
   auto& c = nodes.cluster[2];
   c.interpose([&](MessageType type, const dannan::membership::NodeRecord& peer, const dannan::net::Message& request) -> std::optional<Handled> {
-    if (type != message::put_control_object) return std::nullopt;
+    const auto id = control_copy(type, request);
+    if (!id) return std::nullopt;
     dannan::contract::Lock lock(mutex);
-    ++sent[message::decode_object_view(request.payload).id][peer.id];
+    ++sent[*id][peer.id];
     return Handled::failed(503, "storage_busy", "the test takes none");
   });
   const auto senders_pass = [&] {
@@ -5331,9 +5341,10 @@ TEST(StoreRepair, AnotherHolderSendsWhatTheFirstCannotDeliver) {
   ASSERT_NO_FATAL_FAILURE(nodes.replace(Replaced::store));
   auto& c = nodes.cluster[2];
   c.interpose([&](MessageType type, const dannan::membership::NodeRecord& peer, const dannan::net::Message& request) -> std::optional<Handled> {
-    if (type != message::put_control_object) return std::nullopt;
+    const auto id = control_copy(type, request);
+    if (!id) return std::nullopt;
     dannan::contract::Lock lock(mutex);
-    if (first.try_emplace(message::decode_object_view(request.payload).id, peer.id).first->second != peer.id) return std::nullopt;
+    if (first.try_emplace(*id, peer.id).first->second != peer.id) return std::nullopt;
     return Handled::failed(503, "storage_busy", "the test takes none from the first");
   });
   (void)wait_until(
@@ -5352,17 +5363,18 @@ TEST(StoreRepair, AnotherHolderSendsWhatTheFirstCannotDeliver) {
 // for CONTROL, so it is sent none, and its DATA is surveyed and repaired all the same.
 TEST(StoreRepair, APeerThatRefusesTheControlQuestionStillGetsItsData) {
   std::atomic<size_t> refused{0};
+  std::atomic<size_t> copies{0};
   ReplacedNode nodes;
   ASSERT_NO_FATAL_FAILURE(nodes.fill());
   ASSERT_NO_FATAL_FAILURE(nodes.replace(Replaced::store));
   auto& c = nodes.cluster[2];
   c.interpose([&](MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message& request) -> std::optional<Handled> {
+    if (control_copy(type, request)) ++copies;
     if (type != message::trie_diff) return std::nullopt;
     if (ledger::decode_trie_question(request.payload).trie == ledger::TrieName::held_data) return std::nullopt;
     ++refused;
     return Handled::failed(400, "bad_request", "unknown trie");
   });
-  const auto puts_before = c.calls_of(message::put_control_object);
   (void)wait_until(
       [&] {
         for (auto* node : {&nodes.cluster[0], &nodes.cluster[1]}) (void)node->run_maintenance_once();
@@ -5371,7 +5383,7 @@ TEST(StoreRepair, APeerThatRefusesTheControlQuestionStillGetsItsData) {
       90s);
   EXPECT_GT(refused.load(), 0u) << "never asked about CONTROL, so nothing is tested";
   EXPECT_EQ(nodes.lacks_data(), 0u);
-  EXPECT_EQ(c.calls_of(message::put_control_object), puts_before);
+  EXPECT_EQ(copies.load(), 0u);
   c.interpose({});
 }
 
