@@ -17,6 +17,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -244,6 +245,66 @@ TEST(StoreUnkept, ANodeAloneAsksNobody) {
   UnkeptSurvey survey(node.a.context(), 5000ms);
   const auto id = numbered_id(61);
   EXPECT_EQ(survey.unkept({id}), std::vector<ObjectId>{id});
+}
+
+// A claim that passes between the two members asked, held by one of them at every moment. At each of
+// the first `moves` questions the member not asked takes the claim, and then the one asked lets its
+// own go: an answer that nothing keeps the object is true of that member and false of the cluster.
+struct Passing {
+  explicit Passing(int moves) : _left(moves) {}
+
+  void start() {
+    ASSERT_NO_FATAL_FAILURE(at.start());
+    for (auto* asked : {&at.b, &at.c}) {
+      auto* other = asked == &at.b ? &at.c : &at.b;
+      asked->interpose(
+          [this, asked, other](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+            if (type == message::unkept_objects) pass(*asked, *other);
+            return std::nullopt;
+          });
+    }
+  }
+  bool claimed() { return at.b.claims().retained(RetentionClass::control, id) || at.c.claims().retained(RetentionClass::control, id); }
+
+  const ObjectId id = numbered_id(71);
+  Members at;
+  int passed = 0;
+
+ private:
+  void pass(ClusterNode& asked, ClusterNode& other) {
+    const std::lock_guard lock(_mutex);
+    if (!_left) return;
+    --_left;
+    ++passed;
+    other.claims().retain(RetentionClass::control, id, {at.a.id(), ++_sequence});
+    if (_sequence > 1) asked.claims().release_observed(RetentionClass::control, {id}, {{at.a.id(), _sequence - 1}});
+  }
+
+  std::mutex _mutex;
+  int _left;
+  uint64_t _sequence = 0;
+};
+
+// The design: the question is asked in two rounds, for a claim may pass from a member not asked yet
+// to one that has answered.
+TEST(StoreUnkept, AClaimThatPassesToAMemberAlreadyAskedKeepsTheObject) {
+  Passing claim(2);
+  ASSERT_NO_FATAL_FAILURE(claim.start());
+  const auto unkept = claim.at.survey->unkept({claim.id});
+  ASSERT_EQ(claim.passed, 2) << "the claim did not pass behind the question";
+  ASSERT_TRUE(claim.claimed());
+  EXPECT_TRUE(unkept.empty()) << "an object a member claims was said to be kept by nobody";
+}
+
+// And each member watches the object from its first answer to its last: a claim that came and went
+// between the two is said, so that one passing ahead of every question is still found.
+TEST(StoreUnkept, AClaimThatPassesAtEveryQuestionKeepsTheObject) {
+  Passing claim(1000);
+  ASSERT_NO_FATAL_FAILURE(claim.start());
+  const auto unkept = claim.at.survey->unkept({claim.id});
+  ASSERT_GE(claim.passed, 2) << "the claim did not pass behind the question";
+  ASSERT_TRUE(claim.claimed());
+  EXPECT_TRUE(unkept.empty()) << "an object a member claims was said to be kept by nobody";
 }
 
 }  // namespace
