@@ -4,6 +4,16 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 2026-12-28: the whole suite on `aa6f945a`, read (build-host-4, Dannan `f84d4f5f`)
+
+2319 listed, 9 of them disabled; **2310 ran, 2268 passed, 42 failed, 0 skipped**, once, as `nobody`, on a tree compiled first and proved the tip by checksum. Not in it: the four put and delete cases (`9c1e9816`), run on their own.
+
+- **The 65 red of the earlier, stopped run (build-host-3, `66dc8acf`) all passed here,** checked by name: the frame class fault was the whole of it.
+- **41 red by design, each at its own assertion, waiting for product code:** the shadow claims 17; memory waits 6; the late repeat 5; the CONTROL gap 4; mended copies 3; a commit over a missing object 2; `WhatAMergeBringsStaysWithThePeersHeadThePrimary` (the arrival walk) 1; `FactsMissingOr...` (the release per space) 1; tests 18 and 19 of the rethink, `AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (the surplus copy claimed in the wait was dropped all the same) and `APutRefusedForRoomLeavesTheBadLooseCopyItWouldReplace` (gone in both cases, no room and over the limit), 2.
+- One of the 41, `SimStore.AnAuthorStoppedBeforeItDelivers...`, also carries a test fault (:3345, a node with no view of the space): mend (c).
+- **1 test fault:** `StoreRepair.APutToANodeWithNoDiskIsRefusedAsUnavailableNotFull` waits for every node to advertise a capacity, and one has no disk: mend (b). It proves nothing yet.
+- No red without a cause.
+
 ## 2026-12-28: a delete that comes late or out of order against a copy put again
 
 Four cases (`9c1e9816`, `node_declared_spaces_test.cpp`, `DeleteAcrossAPut`), built and run once on build-host-1 as `nobody`. The delete is held at a gate on its way into the member while the object is put there again; a second object that only the delete removes, later in its order, shows that it ran.
