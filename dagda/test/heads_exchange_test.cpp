@@ -1406,7 +1406,7 @@ class HeldPeersBarrier final : public heads::ClaimBarrier {
   explicit HeldPeersBarrier(dannan::test::Gate& peers) : _peers(peers) {}
   std::vector<store::ObjectId> retain_data_here(const std::vector<store::ObjectId>&, const heads::Dot&) override { return {}; }
   std::vector<store::ObjectId> retain_data(const std::vector<store::ObjectId>&, const heads::Dot&) override { return {}; }
-  bool retain_control_here(const std::vector<store::ObjectId>&, const heads::Dot&) override { return true; }
+  heads::ControlClaimed retain_control_here(const std::vector<store::ObjectId>&, const heads::Dot&) override { return {true, {}}; }
   void retain_on_peers(const heads::Dot&, const heads::CommitClaims&, uint64_t) override { _peers.enter_and_wait(); }
   uint64_t owe_peers(const heads::Dot&, const std::vector<store::ObjectId>&) override { return owed.fetch_add(1) + 1; }
   void leave_to_walk(uint64_t) noexcept override { left.fetch_add(1); }

@@ -177,23 +177,22 @@ class NeutralMutation final : public Mutation {
       if (!_parent.root) return;
       if (const auto prior = replay_tree().lookup(*_parent.root, key, context.reader))
         for (const auto& ref : prior->refs)
-          if (!ref.gap && !ref.control) out.carried.push_back(ref.id);
+          if (!ref.gap) out.carried.push_back(ref.id);
     };
     for (const auto& key : _delta.erase_keys) carry(key);
     for (const auto& [key, item] : _delta.upsert_keys) {
       for (const auto& ref : item.refs) {
         if (ref.gap) continue;
-        if (ref.control) {
-          out.control.push_back(ref.id);
-          continue;
-        }
-        out.data.push_back(ref.id);
+        (ref.control ? out.control : out.data).push_back(ref.id);
         out.brought.push_back(ref.id);
       }
       carry(key);
     }
     out.control.insert(out.control.end(), _named.begin(), _named.end());
-    for (const auto& id : named_by(_delta.set_notes, names_control)) out.control.push_back(id);
+    for (const auto& id : named_by(_delta.set_notes, names_control)) {
+      out.control.push_back(id);
+      out.brought.push_back(id);
+    }
     for (const auto& id : named_by(_delta.set_notes, names_data)) {
       out.data.push_back(id);
       out.brought.push_back(id);
@@ -236,6 +235,8 @@ class ScriptedBarrier final : public ClaimBarrier {
   std::set<ObjectId> here;
   std::set<ObjectId> elsewhere;
   bool control_holds = true;
+  // CONTROL objects neither here nor on a node present.
+  std::set<ObjectId> control_absent;
   std::function<void()> on_claim;
 
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>& ids, const Dot& dot) override {
@@ -252,9 +253,12 @@ class ScriptedBarrier final : public ClaimBarrier {
       if (!elsewhere.contains(id)) unheld.push_back(id);
     return unheld;
   }
-  bool retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) override {
+  heads::ControlClaimed retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) override {
     note({"control", ids, dot});
-    return control_holds;
+    heads::ControlClaimed out{control_holds, {}};
+    for (const auto& id : ids)
+      if (control_absent.contains(id)) out.absent.push_back(id);
+    return out;
   }
   // What is not held here is answered as absent; while `control_renews` is false no CONTROL object can be made young.
   std::vector<ObjectId> renew_data_here(const std::vector<ObjectId>& ids) override { return renew("data", ids); }

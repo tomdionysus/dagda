@@ -139,6 +139,13 @@ sent with the claim too.
 - With no number to be had nothing is sent, and `why` says so.
 - A put without a hold has the grace and no more.
 
+**A commit that brings in an object nobody present has is refused, and says which.** For each DATA or CONTROL object that
+a commit names and its parent did not, a node present must hold the object, or the commit is not made: the refusal
+carries the first eight ids and how many more there are. Put the objects again and commit again. An object that the parent
+already named is not looked for, since its holder may be away, so a commit that keeps it is made. A host with its own map
+says which are new in `heads::Introduced::brought`, CONTROL as well as DATA; one that it names and leaves out there is
+not checked.
+
 `Context::Objects::copies` says how far an object has got. It asks every hosting node present at
 once, within the caller's deadline, and answers:
 

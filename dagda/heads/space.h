@@ -231,9 +231,11 @@ struct DAGDA_EXPORT MutationContext {
 struct DAGDA_EXPORT Introduced {
   /// Every DATA object the change refers to afresh, claimed here when held here.
   std::vector<ObjectId> data;
-  /// Those a node present must hold, or the commit would publish bytes nobody here has.
+  /// Those of `data` and `control` the change names afresh. A node present must hold each, or the commit is
+  /// refused, saying which: it would publish a name for bytes nobody here has. An object named in `data` or
+  /// `control` and left out here is claimed where it is held and never missed.
   std::vector<ObjectId> brought;
-  /// What the parent already named, whose holder may be away and which is not looked for.
+  /// What the parent already named, of either class, whose holder may be away and which is not looked for.
   std::vector<ObjectId> carried;
   /// CONTROL objects the head names beside its tree's nodes.
   std::vector<ObjectId> control;
@@ -276,6 +278,14 @@ using MutationFactory = std::function<std::unique_ptr<Mutation>(const State& par
 /// which stays open, and for one nothing was put under.
 using PutClosing = std::function<std::optional<PutNumber>()>;
 
+/// What a claim of CONTROL objects on this node came to.
+struct DAGDA_EXPORT ControlClaimed {
+  /// The claim was recorded for every object that is here.
+  bool recorded = false;
+  /// Those not here that no node present gave, sorted: nothing was claimed for them.
+  std::vector<ObjectId> absent;
+};
+
 /// A commit's claims on this node, on the store (H22). Thread-safe.
 class DAGDA_EXPORT ClaimBarrier {
  public:
@@ -285,8 +295,8 @@ class DAGDA_EXPORT ClaimBarrier {
   virtual std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>& ids, const Dot& dot) = 0;
   /// Claims on a node present; returns, sorted, those no node present holds.
   virtual std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const Dot& dot) = 0;
-  /// Claims here; false when the claim did not hold.
-  virtual bool retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) = 0;
+  /// Claims here, each object not here fetched first from a node present. Says which could not be had.
+  virtual ControlClaimed retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) = 0;
   /// Makes each of these CONTROL objects held here young, durably, and returns, sorted, those not here.
   /// Throws std::runtime_error when one here cannot be. None is missing here.
   virtual std::vector<ObjectId> renew_control_here(const std::vector<ObjectId>& ids) {
@@ -754,8 +764,10 @@ class DAGDA_EXPORT Space {
   /// current_generation() and current_revision(): nothing.
   static constexpr dannan::sched::Waits generation_waits = dannan::sched::Waits::none;
 
-  /// A claim barrier's refusal of DATA, in Macha's words: it names the floor that failed.
+  /// A claim barrier's refusal of DATA, in Macha's words: it names the floor that failed, then the objects.
   static constexpr std::string_view data_unheld_refusal = "DATA object is held by no node present before metadata publication";
+  /// A claim barrier's refusal of a commit that brings a CONTROL object no node present gave; the objects follow.
+  static constexpr std::string_view control_unheld_refusal = "CONTROL object could not be had from any node present before metadata publication";
   /// A claim barrier's refusal of CONTROL, in Macha's words: it names the floor that failed.
   static constexpr std::string_view control_unclaimed_refusal = "CONTROL retention claim could not be recorded on this node";
   /// A commit's refusal when what the other members are owed cannot be recorded: the record is full.

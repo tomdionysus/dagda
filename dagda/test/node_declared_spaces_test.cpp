@@ -901,12 +901,12 @@ class HeldAtClaim final : public heads::ClaimBarrier {
  public:
   std::vector<store::ObjectId> retain_data_here(const std::vector<store::ObjectId>&, const heads::Dot&) override { return {}; }
   std::vector<store::ObjectId> retain_data(const std::vector<store::ObjectId>&, const heads::Dot&) override { return {}; }
-  bool retain_control_here(const std::vector<store::ObjectId>& ids, const heads::Dot&) override {
+  heads::ControlClaimed retain_control_here(const std::vector<store::ObjectId>& ids, const heads::Dot&) override {
     for (const auto& id : ids) {
       claimed_ids.fetch_add(1);
       if (!holds || !holds.load()->held(id)) unheld.fetch_add(1);
     }
-    return true;
+    return {true, {}};
   }
   std::atomic<ledger::Holds*> holds{nullptr};
   std::atomic_uint64_t claimed_ids{0};

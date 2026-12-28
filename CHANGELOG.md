@@ -148,6 +148,11 @@ Changed:
   had is not stored, and repair tries again. Repair stores a cached copy in the background, no longer in its step.
   `contract::ClaimStore` gains `retain_dots`, many claims under one sync.
   `docs/guide/registers.md`, "What a member that was away is owed".
+- **NOTICE: a commit over a CONTROL object nobody present has is refused.** Only DATA was. A CONTROL object that could not
+  be had from any node present was dropped from the claim, and the commit was published naming it. Now a commit that
+  brings one in is refused, as for DATA, and both refusals say which objects are missing. What the parent already named is
+  not looked for, as before. A host with its own map must list new CONTROL objects in `heads::Introduced::brought` beside
+  the DATA ones, and `heads::ClaimBarrier::retain_control_here` answers `ControlClaimed`. `docs/guide/objects.md`.
 - **NOTICE: a fetched CONTROL copy takes its sender's claims.** A tree node that a read fetched from another member had
   no claim here, so this node never freed it. The reply that carries a CONTROL object now carries the sender's claims
   on it as well, and they are recorded before the bytes are stored. A copy whose claims cannot be recorded is not

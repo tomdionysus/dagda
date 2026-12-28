@@ -62,6 +62,15 @@ bool renew_changes(ClaimBarrier* claims, const TreeChanges& changes) {
   return true;
 }
 
+// The refusal, then the objects it is about: the first few, and how many more.
+std::string refusal_naming(std::string_view refusal, const std::vector<ObjectId>& ids) {
+  constexpr size_t shown = 8;
+  std::string out(refusal);
+  for (size_t i = 0; i < std::min(shown, ids.size()); ++i) out += (i ? ", " : ": ") + store::to_string(ids[i]);
+  if (ids.size() > shown) out += " and " + std::to_string(ids.size() - shown) + " more";
+  return out;
+}
+
 }  // namespace
 
 std::optional<std::string> policy_refusal(const Policy& policy) {
@@ -882,28 +891,39 @@ OwedClaims Space::claim(const Dot& dot, const HeadFields& before, const HeadFiel
                   " outcome=" + std::string(outcome));
   };
 
-  // Only an object this commit brings in that is not held here is looked for on the
-  // nodes present. Objects the parent already named are not: their holder may be away.
+  // Only an object this commit brings in must be had from a node present. One the parent
+  // already named need not: its holder may be away.
   const auto data_started = _time->now();
   const auto elsewhere = _services.claims->retain_data_here(claims.data, dot);
   const std::set<ObjectId> carried(introduced.carried.begin(), introduced.carried.end());
-  std::vector<ObjectId> sought;
-  for (const auto& id : introduced.brought)
-    if (!carried.contains(id) && std::binary_search(elsewhere.begin(), elsewhere.end(), id)) sought.push_back(id);
-  if (!sought.empty() && !_services.claims->retain_data(sought, dot).empty()) {
-    data_ms = ms_since(*_time, data_started);
-    report("data-unheld");
-    throw HeadsNotReady(std::string(data_unheld_refusal));
+  const auto brought_among = [&](const std::vector<ObjectId>& sorted) {
+    std::vector<ObjectId> out;
+    for (const auto& id : introduced.brought)
+      if (!carried.contains(id) && std::binary_search(sorted.begin(), sorted.end(), id)) out.push_back(id);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+  };
+  if (const auto sought = brought_among(elsewhere); !sought.empty()) {
+    if (const auto unheld = _services.claims->retain_data(sought, dot); !unheld.empty()) {
+      data_ms = ms_since(*_time, data_started);
+      report("data-unheld");
+      throw HeadsNotReady(refusal_naming(data_unheld_refusal, unheld));
+    }
   }
   data_ms = ms_since(*_time, data_started);
   const auto control_started = _time->now();
-  const bool control_held = claims.control.empty() || _services.claims->retain_control_here(claims.control, dot);
+  const auto control = claims.control.empty() ? ControlClaimed{true, {}} : _services.claims->retain_control_here(claims.control, dot);
   control_ms = ms_since(*_time, control_started);
-  if (!control_held) {
+  if (!control.recorded) {
     report("control-claim-failed");
     throw std::runtime_error(std::string(control_unclaimed_refusal));
   }
-  // A claim passes over what is not here, which for a value's object another node may hold. Nobody else
+  if (const auto unheld = brought_among(control.absent); !unheld.empty()) {
+    report("control-unheld");
+    throw HeadsNotReady(refusal_naming(control_unheld_refusal, unheld));
+  }
+  // A claim passes over what the parent named and is not here: another node may hold it. Nobody else
   // holds a node this commit has just made.
   if (const auto gone = nodes.lost()) {
     report("node-gone");

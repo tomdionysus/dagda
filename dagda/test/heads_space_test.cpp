@@ -858,13 +858,43 @@ TEST(HeadsCommit, AnObjectNobodyPresentHoldsRefusesTheCommitAndSaysWhich) {
     space->mutate_delta(neutral_mutation([&](NeutralEditing& editing) { editing.delta.upsert_keys["phantom"] = item_of({test::fake_object(5)}); }));
     ADD_FAILURE() << "not refused";
   } catch (const HeadsNotReady& error) {
-    EXPECT_EQ(std::string(error.what()), Space::data_unheld_refusal);
+    EXPECT_EQ(std::string(error.what()), std::string(Space::data_unheld_refusal) + ": " + store::to_string(test::fake_object(5)));
   }
   EXPECT_EQ(space->replica().committed().hash, before.hash);
   EXPECT_EQ(space->replica().history_entry(before.hash)->hash, before.hash);
   EXPECT_EQ(space->owed_commits(), 0U);
   EXPECT_TRUE(test::saw(*bed.sink, "data_objects=1"));
   EXPECT_TRUE(test::saw(*bed.sink, "outcome=data-unheld"));
+}
+
+// The same for CONTROL: what the commit names afresh must be had from a node present; what the parent named need not.
+TEST(HeadsCommit, AControlObjectNobodyPresentGivesRefusesTheCommitAndSaysWhich) {
+  const auto named = [](const ObjectId& id) {
+    auto item = item_of({id});
+    for (auto& ref : item.refs) ref.control = true;
+    return item;
+  };
+  const auto carried = test::fake_object(6);
+  const auto missing = test::fake_object(7);
+  SpaceBed bed;
+  auto space = bed.open();
+  bed.found(*space, {{"carried", named(carried)}});
+  bed.barrier.control_absent = {carried, missing};
+  const auto before = space->replica().committed();
+  try {
+    space->mutate_delta(neutral_mutation([&](NeutralEditing& editing) {
+      editing.delta.upsert_keys["carried"] = named(carried);
+      editing.delta.upsert_keys["phantom"] = named(missing);
+    }));
+    ADD_FAILURE() << "not refused";
+  } catch (const HeadsNotReady& error) {
+    EXPECT_EQ(std::string(error.what()), std::string(Space::control_unheld_refusal) + ": " + store::to_string(missing));
+  }
+  EXPECT_EQ(space->replica().committed().hash, before.hash);
+  EXPECT_EQ(space->owed_commits(), 0U);
+  EXPECT_TRUE(test::saw(*bed.sink, "outcome=control-unheld"));
+  const auto outcome = space->mutate_delta(neutral_mutation([&](NeutralEditing& editing) { editing.delta.upsert_keys["carried"] = named(carried); }));
+  EXPECT_EQ(outcome.kind, CommitOutcome::Kind::committed) << "refused for an object the parent already named";
 }
 
 TEST(HeadsCommit, ACommitWhoseControlClaimDoesNotHoldIsRefused) {

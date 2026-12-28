@@ -61,8 +61,9 @@ std::vector<ObjectId> StoreClaimBarrier::retain_data_here(const std::vector<Obje
 
 std::vector<ObjectId> StoreClaimBarrier::retain_data(const std::vector<ObjectId>& ids, const Dot& dot) { return _store.retain_data(ids, retention_dot(dot)); }
 
-bool StoreClaimBarrier::retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) {
-  return _store.retain_control(ids, retention_dot(dot), store::DistributedStore::ClaimScope::here);
+ControlClaimed StoreClaimBarrier::retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) {
+  auto claim = _store.retain_control(ids, retention_dot(dot), store::DistributedStore::ClaimScope::here, {}, _store.claim_bound());
+  return {claim.held_here, std::move(claim.not_local)};
 }
 
 std::vector<ObjectId> StoreClaimBarrier::renew_control_here(const std::vector<ObjectId>& ids) { return _store.renew_control_here(ids); }

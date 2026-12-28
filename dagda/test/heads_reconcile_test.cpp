@@ -1052,9 +1052,9 @@ class PeersRefuse final : public heads::ClaimBarrier {
  public:
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
-  bool retain_control_here(const std::vector<ObjectId>& ids, const heads::Dot&) override {
+  heads::ControlClaimed retain_control_here(const std::vector<ObjectId>& ids, const heads::Dot&) override {
     control_here.fetch_add(ids.size());
-    return true;
+    return {true, {}};
   }
   uint64_t owe_peers(const heads::Dot&, const std::vector<ObjectId>&) override { return owed.fetch_add(1) + 1; }
   void leave_to_walk(uint64_t) noexcept override { left.fetch_add(1); }
@@ -1101,12 +1101,12 @@ class TakesNodes final : public heads::ClaimBarrier {
  public:
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
-  bool retain_control_here(const std::vector<ObjectId>& ids, const heads::Dot&) override {
+  heads::ControlClaimed retain_control_here(const std::vector<ObjectId>& ids, const heads::Dot&) override {
     if (control) ++asked;
-    if (!claims) return true;
+    if (!claims) return {true, {}};
     --claims;
     for (const auto& id : ids) taken += control->remove(id) ? 1 : 0;
-    return true;
+    return {true, {}};
   }
   dagda::store::LocalStore* control = nullptr;
   std::atomic_int claims{0};
@@ -1166,7 +1166,7 @@ class PeersHang final : public heads::ClaimBarrier {
   explicit PeersHang(dannan::test::Gate& gate) : _gate(gate) {}
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
-  bool retain_control_here(const std::vector<ObjectId>&, const heads::Dot&) override { return true; }
+  heads::ControlClaimed retain_control_here(const std::vector<ObjectId>&, const heads::Dot&) override { return {true, {}}; }
   void retain_on_peers(const heads::Dot&, const heads::CommitClaims&, uint64_t) override { _gate.enter_and_wait(); }
 
  private:

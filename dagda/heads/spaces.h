@@ -51,8 +51,8 @@ class DAGDA_EXPORT StoreClaimBarrier final : public ClaimBarrier {
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>& ids, const Dot& dot) override;
   /// Claims each DATA object where it is held; returns those no node present holds.
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const Dot& dot) override;
-  /// Claims each CONTROL object on this node; false when the claim could not be recorded.
-  bool retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) override;
+  /// Claims each CONTROL object on this node, fetching what it lacks; says which no node present gave.
+  ControlClaimed retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) override;
   /// Makes each CONTROL object on this node young; returns those it does not hold.
   std::vector<ObjectId> renew_control_here(const std::vector<ObjectId>& ids) override;
   /// Makes each DATA object on this node young; returns those it does not hold.
@@ -82,7 +82,7 @@ class DAGDA_EXPORT NodeLocalClaimBarrier final : public ClaimBarrier {
   /// Every DATA object is unheld.
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const Dot&) override { return ids; }
   /// No CONTROL claim is needed: the space's pack holds its nodes.
-  bool retain_control_here(const std::vector<ObjectId>&, const Dot&) override { return true; }
+  ControlClaimed retain_control_here(const std::vector<ObjectId>&, const Dot&) override { return {true, {}}; }
   /// Nothing goes to a peer.
   void retain_on_peers(const Dot&, const CommitClaims&, uint64_t) override {}
 };
