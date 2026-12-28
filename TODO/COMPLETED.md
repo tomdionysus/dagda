@@ -4,6 +4,10 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 28 December: the CONTROL-gap cases with declared spaces covered
+
+`0fa90e3c` with the declared and register spaces read while the inventory is not whole, pin `f84d4f5f`, build-host-3, read 14:51Z: 15 ran, 14 passed, 1 failed. All eight CONTROL-gap cases are green, declared and undeclared. Red: `NodeDeclaredSpaces.WhatAnUndeclaredHeadNamesIsCountedMissingAndTheCollectorIsToldNothing`, a stale note of the claims' walk (`ACTIVE.md`).
+
 ## 28 December: the mend for undeclared spaces, first run
 
 `0fa90e3c` with a fuller failure message in `sim_store_test.cpp`, pin `f84d4f5f`, build-host-3, read 14:18Z: 15 ran, 13 passed, 2 failed.
