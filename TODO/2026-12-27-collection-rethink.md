@@ -163,7 +163,8 @@ for again.
 #### Heads that name what nobody holds (28 December; asked for by the coordinator)
 
 The released lines can publish a commit over a CONTROL object nobody holds, so a standing cluster may
-have such heads. 0.9.0 gives the operator a check. Proposed shape, not yet agreed:
+have such heads. 0.9.0 gives the operator a check. Agreed by the coordinator (28 December), an owner's
+object and generation included:
 
 - **Read only.** It claims, fetches, repairs and frees nothing, and changes no head.
 - **Each node checks the spaces it has open,** every head of each, not the first alone. It walks the
