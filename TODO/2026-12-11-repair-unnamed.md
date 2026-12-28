@@ -176,3 +176,25 @@ in two variants: the DATA disk alone lost (`backend()` and the state's `backend-
 - A provider registered, an object the owner let go, which a replaced node lacks: repair does not send it; only the node's own claim brings it back.
   `StoreRepair.AReplacedNodeIsNotSentWhatTheOwnerLetGo` (c5dc921b): green on 0.8.5's code, and to stay so.
 - A peer of an older version, which refuses the CONTROL question: its DATA is still surveyed and repaired.
+
+## Slice three: how the push is written (2026-12-28, 15:45Z)
+
+Settled while reading the code for it; nothing here changes the shape above.
+
+- `DistributedStore::push_control_to` sends one batch to one peer: it probes, sends what the peer lacks up to a byte
+  budget, and returns `ControlPush {answered, objects_sent, bytes, refused, left}`. A failed probe sends nothing.
+- `Repair::push_control(turn, part)` keeps a lane for each peer: the list's handle, a cursor for each part, `pending`
+  (ids to go next: what a batch had no room for) and `refused` (ids to go again when the lane is due). Both are bounded
+  by 1024 and one batch. A failed probe puts its batch in `refused` and rests the lane. When due, `refused` moves to
+  `pending`. An id in `pending` waits for the call of its own part.
+- A new list restarts the cursors and clears both sets, but a lane at rest stays at rest. A membership change makes
+  every lane due and its backoff short. A batch of which anything landed makes the backoff short too.
+- A holder counts only while it is active. What counts is asked at the send: the inventory names it, or
+  `unnamed()` of the CONTROL survey says yes.
+- The scan looks at the turn every 4096 ids, so a list of a million does not hold the turn.
+- `Repair::survey()` treats the two surveys apart: the first of each never waits, and each is paid for by itself.
+  `Repair::survey_due()` is the earlier of the two. The node's own loop does not use `due()`; hosts with their own loop do
+  (docs/guide/background-work.md line 42 names it and must name `survey_due()`).
+- `Restorer::restore` for CONTROL can use `ensure_control_local_in_turn`, which says the bytes and is bounded by
+  `control_fetch`. The known limit in docs/guide/objects.md ("asks the peers one after another", up to 30 s or 5
+  minutes) then goes.
