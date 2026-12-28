@@ -6,17 +6,17 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 15:25Z).** One run, pin `f84d4f5f`: build-host-4 (two cores, claimed to 16:36Z) compiles repair's slice one, then runs its named cases (`slice1.exit`).
+**Now (28 December, 15:45Z).** One run, pin `f84d4f5f`: build-host-4 (two cores, claimed to 16:36Z) compiles repair's slice one, then runs its named cases (`slice1.exit`).
 - Due green: `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim`, `.AHolderBackAfterTheReleaseLeavesNoCopyBehind`, and the DATA halves of the two `StoreRepair` cases next named.
 - Due red: `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (test 18), `.OneHolderSendsAReplacedNodeEachControlObject`, `.APeerThatRefusesTheControlQuestionStillGetsItsData`, the CONTROL halves of `.AReplacedNodeGetsBackWhatNothingNames` and `.ANodeThatJoinsASmallClusterGetsWhatNothingNames`, and `SmallClaimedObjects.ComeBackForWhatTheyWeigh` (the restore's charge).
 
-**`feature/space-references` is pushed as far as `60fa9a88`** (the CONTROL-gap mends and their cases). `54f16bc3` and `bd71d068` are one commit now, `0ee9cc4e`, with the same content; the record's counts under `bd71d068` stand for it. Local, not pushed until they compile: slice one (`2a52607f`, was `dc9126ea`) slice two (`216edd3b`, was `065b51ff`), and slice three's first part (`b6faeafd`: the wire, the server's pins, the survey's class).
+**`feature/space-references` is pushed as far as `60fa9a88`** (the CONTROL-gap mends and their cases). `54f16bc3` and `bd71d068` are one commit now, `0ee9cc4e`, with the same content; the record's counts under `bd71d068` stand for it. Local, not pushed until they compile: slice one (`2a52607f`), slice two (`216edd3b`), and slice three: the wire, the server's pins and the survey's class (`b6faeafd`), `push_control_to` (`8533b529`), and `Repair::push_control` with the node's second survey (`c9e05a24`). Slices two and three have never been compiled.
 
 The coordinator has the report (sent 15:18Z): the counts, the breaks, and two choices of Dagda's own (Decisions). Work goes on under both unless it objects.
 
 Next, in order:
 1. Read slice one's run by name; release the claim as it ends.
-2. **Slice three, CONTROL's survey and push:** the shape is in `2026-12-11-repair-unnamed.md`; the wire and the survey are written (`b6faeafd`); left are `push_control_to`, `Repair::push_control`, the node's second survey and the guide. Trie pins are four for each trie, not eight in all (a test holds DATA's four). The guide's "All DATA" then takes in CONTROL. Compile it with slice two, run the named cases, push, report.
+2. **Slice three, CONTROL's survey and push:** written (shape and choices in `2026-12-11-repair-unnamed.md`). Compile it with slice two on a claimed Pi, run the named cases, push, report. Beside the cases: a test for `RepairOwing::push` and `push_credit`, and one for `survey_due()`.
 3. `Restorer::restore` (repair.cpp:32) charges what came, not an extent. Then measure the survey on a Pi at 10,000, 100,000 and 1,000,000 claimed.
 4. `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` seen red once with the claims left off the copy.
 5. (d) one owed lane for each peer; then (e) the collection rule. Both below.
@@ -2069,6 +2069,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+- **How a peer is sent CONTROL (28 December, Dagda's own):** repair keeps no queue of ids, only a cursor for each peer in its survey list and at most 1024 refused ids, so its memory does not grow with the store. A peer that does not answer the question is sent nothing and rests until its retry; the others go on. Objects short of copies go before DATA, the rest after it. The full list of choices is in `2026-12-11-repair-unnamed.md`.
 
 - **CONTROL's push takes two turns, around DATA's step** (28 December, Dagda's own; the coordinator told, 15:18Z). Objects with fewer copies than the copy count go before DATA; those short only of "every node" go after it. Reason: what could be lost goes first, and a joining node's whole CONTROL set does not hold DATA back.
 - **With no owner registered, repair copies every DATA object held, except what was claimed here and wholly released (Dagda, 28 December 2026; the design accepted 11 December).** The filter is asked at the push, not in the survey, so a survey needs no inventory; lists made in one mode are never read in the other, and a change of mode asks the peers again. Known limits, in the guide: the counts of copies take in what was released and not yet swept; a node whose owner registers late sends what the owner let go until then, and the peers' owners sweep it.
