@@ -104,6 +104,7 @@ add_executable(dagda_tests
   examples_test.cpp
   sim_store_test.cpp
   store_control_fetch_test.cpp
+  store_control_refill_test.cpp
   store_control_store_test.cpp
   store_data_work_test.cpp
   store_distributed_store_test.cpp
