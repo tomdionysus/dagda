@@ -11,6 +11,7 @@ build-host-2, arm64, release, three cores, pin `f84d4f5f`; compiled clean. Read 
 
 - Green now: thirteen of the fourteen.
 - Red: the six due, named below, each at its own assertion; and `NodeDeclaredSpaces.TheClaimsMadeWithAPlacedCopyAreNotSentAgain` (id 137), traced in `ACTIVE.md`.
+- Id 137 mended in the test (`6dfa7c90`), `NodeDeclaredSpaces.*` run again with a trace in that case, read 23:39Z: **82 ran, 79 passed, 3 failed**, the three due ones of that suite. The trace showed the founding walk's two messages after the old check had passed.
 
 ## 28 December: the late claimer's named cases, first run (`6166a458`)
 
