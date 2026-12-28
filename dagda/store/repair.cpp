@@ -197,10 +197,10 @@ void Repair::list_control(const std::function<void()>& pause) {
   const auto inventory = _ledger.inventory();
   // A store still being seeded cannot say what it lacks.
   if (const auto seeded = _ledger.held_view(contract::RetentionClass::control); !seeded.identity.complete || !seeded.trie) return;
-  const auto named = _named_control ? _named_control(pause) : nullptr;
-  const bool undeclared = named && named->spaces > 0;
+  const auto named = _named_control ? _named_control(!inventory || !inventory->complete(), pause) : nullptr;
+  const bool beside = named && named->spaces > 0;
   // With neither there is nothing to list, unless one listed before has gone.
-  if (!inventory && !undeclared && !_control_list) return;
+  if (!inventory && !beside && !_control_list) return;
   // Taken after the heads were read, so what a commit stored before its head is not listed as missing.
   const auto view = _ledger.held_view(contract::RetentionClass::control);
   if (!view.identity.complete || !view.trie) return;
@@ -212,7 +212,7 @@ void Repair::list_control(const std::function<void()>& pause) {
   if (_control_list && inventory == _control_inventory && named == _control_named && view.identity == _control_identity) return rest();
   std::vector<ObjectId> missing;
   if (inventory) missing = inventory->not_held(contract::RetentionClass::control, view.trie->parts(), pause);
-  if (undeclared) {
+  if (beside) {
     std::copy_if(named->objects.begin(), named->objects.end(), std::back_inserter(missing), [&](const ObjectId& id) { return !view.held(id); });
     std::sort(missing.begin(), missing.end());
     missing.erase(std::unique(missing.begin(), missing.end()), missing.end());
@@ -227,7 +227,7 @@ void Repair::list_control(const std::function<void()>& pause) {
   std::erase_if(_walked_missing, view.held);
   auto basis = ControlBasis::none;
   // An undeclared space may name what its codec does not say, so no count beside one is whole.
-  if (inventory || undeclared) basis = inventory && inventory->complete() && !undeclared ? ControlBasis::complete : ControlBasis::incomplete;
+  if (inventory || beside) basis = inventory && inventory->complete() && !beside ? ControlBasis::complete : ControlBasis::incomplete;
   _control_basis.store(basis, std::memory_order_relaxed);
   count_control();
   rest();
@@ -336,6 +336,8 @@ RepairWalks Repair::claim_walks(Turn&) {
     if (walk == &_control_walk && !step.unfinished && !step.waiting_for_credit) {
       // A whole round: what it did not bring back is what is missing now.
       _walked_missing = std::exchange(_walk_missing, {});
+      // One noted before the walk stopped for credit may have come since, by another way.
+      std::erase_if(_walked_missing, [&](const ObjectId& id) { return _ledger.held(contract::RetentionClass::control, id); });
       count_control();
     }
   }

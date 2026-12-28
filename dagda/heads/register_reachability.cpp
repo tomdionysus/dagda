@@ -677,17 +677,17 @@ bool RegisterReachability::within_control_epoch(uint64_t sequence, const std::fu
 
 void RegisterReachability::collect_garbage(const contract::GarbageCollection&) {}
 
-UndeclaredControl::UndeclaredControl(const RegisterSpaces& registers, const Spaces* spaces, store::LocalStore& control)
+HeadsControl::HeadsControl(const RegisterSpaces& registers, const Spaces* spaces, store::LocalStore& control)
     : _registers(registers), _spaces(spaces), _control(control), _last(std::make_shared<const contract::NamedControl>()) {}
 
-std::shared_ptr<const contract::NamedControl> UndeclaredControl::named(const std::function<void()>& pause) {
+std::shared_ptr<const contract::NamedControl> HeadsControl::named(bool answered_too, const std::function<void()>& pause) {
   std::vector<std::pair<SpaceId, Space*>> open;
   if (_spaces)
     for (const auto* exchange : _spaces->exchanges()) {
       const auto id = exchange->space_id();
-      if (_registers.find(id)) continue;
       auto* space = _spaces->find(id);
-      if (space && space->spec().tree && !declared(*space)) open.emplace_back(id, space);
+      if (!space || !space->spec().tree) continue;
+      if (answered_too || (!_registers.find(id) && !declared(*space))) open.emplace_back(id, space);
     }
   // Which heads are usable, taken before they are read: one that comes meanwhile is read at the next look.
   Sha256Hasher hash;

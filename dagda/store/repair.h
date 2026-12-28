@@ -120,13 +120,13 @@ struct DAGDA_EXPORT RepairRefill {
   std::optional<std::chrono::milliseconds> retry_in;
 };
 
-/// What a count of missing CONTROL objects rests on: no list made yet; an inventory some part of
-/// which could not be read, so there may be more; or a complete one.
+/// What a count of missing CONTROL objects rests on: no list made yet; heads some part of which could not be read, or
+/// that may name what their space does not say, so there may be more; or a complete inventory and no such head.
 enum class ControlBasis : uint8_t { none, incomplete, complete };
 
 /// The CONTROL objects this node should hold and does not.
 struct DAGDA_EXPORT ControlMissing {
-  /// Those the inventory names and those claimed here, each once.
+  /// Those the inventory names, those the heads name beside it, and those claimed here, each once.
   uint64_t objects = 0;
   /// What the count rests on.
   ControlBasis basis = ControlBasis::none;
@@ -259,8 +259,9 @@ struct DAGDA_EXPORT RepairGates {
 /// Single owner: one thread calls pass() and the steps. gates() and control_missing() are thread-safe.
 class DAGDA_EXPORT Repair {
  public:
-  /// Answers what the heads name of CONTROL beside the inventory, given what to call between two reads.
-  using NamedControlSource = std::function<std::shared_ptr<const contract::NamedControl>(const std::function<void()>& pause)>;
+  /// Answers what the heads name of CONTROL beside the inventory, given whether the inventory is short of whole (so that
+  /// the spaces it answers for are to be read as well) and what to call between two reads.
+  using NamedControlSource = std::function<std::shared_ptr<const contract::NamedControl>(bool answered_too, const std::function<void()>& pause)>;
   /// `activity`: the clocks the store notes object work on. None: the node's. `budget`: the time
   /// repair's turns are paid from, shared with the owner's other stages on the same thread and clock.
   /// None: repair's own. `named_control`: what the heads name of CONTROL that the inventory does not answer for, the same

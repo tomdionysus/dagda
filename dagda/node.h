@@ -950,8 +950,8 @@ class DAGDA_EXPORT Node {
   contract::TurnOrder _turns;
   // A collector's pass of the node's own is running.
   bool _collector_pass = false;
-  // What the undeclared spaces' heads name of CONTROL. Repair's alone, and outlives it.
-  std::unique_ptr<heads::UndeclaredControl> _undeclared_control;
+  // What the heads name of CONTROL beside the inventory. Repair's alone, and outlives it.
+  std::unique_ptr<heads::HeadsControl> _heads_control;
   std::unique_ptr<store::Repair> _repair;
   std::unique_ptr<store::StorageServer> _server;
 

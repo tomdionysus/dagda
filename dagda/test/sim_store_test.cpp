@@ -3390,6 +3390,11 @@ struct CommittedControl {
         std::visit([&, &name = name](const auto& shown) { out << "\n  " << name << " = " << shown; }, value);
     return out.str();
   }
+  // For a failure's message: whether node `i` holds and claims the CONTROL object.
+  std::string stands(size_t i, const ObjectId& id) {
+    return std::string(held_on(i, {id}) ? "held" : "not held") +
+           (stores.api(i).claims().retained(contract::RetentionClass::control, id) ? ", claimed" : ", not claimed");
+  }
   std::optional<uint64_t> count(size_t i, const std::string& name) { return published(nodes, stores, i, "dagda." + name); }
 
   World world;
@@ -3476,7 +3481,9 @@ void control_lacked_is_counted_and_repaired(bool declares) {
   c.nodes.network().partition({{0}, {1, 2}});
   c.stores.node(0).control().remove(node);
   c.stores.node(0).control().remove(value);
-  EXPECT_TRUE(c.until([&] { return c.count(0, "store.control_missing") == 2u; })) << "missing " << c.count(0, "store.control_missing").value_or(999);
+  EXPECT_TRUE(c.until([&] { return c.count(0, "store.control_missing") == 2u; }))
+      << "missing " << c.count(0, "store.control_missing").value_or(999) << " of a tree of " << c.tree().size() << "\n  the node: " << c.stands(0, node)
+      << "\n  the value: " << c.stands(0, value) << c.standing(0);
 
   c.nodes.network().heal();
   EXPECT_TRUE(c.until([&] { return c.held_on(0, {node, value}) == 2; })) << "node " << c.held_on(0, {node}) << ", value " << c.held_on(0, {value});

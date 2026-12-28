@@ -53,8 +53,8 @@ struct DAGDA_EXPORT Reachability {
   RetentionClock clock;
 };
 
-/// What the heads of the spaces no provider answers for name of CONTROL, as far as they can be read here. It is for
-/// repair alone: no collector may free on it, for such a space may name what it does not say.
+/// What the heads of the spaces no provider answers for, or none answers for whole, name of CONTROL, as far as they can
+/// be read here. It is for repair alone: no collector may free on it, for such a space may name what it does not say.
 struct DAGDA_EXPORT NamedControl {
   /// The objects, in id order, each once.
   std::vector<ObjectId> objects;

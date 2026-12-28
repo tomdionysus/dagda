@@ -316,6 +316,18 @@ store::ControlMissing control_missing(ClusterNode& node) {
   return node.repair().control_missing();
 }
 
+// For a failure's message: what the inventory names of CONTROL that is not held, and whether each is claimed here.
+std::string lacked(ClusterNode& node) {
+  const auto inventory = node.ledger().inventory();
+  const auto view = node.control().held_view();
+  if (!inventory || !view.trie) return "no inventory or no view of what is held";
+  std::string out = inventory->complete() ? "a complete inventory lacks" : "an incomplete inventory lacks";
+  for (const auto& id : inventory->not_held(RetentionClass::control, view.trie->parts(), {}))
+    out += " " + store::to_string(id) + (node.control().has(id) ? " (in the store)" : "") +
+           (node.claims().retained(RetentionClass::control, id) ? " (claimed)" : "");
+  return out;
+}
+
 // A node that lacks CONTROL objects a head names says so, whether or not the space has declared its values. Undeclared,
 // the count is never called complete, for a value may name what the codec does not report; and the collector is
 // told nothing of the space, so nothing is freed on what repair read. Declared, the count is complete.
@@ -349,8 +361,10 @@ TEST(NodeDeclaredSpaces, WhatAnUndeclaredHeadNamesIsCountedMissingAndTheCollecto
   EXPECT_EQ(control_missing(a).objects, 0u);
   EXPECT_EQ(control_missing(a).basis, store::ControlBasis::incomplete);
   ASSERT_TRUE(declare(a, space));
+  const auto nodes = tree_nodes(a, space);
   sweep(a);
-  EXPECT_EQ(control_missing(a).objects, 0u);
+  EXPECT_EQ(control_missing(a).objects, 0u) << lacked(a) << "\n  the value's " << store::to_string(valued) << "\n  beside the tree " << store::to_string(beside)
+                                            << "\n  the tree's root " << (nodes.empty() ? "none" : store::to_string(nodes.front()));
   EXPECT_EQ(control_missing(a).basis, store::ControlBasis::complete);
   a.stop();
 }
@@ -391,11 +405,11 @@ TEST(NodeDeclaredSpaces, AMissingTreeNodeOfAnUndeclaredHeadHidesOnlyWhatIsUnderI
   ASSERT_FALSE(gone.empty()) << "the value's list has no node of its own, so nothing is tested";
   for (const auto& [id, bytes] : gone) ASSERT_TRUE(a.control().remove(id));
 
-  heads::UndeclaredControl undeclared(node.register_spaces(), node.spaces(), a.control());
+  heads::HeadsControl undeclared(node.register_spaces(), node.spaces(), a.control());
   const auto names = [](const contract::NamedControl& named, const store::ObjectId& id) {
     return std::binary_search(named.objects.begin(), named.objects.end(), id);
   };
-  const auto part = undeclared.named({});
+  const auto part = undeclared.named(false, {});
   EXPECT_EQ(part->spaces, 1u);
   EXPECT_TRUE(names(*part, root));
   EXPECT_TRUE(names(*part, beside)) << "hidden by a node missing elsewhere in the tree";
@@ -403,10 +417,10 @@ TEST(NodeDeclaredSpaces, AMissingTreeNodeOfAnUndeclaredHeadHidesOnlyWhatIsUnderI
   EXPECT_FALSE(names(*part, under)) << "read with its node gone, so nothing is tested";
 
   for (const auto& [id, bytes] : gone) ASSERT_TRUE(a.control().put(id, bytes));
-  const auto whole = undeclared.named({});
+  const auto whole = undeclared.named(false, {});
   EXPECT_TRUE(names(*whole, under)) << "not looked at again once its node came";
   for (const auto& [id, bytes] : gone) EXPECT_TRUE(names(*whole, id));
-  EXPECT_EQ(undeclared.named({}), whole) << "the same heads, read whole, are answered with the same handle";
+  EXPECT_EQ(undeclared.named(false, {}), whole) << "the same heads, read whole, are answered with the same handle";
   a.stop();
 }
 
