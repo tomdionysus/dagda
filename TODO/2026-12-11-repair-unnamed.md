@@ -205,3 +205,8 @@ Settled while reading the code for it; nothing here changes the shape above.
   `StoreRepair.AnotherHolderSendsWhatTheFirstCannotDeliver`, to be seen red on the tree at the test's own commit
   (`9cc1412f`) before the mend after it.
 - `Restorer::restore` charges what came (`a8210843`), and its CONTROL fetch is bounded by `control_fetch`.
+- **Two cases that said they had an owner had none (28 December).** The fixture's `publish_inventory` registers the
+  provider, publishes and unregisters it, so under slice one's rule (no provider registered: everything held counts)
+  `TheSurveyGoesThroughTheProvider` and `AReplacedNodeIsNotSentWhatTheOwnerLetGo` ran unowned. The rule stands and is in
+  the guide (register the provider before the rounds start). The cases now keep it registered, asserting what they did
+  before; the second also asserts that the peers still hold what was let go.

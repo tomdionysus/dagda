@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 15:45Z).** Two jobs, pin `f84d4f5f`. build-host-4 (two cores, claim `main` to 16:36Z) runs slice one's named cases (`slice1.exit`, `slice1.log`). build-host-3 (one core, claim `slice3` to 17:14Z) compiles slices two and three as of `a8210843` (`compile1.sh slice3`, `slice3.exit`, `slice3-build.log`). When it ends, ship `9cc1412f` there (the test only) and see `AnotherHolderSendsWhatTheFirstCannotDeliver` red, then the branch's tip and the named cases.
+**Now (28 December, 15:45Z).** One job, pin `f84d4f5f`. Slice one's named cases are read (COMPLETED.md); its claim is released. Two test mends came of it, each still to be seen red with the owner ignored (`Unowned::now` always true): `TheSurveyGoesThroughTheProvider` and `AReplacedNodeIsNotSentWhatTheOwnerLetGo`. build-host-3 (one core, claim `slice3` to 17:14Z) compiles slices two and three as of `a8210843` (`compile1.sh slice3`, `slice3.exit`, `slice3-build.log`). When it ends, ship `9cc1412f` there (the test only) and see `AnotherHolderSendsWhatTheFirstCannotDeliver` red, then the branch's tip and the named cases.
 - Due green: `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim`, `.AHolderBackAfterTheReleaseLeavesNoCopyBehind`, and the DATA halves of the two `StoreRepair` cases next named.
 - Due red: `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (test 18), `.OneHolderSendsAReplacedNodeEachControlObject`, `.APeerThatRefusesTheControlQuestionStillGetsItsData`, the CONTROL halves of `.AReplacedNodeGetsBackWhatNothingNames` and `.ANodeThatJoinsASmallClusterGetsWhatNothingNames`, and `SmallClaimedObjects.ComeBackForWhatTheyWeigh` (the restore's charge).
 

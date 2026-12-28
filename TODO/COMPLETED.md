@@ -4,6 +4,15 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 2026-12-28: repair of what nothing names, slice one's named cases (`2a52607f`)
+
+build-host-4, arm64, pin `f84d4f5f`: 218 ran, 211 passed, 7 failed. Due red, five: test 18
+(`AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt`), and the four that need slice three's CONTROL push
+(`AReplacedNodeGetsBackWhatNothingNames`, `ANodeThatJoinsASmallClusterGetsWhatNothingNames`,
+`OneHolderSendsAReplacedNodeEachControlObject`, `APeerThatRefusesTheControlQuestionStillGetsItsData`). Not foreseen, two:
+`TheSurveyGoesThroughTheProvider` and `AReplacedNodeIsNotSentWhatTheOwnerLetGo`, whose owner was not registered while they
+ran; the cases are mended. Green: `ARepairedCopyGoesWithItsRegistersClaim`, `AHolderBackAfterTheReleaseLeavesNoCopyBehind`.
+
 ## 28 December: the CONTROL-gap mends' neighbours, and their breaks
 
 The content of `bd71d068`, pin `f84d4f5f`, build-host-3: **273 ran, 257 passed, 16 failed, all due** (`NodeDeclaredSpaces.*`, register reachability, `StoreRepair` 127, `StoreControl*`, `NodeMaintenance.*`).
