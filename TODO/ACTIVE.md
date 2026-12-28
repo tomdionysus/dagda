@@ -6,12 +6,16 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 18:25Z).** Nothing is running and no claim is held. Repair of what nothing names is written, run and pushed (`feature/space-references` at `65da5a06`, pin `f84d4f5f`; counts and breaks in `COMPLETED.md`). The coordinator has the counts.
+**Now (28 December, 18:26Z).** Repair of what nothing names is written, its named cases read, and pushed (`feature/space-references` at `65da5a06`, pin `f84d4f5f`; counts and breaks in `COMPLETED.md`). The coordinator accepted it and says what closes the item (below).
+
+Running: build-host-3, one core, claim `noclaim` to 19:10Z: `noclaim.sh` leaves the claims off a repaired copy (`claim_step` skipped in `claim_placed`) and runs `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` and `.ARepairedCopyGoesWithItsRegistersClaim`; both due red (`break-noclaim.exit`, `.log`). Then it rebuilds (`noclaim-all.exit`); then release the claim. If the first stays green it does not guard the claims, and is to be mended against the design's words.
 
 Next, in order:
-1. `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` seen red once with the claims left off the copy.
-2. The CONTROL survey measured on a Pi at 10,000, 100,000 and 1,000,000 claimed.
-3. (d) one owed lane for each peer; then (e) the collection rule. Both below.
+1. Read that break.
+2. The survey's cost at 10,000, 100,000 and 1,000,000 claimed, on a Pi. An older run stands in `2026-12-11-repair-unnamed.md` ("Measured", from `survey-cost` 9b737bb3 on the old branch, no network, CONTROL not apart). Owed: the same on this code, CONTROL apart, and the memory of the lists a lane keeps (`earlier` and `overdue`).
+3. **The whole suite once on this item's final commit, every simulator case included** (the coordinator, 28 December). Compile it as its own claimed step first. Due red: the 11 named in `COMPLETED.md` and what else is red by design in the tree.
+4. Report 1 to 3 together to the coordinator. That closes the item.
+5. (d) one owed lane for each peer; then (e) the collection rule. Both below.
 
 In hand on `feature/space-references`, pushed:
 - *The start-up memory tests* (`792165ce`): `StoreMemoryWait.ANodeWhoseMemoryCannotHoldAnExtentOfAClassOpensAndSaysSo` and `.ANodeWithRoomForEveryClassSaysNoneIsShort`; red until the code. A background class's room is the capacity less the control, foreground and loader reserves; the reassembly reserve is not taken off (Dannan retained_memory.cpp:161-164).
@@ -2063,6 +2067,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **28 December, the coordinator accepted Dagda's change to who sends CONTROL:** the nearest holder sends first; an object still on a peer's list after five to ten minutes (the default `control_retry_ceiling`) may come from any holder, which asks the peer first. Reason: a nearest holder that cannot deliver left the object with nobody to send it.
 - **How a peer is sent CONTROL (28 December, Dagda's own):** repair keeps no queue of ids, only a cursor for each peer in its survey list and at most 1024 refused ids, so its memory does not grow with the store. A peer that does not answer the question is sent nothing and rests until its retry; the others go on. Objects short of copies go before DATA, the rest after it. The nearest holder sends an object; what the peer still lacks a retry ceiling later (five minutes) goes from any holder, or one that cannot deliver would leave the peer short for ever. The full list of choices is in `2026-12-11-repair-unnamed.md`.
 
 - **CONTROL's push takes two turns, around DATA's step** (28 December, Dagda's own; accepted by the coordinator). Objects with fewer copies than the copy count go before DATA; those short only of "every node" go after it. Reason: CONTROL names the DATA, so losing it costs more; a joining node's whole CONTROL set does not hold DATA back; and an id in both classes cannot share DATA's queue. In the guide (background-work.md).
