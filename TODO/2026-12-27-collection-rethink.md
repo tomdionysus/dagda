@@ -105,7 +105,7 @@ So "T of a space", numbered sweeps and sightings stamped by sweep go. Per space 
 caught up or not, and since when. The sightings file keeps its form and its wall-clock times, so an
 older build reads it as written.
 
-#### What local state cannot say (28 December; proposed, waits for the coordinator)
+#### What local state cannot say (28 December; agreed by the coordinator)
 
 A node also holds DATA copies for spaces whose heads it does not have. One whose claim never got here
 looks, from here, exactly like a stranded object. So "every space on this disk has done its list" is
@@ -119,8 +119,10 @@ freed only when it is known to belong to no live space anywhere.
   there names it. Cannot tell: a space on its disk is not open, not readable, or has not done its
   first complete list. Not kept: only when neither holds.
 - **What leaves it standing:** a member away, silent or that cannot tell, or one that came
-  meanwhile. Only an answer or a retirement ends that (the maintainer, 21 December). It holds back collection only. Bytes,
-  since when, and the members waited for are shown to the operator.
+  meanwhile. Only an answer or a retirement ends that (the maintainer, 21 December). It holds back
+  collection only.
+- **Shown to the operator:** unclaimed bytes held, since when the oldest has been, the members waited
+  for, and how many debts of the first complete lists (below) are still undelivered.
 - **A member with no space on its disk and no owner** answers "cannot tell" today (unkept.cpp:31), so
   one storage-only member would stop this for ever. It must answer from its claims, holds and puts,
   and say that it has no space.
@@ -129,19 +131,33 @@ freed only when it is known to belong to no live space anywhere.
   claims what it names on the other holders, as a durable debt. Until every member has said that its
   lists are done and those claims delivered, every unclaimed object is asked about. After that, one
   whose claims were let go goes by claims alone, and one never claimed here is still asked about.
-- **Between the answers and the unlink:** claims are read again under the object's lock. A commit that
-  counts this copy has claimed it here; one that did not count it does not need it.
+- **Between the answers and the free (the coordinator's condition):** an answer is a snapshot. So the
+  node decides again under the object's own lock, at the moment it frees, and frees only when all of
+  these hold; otherwise the round is void and the object is asked about again:
+  1. No claim, hold or put naming the object has reached this node since the round began, one that
+     came and ended meanwhile included.
+  2. Every answer is younger than the grace, its age counted from when this node asked, by its own
+     steady clock.
+  3. Every member this node knows now has answered or was retired. One that joined since the round
+     began must answer too.
+
+  This is enough because a commit that counts this copy claims it here before it is published: it
+  came before the free and keeps the object, or comes after, finds no copy here and may not count one.
 - **A put in progress:** under a hold, its copy carries the put's claim (seen by every reader through
   the shadow), so it is not unclaimed, however long the commit takes. Without a hold only the grace
   protects it, from the last put, as today; the commit must then be refused by name, never succeed
-  over a missing object.
+  over a missing object. If it is not refused today, that is a fault in its own right: its red test
+  comes first, then its fix, both in 0.9.0.
 
 Red tests: a copy for a space not on this disk, its claim never delivered, survives past the grace; the
 same with the member that has the space away, and with that space not open there; an old object nobody
 names is freed once all have answered; it is freed with a storage-only member in the cluster; a copy
 whose own claims were let go, named by a space elsewhere, survives; a put under a hold, the grace
 shortened and the commit held past it, survives and the commit stands; the same without a hold ends in
-a commit refused by name or an object that is there.
+a commit refused by name or an object that is there. For the race: a claim delivered between the last
+answer and the free keeps the object, and so do a put and a hold; a member that joins between them is
+asked, and the object stays until it answers; answers older than the grace free nothing and are asked
+for again.
 
 ### 4. Ends, so nothing grows without removal
 
