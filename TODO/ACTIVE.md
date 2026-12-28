@@ -16,7 +16,7 @@ The coordinator has the report (sent 15:18Z): the counts, the breaks, and two ch
 
 Next, in order:
 1. Read slice one's run by name; release the claim as it ends.
-2. **Slice three, CONTROL's survey and push:** the shape is in `2026-12-11-repair-unnamed.md`; no code yet. The guide's "All DATA" then takes in CONTROL. Compile it with slice two, run the named cases, push, report.
+2. **Slice three, CONTROL's survey and push:** the shape is in `2026-12-11-repair-unnamed.md`; every place it touches is read; the code is being written now. Trie pins are four for each trie, not eight in all (a test holds DATA's four). The guide's "All DATA" then takes in CONTROL. Compile it with slice two, run the named cases, push, report.
 3. `Restorer::restore` (repair.cpp:32) charges what came, not an extent. Then measure the survey on a Pi at 10,000, 100,000 and 1,000,000 claimed.
 4. `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` seen red once with the claims left off the copy.
 5. (d) one owed lane for each peer; then (e) the collection rule. Both below.

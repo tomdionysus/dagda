@@ -22,8 +22,8 @@ The fix goes on that line, beside the CONTROL refill. Points 1 to 4 stand. Point
   has its own retries, pacing and published lists, so a peer that refuses the CONTROL question fails that survey alone, with nothing to write for it. The CONTROL one learns no classes, and compares records by
   presence only. A peer is asked if it hosts extents, as today: read first whether a member that hosts none holds CONTROL too, in which case the filter differs by class.
 - *On the wire:* `TrieName::held_control = 1`; `decode_trie_question` takes both, and an older node refuses it by name. `StorageServer::answer_trie` (storage_server.cpp:177) picks `_control.held_view()` or
-  `_data.held_view()` at the root question. The pins are found by the root's hash alone, so two equal tries of the two classes are the same records and one pin serves both; `pinned_max` is doubled, since a
-  surveying peer now pins two.
+  `_data.held_view()` at the root question. A pin carries its trie's name and is found by the name and the root's hash. `pinned_max` stays four
+  **for each trie**, not eight in all: `StoreRepair.ATrieDiffPinsAtMostFourSnapshots` holds that a fifth DATA root drops the oldest, and CONTROL's pins must not push DATA's out.
 - *The push is a stage of `Repair`, `push_control(turn)`, shaped as `refill_control`:* for each peer in `peer_lacks()`, the ids it lacks that count (an owner: the survey's filter; none: `unnamed()`), this node being
   the first in the object's ranked order among itself and the peers that answered and do not lack it. It asks presence, marks `owe_placed(peer, control, id)`, sends `put_control_object` within a quarter of a
   connection, gives each answer to `note_placed`, and charges the bank the bytes sent. A refusal is retried on the refill's kind of backoff, by the same sender.
