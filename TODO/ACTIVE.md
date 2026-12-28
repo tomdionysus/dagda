@@ -127,6 +127,13 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
     is lost is fetched; it is not counted for an operator, and the form it calls has no deadline. A node that was away or joined late has the
     head and no claims, so nothing walks what the head names: that is the hole. DATA has the other half, `AvailabilityService::missing_here()`
     (`Repair::lists`, repair.cpp:280), and CONTROL has none.
+    **Settled 28 December, about 11:30Z, from reading `Repair` and `AvailabilityService`; no code yet. Where it differs from (b) and (c) below, this stands:**
+    - *Place.* A step of `Repair` (`store/repair.cpp`), after `claim_walks()` in `pass()`, and public like the others for an owner's own pass. No new class, no new thread.
+    - *List.* `inventory->not_held(control, ledger.held_view(control).trie->parts())`, made again only when the inventory handle or CONTROL's held identity changes, and never while the store is being seeded (as availability.cpp:133). It is made before the quiet and share gates, so the count is right on a node that is cut off, busy or quiet.
+    - *Count.* `control_missing` is that list joined with the CONTROL claims the claim walk found missing in its last whole round, each id once. Beside it a status says whether the inventory it rests on is complete, or that there is none yet.
+    - *Fetch.* At most 16 a step from a cursor, ended early when the turn must yield. Peers are asked in turn, not all at once (that would send a copy from every peer), under one deadline for the whole fetch: `pull` gains a bound. Needs credit above zero and is charged the bytes that came, not a whole extent, or small objects would refill at two a second.
+    - *A miss.* The cursor goes on; a round that left any is tried again on the retry policy (`availability`'s floor and ceiling) or at the next event, and the first retry goes into `_quiescent_until`. WARN by name at most once a minute. The list joins `quiet_on`, so repair is never quiet on a list it has not walked.
+    - *To check while writing:* `delete_stress_test.cpp`:709-728 drives the steps by itself; `docs/guide/background-work.md`:60 and `docs/guide/upgrade.md`:115 list the figures and gain these.
     (b) *What to add.* A second CONTROL walk beside the first, over the CONTROL ids of the last published inventory (`ObjectLedger::inventory()`,
     contract/object_ledger.h), with its own cursor, through the same `Restorer` and credit, each fetch with a deadline. A failed head walk
     publishes nothing, so the last whole inventory stands. One that no member has is a WARN by name, at most one a minute, as
@@ -2055,6 +2062,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **The CONTROL refill asks peers in turn under one deadline and pays by the bytes that came** (28 December, Dagda's own). Asking all at once sends the same object from every peer; charging an extent for each would hold small objects to two a second at the starting rate. The missing count is made outside repair's gates, so a cut-off or busy node still shows it.
 ### A CONTROL copy brings its claims in the same reply (2026-12-28, Dagda's; told to the coordinator)
 
 - `control_object_reply` carries the sender's claims, recorded before the bytes are stored. It replaces the plan to ask
