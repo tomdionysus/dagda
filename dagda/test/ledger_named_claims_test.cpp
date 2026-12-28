@@ -25,6 +25,7 @@
 #include "dagda/ledger/retention.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dagda/test/fixtures/root.h"
+#include "dannan/storage/faulting_file_system.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
 namespace dagda::ledger {
@@ -70,12 +71,19 @@ class LedgerNamedClaims : public ::testing::Test {
  protected:
   RetentionStore open() { return RetentionStore(_dir.path(), test::known_answer_key(), test::quiet_logger(), _ports.files()); }
   // A store whose log fails to sync while `_failing`.
-  RetentionStore open_failing(uint64_t checkpoint_at = 8ULL * 1024 * 1024) {
-    return RetentionStore(_dir.path(), test::known_answer_key(), test::quiet_logger(), _ports.files(), checkpoint_at, read_journal_file, [this](int fd) {
+  RetentionStore open_failing() {
+    constexpr size_t cache_bytes = 8ULL * 1024 * 1024;
+    return RetentionStore(_dir.path(), test::known_answer_key(), test::quiet_logger(), _device, cache_bytes, read_journal_file, [this](int fd) {
       if (!_failing) return sync_journal_file(fd);
       errno = EIO;
       return -1;
     });
+  }
+  // Nothing under the ledger is made, replaced or removed until recover(): with `_failing`, the whole device is down.
+  void fail_files() { _device.arm({root(), dannan::storage::writing}); }
+  void recover() {
+    _device.clear_all();
+    _failing = false;
   }
   bool _failing = false;
   std::filesystem::path root() const { return _dir.path() / "retention"; }
@@ -83,6 +91,7 @@ class LedgerNamedClaims : public ::testing::Test {
  private:
   dannan::test::TempDir _dir;
   test::TestPorts _ports;
+  dannan::storage::FaultingFileSystem _device{_ports.files()};
 };
 
 TEST_F(LedgerNamedClaims, AReleaseForOneSpaceLeavesAnothersClaim) {
@@ -382,16 +391,19 @@ TEST_F(LedgerNamedClaims, AClaimHeldOnlyInMemoryIsMadeDurableByAPutAtOnce) {
   EXPECT_TRUE(store.claims_synced());
 }
 
-// The failed sync drops the claim's frame from the log, and a later sync would succeed without it.
+// The failed sync drops the claim's frame from the log, and a later sync would succeed without it. The tries are what
+// saves it then, so while they cannot be written either the claim is still owed.
 TEST_F(LedgerNamedClaims, AClaimWhoseSyncFailedIsNeverCalledDurableUntilItIs) {
   {
     auto store = open_failing();
     (void)store.retain_named_deferred(data, {{put(1, 1, 1), {object(1)}}});
     _failing = true;
-    EXPECT_THROW(store.sync_claims(), std::runtime_error);
+    fail_files();
     EXPECT_THROW(store.sync_claims(), std::runtime_error);
     EXPECT_FALSE(store.claims_synced());
-    _failing = false;
+    EXPECT_THROW(store.sync_claims(), std::runtime_error) << "called durable with its frame gone and nothing saved";
+    EXPECT_FALSE(store.claims_synced());
+    recover();
     store.sync_claims();
     EXPECT_TRUE(store.claims_synced());
   }
@@ -400,9 +412,20 @@ TEST_F(LedgerNamedClaims, AClaimWhoseSyncFailedIsNeverCalledDurableUntilItIs) {
 
 // A checkpoint saves what memory holds, so a claim still owed its sync is owed none after it.
 TEST_F(LedgerNamedClaims, ACheckpointThatFallsDueSettlesAnUnsyncedClaim) {
+  // As many changed objects as make a checkpoint due (checkpoint_changed, retention.cpp).
+  Ids many;
+  for (uint32_t n = 0; n < 8192; ++n) {
+    ObjectId id{};
+    id.bytes[0] = 0xff;
+    id.bytes[1] = static_cast<uint8_t>(n >> 8);
+    id.bytes[2] = static_cast<uint8_t>(n & 0xff);
+    many.push_back(id);
+  }
   {
-    auto store = open_failing(1);
+    auto store = open();
     (void)store.retain_named_deferred(data, {{put(1, 1, 1), {object(1)}}});
+    ASSERT_FALSE(store.claims_synced()) << "owed nothing, so nothing is tested";
+    (void)store.retain_named_deferred(data, {{put(1, 1, 2), many}});
     EXPECT_TRUE(store.claims_synced());
   }
   auto store = open();
