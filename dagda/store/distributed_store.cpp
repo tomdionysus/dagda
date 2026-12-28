@@ -2819,6 +2819,8 @@ void DistributedStore::claim_on_members(const contract::RetentionDot& dot, const
     for (const auto& peer : peers)
       running.push_back(std::async(std::launch::async, [&, &target = peer]() -> std::optional<std::vector<ObjectId>> {
         try {
+          if (_options.claim_repeat_trace)
+            for (const auto& id : data) _options.claim_repeat_trace(target.id, id);
           auto held = held_on(target, contract::RetentionClass::data, data, remaining);
           if (held && !retain_on(target, contract::RetentionClass::data, *held, dot, writer, nullptr, remaining)) held.reset();
           return held;

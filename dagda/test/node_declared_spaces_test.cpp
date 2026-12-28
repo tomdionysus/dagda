@@ -2107,6 +2107,114 @@ TEST(NodeDeclaredSpaces, ALateRepeatOfAClaimDoesNotBringBackWhatAMemberRemoved) 
   b.stop();
 }
 
+// Two nodes with one declared space on both, `a` repeating its commits' claims through the gate.
+struct RepeatPair {
+  RepeatGate gate;
+  Bed bed;
+  ClusterNode& a = bed.cluster.add("a", gated());
+  ClusterNode& b = bed.cluster.add("b", bed.options(2));
+  const RepeatGate::Opener opener{gate};
+  heads::SpaceId space;
+
+  ClusterNodeOptions gated() {
+    auto out = bed.options(2);
+    out.store.claim_repeat_trace = gate.hook();
+    return out;
+  }
+  heads::SpaceId open(const std::string& name) {
+    const auto id = open_space(a, test::founded_spec(name));
+    EXPECT_EQ(open_space(b, test::founded_spec(name)), id);
+    EXPECT_TRUE(declare(a, id));
+    return id;
+  }
+  void start() {
+    bed.cluster.start_all();
+    ASSERT_TRUE(bed.cluster.converged());
+    space = open(space_name);
+  }
+  bool repeated(const heads::SpaceId& id) { return a.dagda_node().spaces()->exchange(id)->wait_replicated(call_deadline); }
+  bool b_follows(const heads::SpaceId& id) {
+    const auto last = accepted_head(a, id);
+    return test::wait_until([&] { return accepted_head(b, id) == last; });
+  }
+};
+
+// The same for DATA: found on fewer nodes than a write must reach, the object is placed again, and that placing
+// asks nothing of the member that let it go.
+TEST(NodeDeclaredSpaces, ALateRepeatOfAClaimDoesNotPlaceAgainTheDataAMemberRemoved) {
+  RepeatPair at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  const auto id = data_object(at.a, 97);
+  ASSERT_EQ(data_object(at.b, 97), id);
+  ASSERT_TRUE(at.repeated(at.space));
+  at.gate.shut(at.b.id(), id);
+  ASSERT_TRUE(put(at.a, at.space, "k", {ref_to(id)}));
+  ASSERT_TRUE(test::wait_until([&] { return at.gate.reached(); })) << "the repeat never went to the member";
+  ASSERT_TRUE(put(at.a, at.space, "k", {}));
+  ASSERT_TRUE(at.b_follows(at.space));
+  ASSERT_NO_FATAL_FAILURE(collect(at.b, at.bed.wall));
+  ASSERT_FALSE(at.b.data().has(id)) << "not collected there, so nothing is tested";
+  ASSERT_TRUE(at.a.data().has(id)) << "nothing left to send, so nothing is tested";
+  at.gate.open();
+  ASSERT_TRUE(at.repeated(at.space));
+  EXPECT_FALSE(at.b.data().has(id)) << "placed again by the repeat of a claim that is over";
+  at.a.stop();
+  at.b.stop();
+}
+
+// LDC's condition: that a claim is over ends the debt of its own number alone. A later commit that names the object
+// again owes it under its own number, and its own repeat pays it.
+TEST(NodeDeclaredSpaces, ALaterCommitThatNamesTheObjectAgainIsStillPaidOnAMemberThatRemovedIt) {
+  RepeatPair at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  const auto id = control_object(at.a, 98);
+  ASSERT_TRUE(at.repeated(at.space));
+  at.gate.shut(at.b.id(), id);
+  ASSERT_TRUE(put(at.a, at.space, "k", {ref_to(id, true)}));
+  ASSERT_TRUE(test::wait_until([&] { return at.gate.reached(); })) << "the repeat never went to the member";
+  ASSERT_TRUE(put(at.a, at.space, "k", {}));
+  ASSERT_TRUE(at.b_follows(at.space));
+  ASSERT_NO_FATAL_FAILURE(collect(at.b, at.bed.wall));
+  ASSERT_FALSE(at.b.control().has(id)) << "not collected there, so nothing is tested";
+  const auto again = put(at.a, at.space, "k", {ref_to(id, true)});
+  ASSERT_TRUE(again);
+  at.gate.open();
+  ASSERT_TRUE(at.repeated(at.space));
+  EXPECT_TRUE(at.b.control().has(id)) << "the later commit's copy was never paid";
+  const auto claims = at.b.claims().claims(RetentionClass::control, id).adds;
+  const auto by_a = claims.find(again.author);
+  ASSERT_NE(by_a, claims.end()) << "held, with no claim";
+  EXPECT_GE(by_a->second, again.sequence) << "claimed under the number that is over";
+  at.a.stop();
+  at.b.stop();
+}
+
+// A claim over in its own space is written all the same when a head of another space there names the object: the
+// member lost bytes it needs. The other space's repeats are done before, so this one alone can bring them.
+TEST(NodeDeclaredSpaces, ALateRepeatStillBringsAMemberWhatAnotherSpaceThereNames) {
+  RepeatPair at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  const auto other = at.open("test/another-state");
+  const auto id = control_object(at.a, 99);
+  ASSERT_TRUE(put(at.a, other, "k", {ref_to(id, true)}));
+  ASSERT_TRUE(at.repeated(other));
+  ASSERT_TRUE(at.repeated(at.space));
+  at.gate.shut(at.b.id(), id);
+  ASSERT_TRUE(put(at.a, at.space, "k", {ref_to(id, true)}));
+  ASSERT_TRUE(test::wait_until([&] { return at.gate.reached(); })) << "the repeat never went to the member";
+  ASSERT_TRUE(put(at.a, at.space, "k", {}));
+  ASSERT_TRUE(at.b_follows(at.space));
+  ASSERT_TRUE(at.b_follows(other));
+  ASSERT_NO_FATAL_FAILURE(collect(at.b, at.bed.wall));
+  ASSERT_TRUE(at.b.control().has(id)) << "collected while another space names it";
+  ASSERT_TRUE(at.b.control().remove(id));
+  at.gate.open();
+  ASSERT_TRUE(at.repeated(at.space));
+  EXPECT_TRUE(at.b.control().has(id)) << "called over while another space's head names it";
+  at.a.stop();
+  at.b.stop();
+}
+
 // The head is still here and a node of its tree is not: every read that takes a head says it.
 TEST(NodeDeclaredSpaces, SoonerEveryReadOfAReplacedHeadSaysReadAgain) {
   SoonerAlone at;
