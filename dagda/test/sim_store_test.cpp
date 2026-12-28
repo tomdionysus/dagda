@@ -3622,6 +3622,7 @@ TEST_F(OwedPastASilentPeer, ADataCopyReachesTheOtherAndTheSilentOneIsSentNothing
   the_silence_outlasts_the_call();
   EXPECT_GT(silent.asked(store::message::have_object), 0u);
   EXPECT_EQ(silent.asked(store::message::put_object), 0u) << "silence was taken for not holding it, and the object sent";
+  EXPECT_EQ(silent.asked(store::message::repeat_object), 0u) << "silence was taken for not holding it, and the object sent with its claims";
   the_silent_one_is_paid_once_it_answers(paid);
 }
 
@@ -3682,6 +3683,7 @@ TEST_F(OwedPastASilentCheck, AControlObjectReachesTheOtherWhileADataCheckGoesUna
   the_other_is_paid_at_once(paid);
   the_silence_outlasts_the_call();
   EXPECT_EQ(silent.asked(store::message::put_object), 0u) << "silence was taken for not holding it, and the object sent";
+  EXPECT_EQ(silent.asked(store::message::repeat_object), 0u) << "silence was taken for not holding it, and the object sent with its claims";
   the_silent_one_is_paid_once_it_answers(paid);
 }
 
