@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 18:40Z).** Repair of what nothing names is written, its named cases and breaks read, and pushed (`feature/space-references`, item's final commit `d68ae862`, pin `f84d4f5f`; counts in `COMPLETED.md`). The survey's cost is measured at the three sizes: `2026-12-11-repair-unnamed.md`, "Measured as built".
+**Now (28 December, 18:55Z).** Repair of what nothing names is written, its named cases and breaks read, and pushed (`feature/space-references`, item's final commit `d68ae862`, pin `f84d4f5f`; counts in `COMPLETED.md`). The survey's cost is measured at the three sizes: `2026-12-11-repair-unnamed.md`, "Measured as built".
 
 Running: build-host-3, one core, claim `noclaim` to 20:08Z: the whole suite once on `d68ae862`, from 18:38Z. Release the claim when it ends.
 
@@ -17,11 +17,11 @@ Next, in order:
 2. Done: the survey's cost.
 3. **The whole suite once on this item's final commit, every simulator case included** (the coordinator, 28 December). Due red: the 11 named in `COMPLETED.md` and what else is red by design in the tree.
 4. Report 1 to 3 together to the coordinator. That closes the item.
-5. (d) one owed lane for each peer (design just below); then (e) the collection rule, further down.
+5. (d) one owed lane for each peer: **written, not compiled, not pushed** (design just below; the local commits on `feature/space-references` after `d68ae862`: the four red cases `286b0b0e`, the two refusal texts `b1c8adc0`, the record's mark `fbe3642d`, the lanes `a8a67858`, then the guide). To do: compile as its own claimed step; see the four lane cases red with the lanes out (the tree at `fbe3642d`) and green with them in; the two `NodeHeads` cases green; the two `LedgerOwedCopies` mark cases green, and red with `since` ignored; breaks for the votes, the cursor and the silent peer's rest; the other owed-pass cases; push; then `claim_placed`'s serial step with its own red case; then (e) the collection rule, further down.
 
 The suite's script on build-host-3: `/srv/dagda-mends/suite6.sh` (once, one core, as `nobody`; it refuses unless the tree is `d68ae862` by checksum and nothing is left to build; `suite6.exit`, `suite6-run.log`). The last one took about 53 minutes on one core.
 
-**One owed lane for each peer: the design (28 December, not written).** The four red cases are carried onto today's code (`286b0b0e`, committed on `feature/space-references`, not compiled or pushed): `OwedPastASilentPeer.*` 3, `OwedPastASilentCheck.*` 1, with `fixtures/silent_peer.h`. To be seen red before the mend. All of it in `distributed_store.cpp`: `settle_owed`, `owed_loop`, `settle_control_owed`, `walk_claims`.
+**One owed lane for each peer: the design (28 December; written in `a8a67858`, not compiled).** The four red cases are carried onto today's code (`286b0b0e`, committed on `feature/space-references`, not compiled or pushed): `OwedPastASilentPeer.*` 3, `OwedPastASilentCheck.*` 1, with `fixtures/silent_peer.h`. To be seen red before the mend. All of it in `distributed_store.cpp`: `settle_owed`, `owed_loop`, `settle_control_owed`, `walk_claims`.
 - The owed thread starts a pass and never waits on a peer. A pass gives each present peer (this node too, for DATA) one lane, a thread; a peer whose lane from an earlier pass still runs gets no second one and counts as not heard in this pass. So a peer stuck in a long put holds back neither the others nor debts made meanwhile.
 - A lane does what is owed to its peer in this order: CONTROL offers and claims, then DATA, then that member's claims walk. CONTROL first, as in repair: it names the DATA.
 - Silence sends nothing and ends the lane until the next retry (`owed_retry`), never at once, or a silent peer would be asked without a pause. A lane that ends with an answer, and was wanted by a pass meanwhile, makes a pass due.
@@ -37,6 +37,7 @@ The suite's script on build-host-3: `/srv/dagda-mends/suite6.sh` (once, one core
   - *An owed offer to a peer that does not say what it holds sends nothing.* `offer_control_on` gets a `silent` out-parameter as `retain_on` has; the caller's own offer keeps today's rule.
   - *Numbers released here* are turned into plain debts before the pass reads the debts.
   - A lane's thread is `threads().once("dagda.owed-lane", ...)`, started only when there is something for that peer. The destructor joins the owed thread, then the lanes.
+  - *A lane given a newer pass goes on to it itself*, in place of making a pass due, so lanes cannot wake one another in turn. *A claimed DATA debt whose number is closed at one member* is owed plainly at once, and the other members are still asked under the claim, since each has its own answer for a ticket. *Passes made due by an event rest ten times as long as the last took to read*; a timed pass does not wait for that.
 - Still serial after this, a second step with its own red case: `claim_placed`, which claims the copies just placed peer by peer on the owed thread.
 
 In hand on `feature/space-references`, pushed:
