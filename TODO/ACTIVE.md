@@ -6,24 +6,12 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 17:15Z).** One job, pin `f84d4f5f`: build-host-3 (one core, claim `slice3` to 19:44Z) runs `push3.sh` on `feature/space-references` at `65da5a06`:
-1. compile, then the named cases (`push3.exit`, `push3.log`);
-2. three breaks, each alone, on the four new or mended cases (`break-<name>.exit`, `.log`): `overdue` is to turn `StoreRepair.AnotherHolderSendsWhatTheFirstCannotDeliver` red, `owner` to turn `.TheSurveyGoesThroughTheProvider` and `.AReplacedNodeIsNotSentWhatTheOwnerLetGo` red, `due` to turn `NodeSeams.RepairsSurveyIsDueWhenEitherOfItsTwoIs` red;
-3. the tree whole again (`push3-all.exit`). Then release the claim.
-
-- **The named cases are read (18:18Z): 307 ran, 296 passed, 11 failed, all 11 due** (ten in `NodeDeclaredSpaces` that wait on the collection rule, and test 18). Green: all that needed the CONTROL push, the second fault's case, the two owner cases, the `survey_due()` case, `StepsBed`.
-- `SmallClaimedObjects.ComeBackForWhatTheyWeigh` did not run: its name begins `StoreRepair/`, which the filter missed. Queued after the rebuild, same core (`small.exit`, two cases, due green).
-- Slices two and three compiled whole at `a8210843` (134 of 134). Slice one's named cases are read (COMPLETED.md).
-
-**`feature/space-references` is pushed as far as `60fa9a88`.** Local until the run above is read: slices one to three, the restore's charge, the push's second fault with its test, the two owner cases' mend, the `survey_due()` test, and the guide (`2a52607f` to `65da5a06`).
-
-The coordinator accepted Dagda's two choices on repair's CONTROL (Decisions) and asked for the order and its reason in the guide: written. It is owed the counts of the repair group and the simulator, and word of the second fault (an object the nearest holder never delivers).
+**Now (28 December, 18:25Z).** Nothing is running and no claim is held. Repair of what nothing names is written, run and pushed (`feature/space-references` at `65da5a06`, pin `f84d4f5f`; counts and breaks in `COMPLETED.md`). The coordinator has the counts.
 
 Next, in order:
-1. Read the run by name, push the branch, report.
-2. A test for `RepairOwing::push` and `push_credit` is in `StepsBed`; see it green in the same run. Then measure the survey on a Pi at 10,000, 100,000 and 1,000,000 claimed.
-3. `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` seen red once with the claims left off the copy.
-4. (d) one owed lane for each peer; then (e) the collection rule. Both below.
+1. `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` seen red once with the claims left off the copy.
+2. The CONTROL survey measured on a Pi at 10,000, 100,000 and 1,000,000 claimed.
+3. (d) one owed lane for each peer; then (e) the collection rule. Both below.
 
 In hand on `feature/space-references`, pushed:
 - *The start-up memory tests* (`792165ce`): `StoreMemoryWait.ANodeWhoseMemoryCannotHoldAnExtentOfAClassOpensAndSaysSo` and `.ANodeWithRoomForEveryClassSaysNoneIsShort`; red until the code. A background class's room is the capacity less the control, foreground and loader reserves; the reassembly reserve is not taken off (Dannan retained_memory.cpp:161-164).

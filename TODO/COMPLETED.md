@@ -4,6 +4,15 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 28 December: repair of what nothing names, slices two and three (`65da5a06`)
+
+build-host-3, arm64, release, pin `f84d4f5f`, on `feature/space-references`, pushed. Read 18:18Z: **307 ran, 296 passed, 11 failed, all due** (`StoreRepair` 128, `NodeDeclaredSpaces` 62, `NodeMaintenance` 50, `NodeSeams` 23, `StepsBed` 20, the rest 24).
+
+- Red until the collection rule, ten, all `NodeDeclaredSpaces`: `WhatAMergeBringsStaysWithThePeersHeadThePrimary`, the five late repeats, the two late paths (`ACopyRepairPlacesIsNotClaimedWhereTheHeadsArePastItsClaim`, `TheWalkOfAMemberBehindMakesNoClaimItsHeadsArePast`), the two late deletes on an unclaimed put. The eleventh is test 18, `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt`.
+- Green now: the four cases that needed the CONTROL push, `AnotherHolderSendsWhatTheFirstCannotDeliver`, `RepairsSurveyIsDueWhenEitherOfItsTwoIs`, and the two owner cases mended after slice one.
+- `StoreRepair/SmallClaimedObjects.ComeBackForWhatTheyWeigh` (the restore's charge), missed by the first filter and run after it: 2 ran, 2 passed.
+- Breaks, 4 ran each, each alone: `overdue` (no holder but the nearest sends) 1 red, `AnotherHolderSends...`; `owner` (the owner ignored) 2 red, `TheSurveyGoesThroughTheProvider` and `AReplacedNodeIsNotSentWhatTheOwnerLetGo`; `due` (CONTROL's survey not counted) 1 red, `RepairsSurveyIsDue...`. Nothing else went red. The tree was built whole again after them.
+
 ## 2026-12-28: repair of what nothing names, slice one's named cases (`2a52607f`)
 
 build-host-4, arm64, pin `f84d4f5f`: 218 ran, 211 passed, 7 failed. Due red, five: test 18
