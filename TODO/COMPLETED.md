@@ -4,6 +4,14 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 2026-12-28: a delete that comes late or out of order against a copy put again
+
+Four cases (`9c1e9816`, `node_declared_spaces_test.cpp`, `DeleteAcrossAPut`), built and run once on build-host-1 as `nobody`. The delete is held at a gate on its way into the member while the object is put there again; a second object that only the delete removes, later in its order, shows that it ran.
+
+- Whole tree: 4 ran, 2 passed, 2 failed. Green: late and reordered, the put under a hold. Red, as expected: the same two with no hold, both at "a copy answered as stored was removed by a delete sent before it".
+- With `claim_put` writing nothing down: 4 ran, 4 failed, all at that assertion. So the put's claim is what keeps the copy.
+- No product code changed.
+
 ## 2026-12-28: the three delete cases mended (`aa6f945a`, build-host-4)
 
 - 3 ran on Dannan `f84d4f5f`: `ALateRepeatOfAClaimDoesNotBringBackWhatADeleteRemovedBeforeItsHeadCame` and `ALateRepeatOfAClaimDoesNotBringWhatADeleteNamedBeforeTheObjectCame` red by their own assertions (the copy and the claim came back), `ALaterCommitIsStillPaidWhereADeleteCameBeforeItsHead` green.
