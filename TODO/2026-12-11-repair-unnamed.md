@@ -198,3 +198,10 @@ Settled while reading the code for it; nothing here changes the shape above.
 - `Restorer::restore` for CONTROL can use `ensure_control_local_in_turn`, which says the bytes and is bounded by
   `control_fetch`. The known limit in docs/guide/objects.md ("asks the peers one after another", up to 30 s or 5
   minutes) then goes.
+- **What the nearest holder never delivers (found in review, 28 December).** The nearest holder may be unable to send:
+  refused for good, unable to reach the peer, or its own claim released. As first written every other holder left the
+  object to it for ever. Now each lane keeps the peer's list of one ceiling ago; an id in both goes from any holder, and
+  the probe before each batch keeps a second copy off the link. Red test first:
+  `StoreRepair.AnotherHolderSendsWhatTheFirstCannotDeliver`, to be seen red on the tree at the test's own commit
+  (`9cc1412f`) before the mend after it.
+- `Restorer::restore` charges what came (`a8210843`), and its CONTROL fetch is bounded by `control_fetch`.

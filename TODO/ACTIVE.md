@@ -17,7 +17,7 @@ The coordinator has the report (sent 15:18Z): the counts, the breaks, and two ch
 Next, in order:
 1. Read slice one's run by name; release the claim as it ends.
 2. **Slice three, CONTROL's survey and push:** written (shape and choices in `2026-12-11-repair-unnamed.md`). Compile it with slice two on a claimed Pi, run the named cases, push, report. Beside the cases: a test for `RepairOwing::push` and `push_credit`, and one for `survey_due()`.
-3. `Restorer::restore` (repair.cpp:32) charges what came, not an extent. Then measure the survey on a Pi at 10,000, 100,000 and 1,000,000 claimed.
+3. The restore's charge is written (`a8210843`); it goes in the same compile. The push's second fault (an object the nearest holder never delivers) has its test (`9cc1412f`) and mend after it: see the test red first. Then measure the survey on a Pi at 10,000, 100,000 and 1,000,000 claimed.
 4. `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` seen red once with the claims left off the copy.
 5. (d) one owed lane for each peer; then (e) the collection rule. Both below.
 
