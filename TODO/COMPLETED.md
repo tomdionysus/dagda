@@ -4,6 +4,14 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 28 December: repair of what nothing names, closed (`d68ae862`)
+
+The whole suite, once, on the item's final commit: build-host-3, arm64, release, one core, pin `f84d4f5f`, read 19:23Z. **2367 listed, 2357 ran, 2309 passed, 48 failed, 0 skipped;** 10 are disabled in the source and did not run. The coordinator accepted it and the item is closed.
+
+- 45 due red, until their code is written: `LedgerShadowClaims` 17, `NodeDeclaredSpaces` 10, `StoreMemoryWait` 8, `StoreMendedCopy` 3, `StoreLateWork` 2, `StoreUnkept` 2, `NodeSpaceFacts` 1, `StoreLocalStore.APutRefusedForRoom...` (test 19) 1, `StoreRepair.AClaimMadeWhileASurplusCopy...` (test 18) 1.
+- 3 not due, the tests' own faults, mended after it in test files only: `NodeHeads.ACommitIsPublishedOnlyOnceItsObjectsAreClaimed` and `.ACommitNamingTheOnlyCopyMarkedForDeletionIsRefused` (`b1c8adc0`), `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (`336c99a7`).
+- The red maintenance case and the survey's cost: below, and in `2026-12-11-repair-unnamed.md`.
+
 ## 28 December: repair of what nothing names, slices two and three (`65da5a06`)
 
 build-host-3, arm64, release, pin `f84d4f5f`, on `feature/space-references`, pushed. Read 18:18Z: **307 ran, 296 passed, 11 failed, all due** (`StoreRepair` 128, `NodeDeclaredSpaces` 62, `NodeMaintenance` 50, `NodeSeams` 23, `StepsBed` 20, the rest 24).
