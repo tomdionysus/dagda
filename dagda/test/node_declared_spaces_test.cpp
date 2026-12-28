@@ -381,7 +381,7 @@ TEST(NodeDeclaredSpaces, AMissingTreeNodeOfAnUndeclaredHeadHidesOnlyWhatIsUnderI
   const auto view = opened->current();
   ASSERT_TRUE(view);
   const auto root = *opened->fields(*view).root;
-  std::vector<std::pair<store::ObjectId, Bytes>> gone;
+  std::vector<std::pair<store::ObjectId, store::Bytes>> gone;
   for (const auto& id : tree_nodes(a, space)) {
     if (id == root) continue;
     auto bytes = a.control().get(id);
