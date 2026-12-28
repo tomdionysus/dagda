@@ -282,6 +282,27 @@ TEST(StorePutClaim, ADeferredPutsBarrierMakesItsClaimDurable) {
   for (auto* node : {&a, &b}) EXPECT_TRUE(node->claims().claims_synced()) << node->name();
 }
 
+// Every fixture node checks what its store sends against the type's own wire rules, so a path that sends
+// a type in a class it refuses fails whichever case reaches it. This case sees that the check bites.
+TEST(StoreFrameClasses, ACallInAClassItsTypeRefusesIsSeen) {
+  Cluster cluster;
+  auto& a = cluster.add("a", copies(2));
+  auto& b = cluster.add("b", copies(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto peers = a.context().nodes().active();
+  const auto peer = std::find_if(peers.begin(), peers.end(), [&](const auto& record) { return record.id == b.id(); });
+  ASSERT_NE(peer, peers.end());
+  auto& routes = a.checked_context().routes();
+  const auto ask = [&](dannan::sched::FrameType frame) {
+    return routes.call_and_wait(*peer, message::have_valid_objects, message::encode_ids({object_id(pattern(64, 1))}), frame, 5s);
+  };
+  EXPECT_TRUE(ask(dannan::sched::FrameType::speculative).reply);
+  EXPECT_TRUE(routes.take_refused().empty());
+  EXPECT_FALSE(ask(dannan::sched::FrameType::control).reply);
+  EXPECT_EQ(routes.take_refused().size(), 1u);
+}
+
 // A ticket is covered only when the claim made with it is durable too.
 TEST(StorePutClaim, ATicketIsNotCoveredWhileAClaimIsUnsynced) {
   Cluster cluster;
@@ -303,7 +324,7 @@ TEST(StorePutClaim, ATicketIsNotCoveredWhileAClaimIsUnsynced) {
   ASSERT_NE(peer, peers.end());
   const auto covered = [&]() -> std::optional<bool> {
     const auto outcome = a.context().routes().call_and_wait(*peer, message::durability_covered, message::encode_ticket(*wrote.on(b.id())->durability),
-                                                            dannan::sched::FrameType::control, 5s);
+                                                            dannan::sched::FrameType::loader, 5s);
     if (!outcome.reply || outcome.reply->type != message::bool_reply) return std::nullopt;
     return message::decode_bool(outcome.reply->payload);
   };

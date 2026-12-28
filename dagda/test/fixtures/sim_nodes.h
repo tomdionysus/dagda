@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "dagda/node.h"
+#include "dagda/test/fixtures/checked_context.h"
 #include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dagda/test/fixtures/root.h"
@@ -538,7 +539,10 @@ class SimStore {
       if (stores.size() <= i) stores.resize(i + 1);
       if (options.runs_store && !options.runs_store(i)) return;
       if (options.keeps_backend) std::filesystem::create_directories(paths.at(i) / "data");
-      stores[i] = std::make_unique<dagda::Node>(node.context(), ports.crypto.suite, known_answer_key(), node_options(i), dagda::Node::OpenLater{});
+      stores[i].reset();
+      if (contexts.size() <= i) contexts.resize(i + 1);
+      contexts[i] = std::make_unique<CheckedContext>(node.context());
+      stores[i] = std::make_unique<dagda::Node>(*contexts[i], ports.crypto.suite, known_answer_key(), node_options(i), dagda::Node::OpenLater{});
     }
 
     void open(size_t i, bool lost) {
@@ -566,6 +570,7 @@ class SimStore {
       (void)run_paced(nodes.network().world(), [&] { return stopped.load(); }, std::chrono::minutes(10));
       stopper.join();
       stores[i].reset();
+      contexts[i].reset();
     }
 
     dannan::test::sim::SimNodes& nodes;
@@ -581,6 +586,8 @@ class SimStore {
     // The tests' root: the crypto ports, the wall clock and the files every store is given;
     // before the stores, so it outlives them.
     TestPorts ports;
+    // What each store was given, which outlives it.
+    std::vector<std::unique_ptr<CheckedContext>> contexts;
     std::vector<std::unique_ptr<dagda::Node>> stores;
   };
 

@@ -51,6 +51,7 @@
 #include "dagda/store/repair.h"
 #include "dagda/store/storage_pool.h"
 #include "dagda/store/storage_server.h"
+#include "dagda/test/fixtures/checked_context.h"
 #include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dagda/test/fixtures/root.h"
@@ -268,6 +269,8 @@ class ClusterNode {
 
   dannan::Node& node() { return *_node; }
   dannan::Context& context() { return _node->context(); }
+  // What the Dagda node was given: context(), its calls checked against their types' wire rules.
+  CheckedContext& checked_context() { return *_checked; }
   dagda::Node& dagda_node() { return *_dagda; }
   dagda::Context& api() { return _dagda->context(); }
   dannan::identity::NodeId id() const { return _id; }
@@ -342,6 +345,7 @@ class ClusterNode {
   // The node's clock as its Dannan node sees it; outlives the node.
   std::unique_ptr<CoarseTime> _coarse;
   std::unique_ptr<dannan::Node> _node;
+  std::unique_ptr<CheckedContext> _checked;
   std::unique_ptr<dagda::Node> _dagda;
   mutable dannan::contract::Mutex _mutex;
   std::map<dannan::net::MessageType, size_t> _calls DANNAN_GUARDED_BY(_mutex);
@@ -649,12 +653,14 @@ inline void ClusterNode::open() {
   _node = std::make_unique<dannan::Node>(_cluster.io().context, ports, config);
   _id = _node->context().identity().id();
   if (!_options.dagda) return;
+  _checked = std::make_unique<CheckedContext>(_node->context());
   try {
     if (_options.open_later)
-      _dagda = std::make_unique<dagda::Node>(_node->context(), _cluster.crypto().suite, known_answer_key(), node_options(), dagda::Node::OpenLater{});
+      _dagda = std::make_unique<dagda::Node>(*_checked, _cluster.crypto().suite, known_answer_key(), node_options(), dagda::Node::OpenLater{});
     else
-      _dagda = std::make_unique<dagda::Node>(_node->context(), _cluster.crypto().suite, known_answer_key(), node_options());
+      _dagda = std::make_unique<dagda::Node>(*_checked, _cluster.crypto().suite, known_answer_key(), node_options());
   } catch (...) {
+    _checked.reset();
     _node->stop();
     _node.reset();
     throw;
@@ -669,6 +675,7 @@ inline dannan::identity::NodeId ClusterNode::founding_id() {
 inline void ClusterNode::stop() {
   if (!_node) return;
   _dagda.reset();
+  _checked.reset();
   _node->stop();
   _node.reset();
 }
