@@ -98,9 +98,9 @@ Dagda always runs the collector, over the owner's provider unioned with its own,
 what the register spaces open on the node name (see registers.md); no hosted system runs one.
 
 A copy lost later, with its disk, is another matter. The node itself fetches back an object it has
-claimed and lost. To other nodes, repair sends only the DATA that the owner's provider or an open
-register space names; on a node with no provider registered, nothing else is copied again. That is a
-fault, to be removed in a later release.
+claimed and lost. To other nodes, repair sends the DATA and CONTROL that the owner's provider or an
+open space names. On a node with no provider registered it sends everything held, except what was
+claimed there and has been released since (background-work.md, "What repair copies").
 
 A copy that one node brings to another has its claims there too. Placed by a write, prompt replication or repair, it
 is claimed after it lands, from the claims of the node that sent it, and that is owed until it is done. Fetched to be

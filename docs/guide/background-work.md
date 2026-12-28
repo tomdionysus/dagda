@@ -40,7 +40,7 @@ the build of the inventory, which takes its turn with the groups when it is not 
 collector's pass, and repair's survey of what the peers hold. While the budget owes, a stale
 inventory stays as it is, nothing is deleted by it, and no survey starts. The first of each never
 waits. An owner that runs the steps in its own loop is told when to ask again: `InventoryStep::retry_at`
-for the inventory, `AvailabilityService::due()` for the survey. A survey also waits twenty times what the last one took, one for this node's own gains too.
+for the inventory, `Repair::survey_due()` for the surveys, DATA's and CONTROL's. A survey also waits twenty times what the last one took, one for this node's own gains too.
 
 Head repair and the ledgers' verify run in every turn and are charged for what they use.
 
@@ -50,12 +50,17 @@ A node sends each object it holds to the nodes that should hold it and do not. W
 an owner says what is referenced:
 
 - With a `ReachabilityProvider` registered, what its inventory names, and nothing before the first inventory.
-- With none, all DATA the node holds, whether or not anything names it, except what was claimed here and has been
+- With none, everything the node holds, DATA and CONTROL, whether or not anything names it, except what was claimed here and has been
   released since. A disk replaced, or a node that joins a cluster smaller than its copy count, gets that DATA back with
   no read and no write by the host.
 
 A copy brings its claims with it, so it goes from its new node when they are released. A node's own copy beyond the
 copies the store keeps is dropped only of what the inventory names.
+
+CONTROL objects belong on every node. Of the nodes that hold one that a peer lacks, only the one whose id is nearest the
+object's sends it, so a new node is not sent the same object by all of them. Those with fewer copies than the store keeps
+go before DATA, the rest after it. A peer that refuses an object, or does not answer when asked what it lacks, is tried
+again after a second, doubling to five minutes, and at once when a member joins or leaves; the others are served meanwhile.
 
 Register the provider before the node starts to do its rounds, or as soon after as can be: until then the node counts
 everything, and may send what the owner has let go. The peers' owners sweep that again. With no provider the counts of
@@ -70,7 +75,7 @@ share that stays above 100 means a backlog: copies are missing, or the node is s
 Repair's own lines tell work from waiting:
 
 - `dagda.repair.owing` is why repair has more to do: out of credit, transfers in flight, a pass not
-  ended, claims left to walk, and so on; `nothing` when it is settled.
+  ended, claims left to walk, CONTROL objects left to send, and so on; `nothing` when it is settled.
 - `dagda.repair.pulls_listed` is what this node should hold and lacks. `dagda.repair.pulls_due` is
   how much of that there is something to do for now. Listed and not due means that no member
   present can supply it, or that a peer was asked and the object waits for its next try.
