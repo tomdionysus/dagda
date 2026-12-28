@@ -102,6 +102,11 @@ Repair's own lines tell work from waiting:
   incomplete, repair reads the register spaces and the declared ones for itself, so what they lack is
   still counted and fetched; the collector does not use that reading. `none`: nothing
   has been counted yet.
+- `dagda.store.claims_unplaced` counts the copies kept because nothing says which space their claim speaks
+  for, `.claims_unplaced_bytes` their size and `.claims_unplaced_oldest_ms` since when. **A known limit:**
+  collection does not free these. One whose author is later proved to be one space's own goes by the
+  ordinary release. One claimed under a node's id, as versions up to 0.5.0 did, or whose author is never
+  proved, stays until a delete names it. It costs room, never data.
 - `dagda.store.memory_never_fits` names each class of work whose share of the node's memory budget is
   smaller than one extent, with the extent and the room, for example
   `background extent_bytes=4194304 room_bytes=2097152`. Empty is right. The node runs and serves what

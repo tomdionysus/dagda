@@ -24,6 +24,7 @@
 #include "dagda/export.h"
 #include "dagda/ledger/delete_records.h"
 #include "dagda/ledger/node_horizon_builder.h"
+#include "dagda/ledger/unplaced_claims.h"
 #include "dagda/ledger/unreferenced_since.h"
 #include "dagda/store/local_store.h"
 #include "dagda/store/persistent_cache.h"
@@ -50,6 +51,8 @@ struct DAGDA_EXPORT CollectorBudgets {
   size_t control_budget = 32;
   // Per pass: records of deletes looked at, to end those a listing has made needless. One costs a read.
   size_t delete_records_budget = 1024;
+  /// Per pass: claimed objects looked at, to count those kept because their claim's space cannot be told.
+  size_t unplaced_budget = 1024;
 };
 
 struct DAGDA_EXPORT CollectorOptions : CollectorBudgets {
@@ -101,6 +104,8 @@ struct DAGDA_EXPORT CollectorServices {
   // What this node's deletes named: each pass ends the records its listing has made needless. None: no
   // record is kept.
   DeleteRecords* deletes = nullptr;
+  /// Counts the copies kept because their claim's space cannot be told. None: they are not counted.
+  UnplacedClaims* unplaced = nullptr;
 };
 
 // What the caller's pass knows of the node's activity.
@@ -262,8 +267,10 @@ class DAGDA_EXPORT Collector {
 
   // The release horizon, built and published when the sole accepted head moved.
   // A head the provider cannot answer is an incomplete build, not a throw. Then the
-  // records of deletes the published listing has made needless are ended.
-  static constexpr dannan::sched::Waits release_step_waits = contract::ReachabilityProvider::answer_waits | dannan::sched::Waits::state_device;
+  // records of deletes the published listing has made needless are ended, and the claims whose
+  // space it cannot tell are counted.
+  static constexpr dannan::sched::Waits release_step_waits =
+      contract::ReachabilityProvider::answer_waits | dannan::sched::Waits::state_device | UnplacedClaims::look_waits;
   ReleaseStep release_step();
 
   // The CONTROL gate and, open, its release, sweep and prune.
@@ -297,6 +304,8 @@ class DAGDA_EXPORT Collector {
   void log_data_gate(const contract::GateVerdict&);
   // Looks at the next records of deletes, by `listing`; with none, only counts them.
   void end_delete_records(const contract::ObjectLedger::ReleaseHandle& listing);
+  // Counts on through the claims whose space `listing` cannot tell.
+  void count_unplaced(const contract::ObjectLedger::ReleaseHandle& listing);
   // The pool's sweep and the prune, once a DATA gate is open: what `live` and `protected_ids`
   // name stays, and so does what a claim holds.
   void sweep_data(const contract::IdLookup& live, size_t live_size, const std::vector<ObjectId>& protected_ids, uint64_t now_ms, const PassDue& due,

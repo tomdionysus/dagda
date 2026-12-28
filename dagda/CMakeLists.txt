@@ -68,6 +68,7 @@ add_library(dagda SHARED
   ledger/trie_diff.cpp
   ledger/trie_union.cpp
   ledger/union_reachability.cpp
+  ledger/unplaced_claims.cpp
   ledger/unreferenced_since.cpp
   migrate/compare.cpp
   migrate/copies.cpp

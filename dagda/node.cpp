@@ -596,6 +596,7 @@ void Node::open() {
   if (_node_local)
     _deletes = std::make_unique<ledger::DeleteRecords>(_options.state / "retention" / "ledger-deleted", _node_local, _context.logger("dagda.deletes"),
                                                        *_options.files);
+  _unplaced = std::make_unique<ledger::UnplacedClaims>(*_claims, *_data, *_control);
   const store::DeleteNotes deletes{_deletes.get(), &pass_wall()};
   _store = std::make_unique<store::DistributedStore>(
       _context,
@@ -1036,7 +1037,8 @@ void Node::ensure_collector_locked() {
   _collector = std::make_unique<ledger::Collector>(
       *_ledger, *_reachability, *_data, *_control, *_data_sightings, *_control_sightings, options,
       ledger::CollectorServices{_context.logger("dagda.gc"), _context.observations(), pass_time(), pass_wall(), _context.identity().id(),
-                                [this] { return inventory_wait(); }, [this](std::chrono::nanoseconds used) { inventory_built(used); }, _deletes.get()},
+                                [this] { return inventory_wait(); }, [this](std::chrono::nanoseconds used) { inventory_built(used); }, _deletes.get(),
+                                _unplaced.get()},
       _cache.get(), _options.maintenance.trace);
 }
 
@@ -1939,6 +1941,8 @@ void Node::stop_maintenance() {
 //   that may lack this node's claims, by id), .claims_elsewhere, .claims_elsewhere_bound;
 //   store.delete_records (deletes recorded until a listing covers them), .delete_records_past_grace,
 //   .delete_records_oldest_ms (Unix ms; both as the collector's last whole look found them);
+//   store.claims_unplaced (copies kept because their claim's space cannot be told), .claims_unplaced_bytes,
+//   .claims_unplaced_oldest_ms (Unix ms), as the collector's last whole look found them;
 //   prompt.queued, prompt.copies, prompt.failures, prompt.skipped_no_room,
 //   prompt.dropped;
 //   and with admission: admission.credit_used, admission.device_pressured,
@@ -2150,6 +2154,10 @@ void Node::publish_status() {
   put("store.delete_records", u64(_deletes ? _deletes->size() : 0));
   put("store.delete_records_past_grace", u64(deletes.past_grace));
   put("store.delete_records_oldest_ms", u64(deletes.oldest_unix_ms));
+  const auto unplaced = _unplaced ? _unplaced->figures() : ledger::UnplacedClaims::Figures{};
+  put("store.claims_unplaced", u64(unplaced.objects));
+  put("store.claims_unplaced_bytes", u64(unplaced.bytes));
+  put("store.claims_unplaced_oldest_ms", u64(unplaced.oldest_unix_ms));
 
   const auto repair = _store->repair_diagnostics();
   put("repair.passes", u64(repair.passes_completed));

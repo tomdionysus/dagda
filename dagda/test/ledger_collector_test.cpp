@@ -108,6 +108,8 @@ struct GcBed {
   std::vector<ObjectId> told_removed;
   // What deletes here named.
   std::unique_ptr<DeleteRecords> deletes;
+  // The copies whose claim's space cannot be told; `unplaced_budget` claims a pass.
+  std::unique_ptr<UnplacedClaims> unplaced;
   // Told as a CONTROL object is about to go, past every check.
   std::function<void(const ObjectId&)> before_removal;
   // Whether a CONTROL object may go sooner, and what the members answer; each question asked.
@@ -119,7 +121,7 @@ struct GcBed {
   std::vector<std::chrono::nanoseconds> spent;
   std::unique_ptr<Collector> collector;
 
-  explicit GcBed(bool by_claims = false) {
+  explicit GcBed(bool by_claims = false, size_t unplaced_budget = 1024) {
     std::filesystem::create_directories(disk);
     pool = bed.pool(state, {{disk, 64 * mib}});
     EXPECT_TRUE(test::wait_until([&] { return pool->online_backends() == 1; }));
@@ -131,8 +133,10 @@ struct GcBed {
         std::make_unique<UnreferencedSince>(state / "retention" / "unreferenced-control.bin", bed.node_local, test::quiet_logger(), bed.ports.files());
     owed = std::make_unique<OwedCopies>(state / "owed-copies.bin", bed.node_local, test::quiet_logger(), bed.ports.files());
     deletes = std::make_unique<DeleteRecords>(state / "retention" / "ledger-deleted", bed.node_local, test::quiet_logger(), bed.ports.files());
+    unplaced = std::make_unique<UnplacedClaims>(*retention, *pool, *control_store);
     holds = std::make_unique<Holds>(pool->claim_locks());
     CollectorOptions options;
+    options.unplaced_budget = unplaced_budget;
     options.garbage_grace = 1h;
     options.retry_window = 1s;
     options.held_here = [this](const ObjectId& id) {
@@ -165,7 +169,8 @@ struct GcBed {
                           {},
                           [this] { return share_wait; },
                           [this](std::chrono::nanoseconds used) { spent.push_back(used); },
-                          deletes.get()},
+                          deletes.get(),
+                          unplaced.get()},
         nullptr, [this](std::string_view kind, std::string_view detail) { traces.push_back(std::string(kind) + " " + std::string(detail)); });
   }
 
@@ -1205,6 +1210,63 @@ TEST(LedgerCollector, APassEndsTheDeleteRecordsItsListingCoversAndCountsTheRest)
   (void)gc.pass();
   EXPECT_EQ(gc.deletes->figures().objects, 1u);
   EXPECT_EQ(gc.deletes->figures().past_grace, 1u);
+}
+
+contract::SpaceId space_of(uint8_t n) {
+  contract::SpaceId out{};
+  out.bytes[0] = n;
+  return out;
+}
+
+// A copy no listing can release, since nothing says which space its claim speaks for, is counted with its bytes and
+// since when; every copy with another reason to stay is not.
+TEST(LedgerCollector, ACopyKeptBecauseItsClaimsSpaceCannotBeToldIsCounted) {
+  GcBed gc;
+  const auto own = NodeId::random();
+  const auto listed_unproved = NodeId::random();
+  const auto shared = NodeId::random();
+  const auto unlisted = NodeId::random();
+  const auto claim = [&](uint8_t salt, const NodeId& author) {
+    const auto id = gc.put_old(salt);
+    gc.retention->retain(data, id, {author, 5});
+    return id;
+  };
+  (void)claim(1, listed_unproved);
+  (void)claim(2, shared);
+  (void)claim(3, unlisted);
+  (void)claim(4, own);
+  const auto named = claim(5, unlisted);
+  const auto fresh = pattern(32 * 1024, 6);
+  ASSERT_TRUE(gc.pool->put(store::object_id(fresh), fresh));
+  gc.retention->retain(data, store::object_id(fresh), {unlisted, 5});
+  gc.retention->retain(data, store::object_id(pattern(64, 7)), {unlisted, 5});
+
+  auto listed = complete_release({{own, 4}}, {named});
+  listed.spaces[space_of(1)] = contract::SpaceCoverage{{{own, 4}, {listed_unproved, 9}, {shared, 9}}, {own, shared}, true};
+  listed.spaces[space_of(2)] = contract::SpaceCoverage{{{shared, 9}}, {shared}, true};
+  gc.provider.answer.complete = true;
+  gc.provider.head = head_of(1);
+  gc.provider.heads[head_of(1)] = listed;
+  (void)gc.pass();
+  const auto figures = gc.unplaced->figures();
+  EXPECT_EQ(figures.objects, 3u) << "listed but not proved, two spaces' own, and listed by none";
+  EXPECT_EQ(figures.bytes, 3u * 32 * 1024);
+  const auto now = gc.bed.wall.unix_ms();
+  EXPECT_LE(figures.oldest_unix_ms, now - 47 * 3'600'000u);
+  EXPECT_GE(figures.oldest_unix_ms, now - 49 * 3'600'000u);
+}
+
+// A pass looks at a bounded number of claims: the figures are those of a whole walk, never of part of one.
+TEST(LedgerCollector, TheCountOfUnplacedClaimsIsPublishedOnlyByAWholeWalk) {
+  GcBed gc(false, 2);
+  for (const uint8_t salt : {uint8_t{1}, uint8_t{2}, uint8_t{3}}) gc.retention->retain(data, gc.put_old(salt), {NodeId::random(), 5});
+  gc.provider.answer.complete = true;
+  gc.provider.head = head_of(1);
+  gc.provider.heads[head_of(1)] = complete_release({});
+  (void)gc.pass();
+  EXPECT_EQ(gc.unplaced->figures(), UnplacedClaims::Figures{}) << "the walk has not ended";
+  for (int passes = 0; passes < 4 && gc.unplaced->figures().objects == 0; ++passes) (void)gc.pass();
+  EXPECT_EQ(gc.unplaced->figures().objects, 3u);
 }
 
 TEST(LedgerCollector, APassOnTheClaimsAloneEndsNoDeleteRecordAndCountsThem) {

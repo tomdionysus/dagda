@@ -152,6 +152,16 @@ own listing of what its heads name covers them:
 
 The last two are as the collector's last look through all of them found them.
 
+A claim an earlier version made names no space, only its author. Where the author is not known to be exactly one
+space's own, nothing says whose claim it is, and the copy is kept:
+
+- `dagda.store.claims_unplaced`: the copies here, untouched for longer than the collection grace, kept for that reason.
+- `dagda.store.claims_unplaced_bytes`: their size.
+- `dagda.store.claims_unplaced_oldest_ms`: when the one longest untouched was last written, in Unix milliseconds; 0 with
+  none.
+
+All three are as the collector's last look through all the claims found them.
+
 A store that has no such record yet, as every store has at its first open on 0.9.0, marks every member once, since
 nothing says which claims an earlier version lost.
 

@@ -212,6 +212,7 @@ ReleaseStep Collector::release_step() {
     out.release = _ledger.release();
   }
   end_delete_records(out.release);
+  count_unplaced(out.release);
   return out;
 }
 
@@ -224,6 +225,16 @@ void Collector::end_delete_records(const contract::ObjectLedger::ReleaseHandle& 
   } catch (const std::exception& error) {
     // One kept too long costs its room alone: the pass goes on.
     _services.logger.warn("the records of deletes cannot be looked through: " + std::string(error.what()));
+  }
+}
+
+void Collector::count_unplaced(const contract::ObjectLedger::ReleaseHandle& listing) {
+  if (!_services.unplaced) return;
+  try {
+    _services.unplaced->look(listing, _options.unplaced_budget, _services.wall.unix_ms(), _options.garbage_grace);
+  } catch (const std::exception& error) {
+    // A figure alone: the pass goes on.
+    _services.logger.warn("the claims whose space cannot be told are not counted: " + std::string(error.what()));
   }
 }
 

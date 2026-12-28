@@ -50,6 +50,7 @@
 #include "dagda/ledger/retention.h"
 #include "dagda/ledger/retention_ledger.h"
 #include "dagda/ledger/union_reachability.h"
+#include "dagda/ledger/unplaced_claims.h"
 #include "dagda/ledger/unreferenced_since.h"
 #include "dagda/maintenance_gates.h"
 #include "dagda/store/availability.h"
@@ -926,6 +927,8 @@ class DAGDA_EXPORT Node {
   std::unique_ptr<ledger::ClaimDebts> _claim_debts;
   // What deletes here named, for the store, the server and the collector; it outlives them.
   std::unique_ptr<ledger::DeleteRecords> _deletes;
+  // Counts the copies kept because their claim's space cannot be told; it outlives the collector.
+  std::unique_ptr<ledger::UnplacedClaims> _unplaced;
   // Whether the inventory an instant delete reads is still the owner's state (store/remove.h).
   // With an owner registered it asks the union, which only a pass's lock may: a pass running
   // refuses the delete rather than wait on it. With none, the register spaces are asked

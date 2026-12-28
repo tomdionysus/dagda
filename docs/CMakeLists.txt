@@ -30,6 +30,7 @@ set(DAGDA_DOC_HEADERS
   lease/lease_space.h
   ledger/claim_debts.h
   ledger/delete_records.h
+  ledger/unplaced_claims.h
   ledger/owed_copies.h
   ledger/retention.h
   node.h
