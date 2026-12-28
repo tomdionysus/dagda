@@ -8,7 +8,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 **0.9.0 goes ahead (28 December, 00:06Z; the maintainer through the coordinator: "Finish their releases").** Its scope is as planned: the collection rule's rethink, the CONTROL refill, the missing DATA folder, the copy count as a tool; without the forge's upgrade steps. **The hold on new work ends when the two runs in hand (build-host-2, build-host-3) are read.** First then: read the CONTROL gap's design again against the away member's pass, before any code. The live forge is deleted from all nodes; everything done only for it is void. Pushes go to GitHub only, fast-forward only; the rewrite of a host's name in pushed history stays held until the maintainer's word. The six branches held off GitHub are in `build/held-six-2026-12-27.bundle` (sha256 `bfab4311...`), pushed nowhere. **Ilmarinen plans its completion against 0.9.0 and 0.10.0** and was answered from this plan (28 December); its draft section on Dagda comes here for a check before it goes to the maintainer.
 
-**Order once the two runs in hand are read:** (a) the rewrite of a live host's name in pushed history (the maintainer through the coordinator, 28 December: "Let Dagda rewrite now"): bundle and verify, rewrite in a fresh mirror, scan to zero, build and the named tests once on a claimed Pi, the tag map to the coordinator, then force-with-lease for each ref to GitHub only, **after the maintainer's own yes in this console**; the six held branches stay off GitHub; (b) the two test mends and `runcount.sh`; (c) the CONTROL refill, its design read again first, with repair of what nothing names and the small-cluster case, red first; (d) one lane for each peer in the owed pass; (e) the collection rule's remaining red tests, then its code.
+**Order once the two runs in hand are read:** (a) the rewrite of a live host's name in pushed history (the maintainer through the coordinator, 28 December: "Let Dagda rewrite now"): bundle and verify, rewrite in a fresh mirror, scan to zero, build and the named tests once on a claimed Pi, the tag map to the coordinator, then force-with-lease for each ref to GitHub only, **after the maintainer's own yes in this console**; the six held branches stay off GitHub; (b) the two test mends and `runcount.sh`; (c) the CONTROL refill, its design read again first, with repair of what nothing names and the small-cluster case, red first; (d) one lane for each peer in the owed pass; (e) the collection rule's remaining red tests, then its code. **Late, before the 0.9.0 gate can pass:** the joint upgrade run with Dannan (Decisions, 28 December), once founding over old stores is built.
 
 **Decided (the coordinator, 28 December): two durability holes not yet on `feature/space-references`, both in 0.9.0.** (1) Repair of what nothing names (`feature/repair-unnamed`, fix not written). With it, by reading `settle_owed` and the write path (distributed_store.cpp:2536, 1647): a set short only because the cluster is small is paid once every known member is heard, so a node that joins later is owed nothing, and an object nothing names stays short for good; no test yet. (2) One lane for each peer in the owed pass (`feature/owed-lanes`, tests not run). (1) goes with the CONTROL refill, the small-cluster case included, red tests first; (2) straight after. Asked of Ilmarinen: a red case that writes on one node alone, joins two empty nodes, stops the writer and reads everything.
 
@@ -1966,6 +1966,24 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+### 0.9.0's gate holds a joint upgrade run with Dannan (the coordinator, 2026-12-28)
+
+**The item:** a cluster on the released lines takes a long mixed workload (puts, removes, a node lost and rejoined); every node
+stops; Dannan 0.16.0 and Dagda 0.9.0 start on the old state; one operator founding act runs. Checked by what is read back: every
+object equals the one last written, every removed name stays removed. Late: it waits for Dannan's founding over old stores and step 11.
+Reason: parts proved one at a time do not prove the move of a real cluster's state.
+
+**Proposed to Dannan (28 December), not yet agreed:**
+
+- *Old side:* by CHANGELOG.md no released Dagda is built on Dannan 0.15; 0.7.x and 0.8.x are on 0.14. So two runs: Dagda 0.7.0
+  and 0.8.6, each as released, with its own Dannan. The custody upgrade (`dannan-custody upgrade`) is then an operator step before the founding act.
+- *Workload:* a fixed seed; objects small and large, DATA and CONTROL; registers and head spaces; removes, and names written again after a
+  remove. A record kept outside the cluster holds each name's last acknowledged write. A write whose answer was lost may read back as
+  either value, and is counted apart.
+- *The lost node:* one rejoins before the stop; in a second case one is still behind at the stop, and each of a current and a stale node is the founder in turn.
+- *Check:* from every node, at once and again after collection has run past its grace; `copies()` at the count wanted; no missing CONTROL.
+- *Going back* belongs to the collection rethink's test 1, not to this run.
 
 - **28 December, the coordinator:** repair of what nothing names (with the small-cluster case) and one owed lane for each peer are in 0.9.0. Reason: a write accepted on one node must be certain to be copied later, with no read and no host's help.
 - **28 December, the maintainer through the coordinator:** "Finish their releases": 0.9.0 is finished as planned, without the forge's upgrade steps. Reason: the forge is gone; Dagda's other hosted systems still need the release.
