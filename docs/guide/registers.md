@@ -119,8 +119,9 @@ such claims. The member's return, or its retirement, frees them.
 
 A copy this node places on another member, by a write, prompt replication or repair, carries this node's claims on the
 object: the member is marked before the copy goes, and the claims are made there once it has landed. So a member that
-joins later, and was owed nothing, does not keep a copy that no claim lets go of. If the claims cannot be made then,
-or more copies than `StoreOptions::placed_claims` wait for theirs, the member is walked.
+joins later, and was owed nothing, does not keep a copy that no claim lets go of. A member that does
+not answer holds back no other: each has its own lane. If the claims cannot be made then, or more copies than
+`StoreOptions::placed_claims` wait for theirs, the member is walked.
 
 A copy this node fetches to keep, by repair, `ensure_local` or a read, takes the claims of the member that served it:
 they are asked for and recorded here before the copy is stored, so no crash leaves the copy without them. A copy kept
