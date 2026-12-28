@@ -211,7 +211,20 @@ ReleaseStep Collector::release_step() {
     (void)_ledger.publish(std::move(built));
     out.release = _ledger.release();
   }
+  end_delete_records(out.release);
   return out;
+}
+
+void Collector::end_delete_records(const contract::ObjectLedger::ReleaseHandle& listing) {
+  if (!_services.deletes) return;
+  try {
+    const auto ended = _services.deletes->end(listing, _options.delete_records_budget, _services.wall.unix_ms(), _options.garbage_grace);
+    _services.observations.add("retention.delete_records_ended", ended);
+    if (ended) trace("delete-records", std::to_string(ended));
+  } catch (const std::exception& error) {
+    // One kept too long costs its room alone: the pass goes on.
+    _services.logger.warn("the records of deletes cannot be looked through: " + std::string(error.what()));
+  }
 }
 
 ControlStep Collector::control_step(const PassDue& due, const InventoryStep& inventory, const ReleaseStep& release) {
@@ -336,6 +349,8 @@ PassReport Collector::claims_pass(const PassDue& due, const std::function<bool()
   trace_gate("gate.claims", step.gate);
   log_data_gate(step.gate);
   step.orphan_grace = std::max(_options.garbage_grace, _options.retry_window);
+  // No state is listed, so none ends; those past the grace are counted all the same.
+  end_delete_records(nullptr);
   if (step.gate.permitted) sweep_data({}, 0, {}, _services.wall.unix_ms(), due, superseded, step);
   PassReport report;
   report.data = std::move(step.gate);

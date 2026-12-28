@@ -709,6 +709,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
     /// The members that may lack claims this node has made, walked on the owed copies' thread.
     /// None: a claim a peer missed is not made again.
     ledger::ClaimDebts* claim_debts = nullptr;
+    /// Where this node's half of an instant delete is recorded. None: no record is kept.
+    DeleteNotes deletes{};
   };
 
   /// How many copies of an object the nodes present hold (the copy count, Ilmarinen's ask; the
@@ -1425,6 +1427,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   const InventoryCurrency* const _currency;
   ledger::OwedCopies* const _owed;
   ledger::ClaimDebts* const _claim_debts;
+  const DeleteNotes _deletes;
   const DistributedStoreOptions _options;
   const dannan::contract::TimeSource& _time;
   const dannan::identity::NodeId _self;

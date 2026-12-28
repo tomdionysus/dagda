@@ -29,6 +29,7 @@ set(DAGDA_DOC_HEADERS
   lease/lease.h
   lease/lease_space.h
   ledger/claim_debts.h
+  ledger/delete_records.h
   ledger/owed_copies.h
   ledger/retention.h
   node.h
@@ -43,6 +44,7 @@ set(DAGDA_DOC_HEADERS
   store/peer_call.h
   store/remove.h
   store/repair.h
+  store/repeated_claim.h
   store/storage_pool.h
   store/unreferenced.h
   test/fixtures/sim_nodes.h

@@ -22,6 +22,7 @@
 #include "dagda/contract/object_ledger.h"
 #include "dagda/contract/reachability.h"
 #include "dagda/export.h"
+#include "dagda/ledger/delete_records.h"
 #include "dagda/ledger/node_horizon_builder.h"
 #include "dagda/ledger/unreferenced_since.h"
 #include "dagda/store/local_store.h"
@@ -47,6 +48,8 @@ struct DAGDA_EXPORT CollectorBudgets {
   size_t prune_budget = 64;
   size_t data_budget = 64;
   size_t control_budget = 32;
+  // Per pass: records of deletes looked at, to end those a listing has made needless. One costs a read.
+  size_t delete_records_budget = 1024;
 };
 
 struct DAGDA_EXPORT CollectorOptions : CollectorBudgets {
@@ -95,6 +98,9 @@ struct DAGDA_EXPORT CollectorServices {
   // told what a build took. None: not limited.
   std::function<std::chrono::nanoseconds()> share_wait{};
   std::function<void(std::chrono::nanoseconds)> share_spend{};
+  // What this node's deletes named: each pass ends the records its listing has made needless. None: no
+  // record is kept.
+  DeleteRecords* deletes = nullptr;
 };
 
 // What the caller's pass knows of the node's activity.
@@ -255,8 +261,9 @@ class DAGDA_EXPORT Collector {
   TombstoneStep tombstone_step(const PassDue& due, const InventoryStep& inventory);
 
   // The release horizon, built and published when the sole accepted head moved.
-  // A head the provider cannot answer is an incomplete build, not a throw.
-  static constexpr dannan::sched::Waits release_step_waits = contract::ReachabilityProvider::answer_waits;
+  // A head the provider cannot answer is an incomplete build, not a throw. Then the
+  // records of deletes the published listing has made needless are ended.
+  static constexpr dannan::sched::Waits release_step_waits = contract::ReachabilityProvider::answer_waits | dannan::sched::Waits::state_device;
   ReleaseStep release_step();
 
   // The CONTROL gate and, open, its release, sweep and prune.
@@ -288,6 +295,8 @@ class DAGDA_EXPORT Collector {
   void save_sightings(UnreferencedSince&, dannan::contract::TimePoint& saved, bool complete);
   void collect_tombstones(const InventoryStep&);
   void log_data_gate(const contract::GateVerdict&);
+  // Looks at the next records of deletes, by `listing`; with none, only counts them.
+  void end_delete_records(const contract::ObjectLedger::ReleaseHandle& listing);
   // The pool's sweep and the prune, once a DATA gate is open: what `live` and `protected_ids`
   // name stays, and so does what a claim holds.
   void sweep_data(const contract::IdLookup& live, size_t live_size, const std::vector<ObjectId>& protected_ids, uint64_t now_ms, const PassDue& due,

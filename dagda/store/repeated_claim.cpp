@@ -10,6 +10,8 @@
 #include <exception>
 #include <utility>
 
+#include "dagda/ledger/delete_records.h"
+
 namespace dagda::store {
 namespace {
 
@@ -37,10 +39,15 @@ std::optional<SpaceId> owner_of(const ReleaseHorizon* listing, const contract::N
 
 }  // namespace
 
-RepeatedClaimCheck::RepeatedClaimCheck(const contract::ObjectLedger& ledger, contract::ObjectLedger::ReleaseHandle before, const ReadSpaceHeads& heads,
-                                       const std::optional<SpaceId>& named, const RetentionDot& dot)
-    : _ledger(ledger), _dot(dot), _named(named.has_value()), _before(std::move(before)), _space(named ? named : owner_of(_before.get(), dot.origin)) {
-  if (!_space || !heads) return;
+RepeatedClaimCheck::RepeatedClaimCheck(const contract::ObjectLedger* ledger, const ledger::DeleteRecords* deletes, contract::ObjectLedger::ReleaseHandle before,
+                                       const ReadSpaceHeads& heads, const std::optional<SpaceId>& named, const RetentionDot& dot)
+    : _ledger(ledger),
+      _deletes(deletes),
+      _dot(dot),
+      _named(named.has_value()),
+      _before(std::move(before)),
+      _space(named ? named : owner_of(_before.get(), dot.origin)) {
+  if (!_ledger || !_space || !heads) return;
   try {
     _heads = heads(*_space);
   } catch (const std::exception&) {
@@ -49,10 +56,17 @@ RepeatedClaimCheck::RepeatedClaimCheck(const contract::ObjectLedger& ledger, con
 }
 
 ClaimJudgement RepeatedClaimCheck::judge(contract::RetentionClass object_class, const contract::ObjectId& id) const {
+  if (_deletes && object_class == contract::RetentionClass::data) {
+    try {
+      if (_deletes->covers(id, _dot)) return ClaimJudgement::over;
+    } catch (const std::exception&) {
+      return ClaimJudgement::unchecked;
+    }
+  }
   if (_unread) return ClaimJudgement::unchecked;
   // No space to ask, or one no listing ever covers: a claim held too long costs room, one lost costs the object.
   if (!_heads || !_heads->listed) return ClaimJudgement::write;
-  const auto listing = _ledger.release();
+  const auto listing = _ledger->release();
   // Another space may have come to give the author as its own since.
   if (!_named && listing != _before && owner_of(listing.get(), _dot.origin) != _space) return ClaimJudgement::write;
   const contract::SpaceCoverage* coverage = nullptr;
@@ -67,7 +81,7 @@ ClaimJudgement RepeatedClaimCheck::judge(contract::RetentionClass object_class, 
   }
   if (!listed) return ClaimJudgement::unchecked;
   if (listing->referenced(object_class, id)) return ClaimJudgement::write;
-  const auto inventory = _ledger.inventory();
+  const auto inventory = _ledger->inventory();
   if (inventory && inventory->referenced(object_class, id)) return ClaimJudgement::write;
   return ClaimJudgement::over;
 }

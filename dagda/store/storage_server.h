@@ -159,6 +159,9 @@ class DAGDA_EXPORT StorageServer {
     // How far a space's heads here have come, for a claim made again (repeat_claims,
     // repeat_object). None, or no ledger: every such claim is made.
     ReadSpaceHeads space_heads{};
+    // Where a delete served here is recorded, and what a claim made again is asked of first. None: no
+    // record is kept.
+    DeleteNotes deletes{};
   };
 
   StorageServer(dannan::Context& context, Stores stores, StorageServerOptions options = {}, StorageServerAdmission admission = {});
@@ -211,6 +214,7 @@ class DAGDA_EXPORT StorageServer {
   const InventoryCurrency* const _currency;
   const std::optional<UnkeptReplica> _unkept;
   const ReadSpaceHeads _space_heads;
+  const DeleteNotes _deletes;
   OfferBook* const _offers;
   const StorageServerOptions _options;
   const StorageServerAdmission _admission;

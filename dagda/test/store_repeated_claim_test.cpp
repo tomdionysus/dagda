@@ -12,9 +12,13 @@
 #include <utility>
 #include <vector>
 
+#include "dagda/ledger/delete_records.h"
 #include "dagda/store/repeated_claim.h"
+#include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
+#include "dannan/test/fixtures/temp_dir.h"
 
-// What a member does with a claim made again, by its heads and its last listing alone (the late claimer,
+// What a member does with a claim made again, by the deletes it recorded, its heads and its last listing alone (the late claimer,
 // TODO/ACTIVE.md): made while it may be needed, not made once its commit is past and nothing names the
 // object, and never called over on what this node could not read.
 namespace dagda::store {
@@ -79,7 +83,7 @@ ReadSpaceHeads at(uint64_t sequence, bool listed = true) {
 
 struct StoreRepeatedClaim : ::testing::Test {
   ClaimJudgement judged(const ReadSpaceHeads& heads, const std::optional<SpaceId>& named = space, RetentionClass object_class = RetentionClass::data) {
-    return RepeatedClaimCheck(ledger, ledger.release(), heads, named, fifth).judge(object_class, object);
+    return RepeatedClaimCheck(&ledger, nullptr, ledger.release(), heads, named, fifth).judge(object_class, object);
   }
   Published ledger;
 };
@@ -120,7 +124,7 @@ TEST_F(StoreRepeatedClaim, IsUncheckedWhileTheLastListingIsBehindTheHeads) {
 
 TEST_F(StoreRepeatedClaim, IsUncheckedWhenItsCommitCameAfterTheHeadsWereRead) {
   ledger.list({{space, SpaceCoverage{{{author, 4}}, {}, true}}});
-  const RepeatedClaimCheck check(ledger, ledger.release(), at(4), space, fifth);
+  const RepeatedClaimCheck check(&ledger, nullptr, ledger.release(), at(4), space, fifth);
   ledger.list({{space, SpaceCoverage{{{author, 5}}, {}, true}}});
   EXPECT_EQ(check.judge(RetentionClass::data, object), ClaimJudgement::unchecked);
 }
@@ -153,9 +157,33 @@ TEST_F(StoreRepeatedClaim, ThatNamesNoSpaceIsJudgedByTheOneItsAuthorBelongsTo) {
 TEST_F(StoreRepeatedClaim, ThatNamesNoSpaceIsMadeWhenAnotherComesToListItsAuthorMeanwhile) {
   const SpaceCoverage owned{{{author, 5}}, {author}, true};
   ledger.list({{space, owned}});
-  const RepeatedClaimCheck check(ledger, ledger.release(), at(5), std::nullopt, fifth);
+  const RepeatedClaimCheck check(&ledger, nullptr, ledger.release(), at(5), std::nullopt, fifth);
   ledger.list({{space, owned}, {other, owned}});
   EXPECT_EQ(check.judge(RetentionClass::data, object), ClaimJudgement::write);
+}
+
+// A delete is known here before anything is asked of a space: the sender may not have been able to tell it, its
+// heads may be unreadable, and nothing may be listed yet.
+TEST_F(StoreRepeatedClaim, ADeleteHereHadSeenIsOverWhateverTheHeadsSay) {
+  dannan::test::TempDir dir;
+  test::TestPorts ports;
+  ledger::DeleteRecords deletes(dir.path() / "deleted", test::key_of(0x4e), test::quiet_logger(), ports.files());
+  const std::vector ids{object};
+  deletes.note(ids, {{author, 5}}, nullptr, 100);
+  const ReadSpaceHeads unreadable = [](const SpaceId&) -> std::optional<SpaceHeads> { throw std::runtime_error("a head cannot be read"); };
+  const auto with = [&](const contract::ObjectLedger* published, const ReadSpaceHeads& heads, const RetentionDot& dot) {
+    return RepeatedClaimCheck(published, &deletes, published ? published->release() : nullptr, heads, space, dot);
+  };
+  EXPECT_EQ(with(&ledger, unreadable, fifth).judge(RetentionClass::data, object), ClaimJudgement::over);
+  EXPECT_EQ(with(&ledger, at(4), fifth).judge(RetentionClass::data, object), ClaimJudgement::over) << "its commit has not come here";
+  EXPECT_EQ(with(nullptr, {}, fifth).judge(RetentionClass::data, object), ClaimJudgement::over) << "no ledger to ask";
+
+  // What the delete had not seen, or did not name, is judged as if there were none.
+  EXPECT_EQ(with(&ledger, at(4), {author, 6}).judge(RetentionClass::data, object), ClaimJudgement::write);
+  EXPECT_EQ(with(&ledger, unreadable, {author, 6}).judge(RetentionClass::data, object), ClaimJudgement::unchecked);
+  EXPECT_EQ(with(nullptr, {}, {author, 6}).judge(RetentionClass::data, object), ClaimJudgement::write);
+  EXPECT_EQ(with(&ledger, at(4), fifth).judge(RetentionClass::data, numbered<contract::ObjectId>(5)), ClaimJudgement::write);
+  EXPECT_EQ(with(&ledger, at(4), fifth).judge(RetentionClass::control, object), ClaimJudgement::write) << "a delete names DATA";
 }
 
 }  // namespace

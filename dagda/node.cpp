@@ -593,10 +593,14 @@ void Node::open() {
   if (_node_local)
     _claim_debts =
         std::make_unique<ledger::ClaimDebts>(_options.state / "ledger" / "claim-debts.bin", _node_local, _context.logger("dagda.claim-debts"), *_options.files);
+  if (_node_local)
+    _deletes = std::make_unique<ledger::DeleteRecords>(_options.state / "retention" / "ledger-deleted", _node_local, _context.logger("dagda.deletes"),
+                                                       *_options.files);
+  const store::DeleteNotes deletes{_deletes.get(), &pass_wall()};
   _store =
       std::make_unique<store::DistributedStore>(_context,
                                                 store::DistributedStore::Stores{*_data, *_control, *_cache, *_claims, _credit.get(), _io.get(), _ledger.get(),
-                                                                                _activity.get(), _owed.get(), &_currency, _claim_debts.get()},
+                                                                                _activity.get(), _owed.get(), &_currency, _claim_debts.get(), deletes},
                                                 store_options);
   // Said and served: refusing to open would leave a node down that ran before its upgrade.
   if (const auto short_of = store::memory_never_fits(_context.budget().stats(), store_options.extent_size); !short_of.empty())
@@ -686,7 +690,7 @@ void Node::open() {
   _server = std::make_unique<store::StorageServer>(
       _context,
       store::StorageServer::Stores{*_data, *_control, *_claims, _cache.get(), _ledger.get(), _activity.get(), &_store->offers(), &_currency, unkept_replica(),
-                                   [this](const contract::SpaceId& space) { return space_heads(space); }},
+                                   [this](const contract::SpaceId& space) { return space_heads(space); }, deletes},
       server, store::StorageServerAdmission{_credit.get(), _io.get()});
   if (_options.front) {
     // The server outlives its routes: its destructor unbinds them, waiting
@@ -1032,7 +1036,7 @@ void Node::ensure_collector_locked() {
   _collector = std::make_unique<ledger::Collector>(
       *_ledger, *_reachability, *_data, *_control, *_data_sightings, *_control_sightings, options,
       ledger::CollectorServices{_context.logger("dagda.gc"), _context.observations(), pass_time(), pass_wall(), _context.identity().id(),
-                                [this] { return inventory_wait(); }, [this](std::chrono::nanoseconds used) { inventory_built(used); }},
+                                [this] { return inventory_wait(); }, [this](std::chrono::nanoseconds used) { inventory_built(used); }, _deletes.get()},
       _cache.get(), _options.maintenance.trace);
 }
 
@@ -1933,6 +1937,8 @@ void Node::stop_maintenance() {
 //   store.owed, store.owed_control; store.control_missing, .control_missing_basis (none, incomplete or
 //   complete: the inventory the count rests on); store.claims_behind, .claims_no_store, .claims_unknown (members
 //   that may lack this node's claims, by id), .claims_elsewhere, .claims_elsewhere_bound;
+//   store.delete_records (deletes recorded until a listing covers them), .delete_records_past_grace,
+//   .delete_records_oldest_ms (Unix ms; both as the collector's last whole look found them);
 //   prompt.queued, prompt.copies, prompt.failures, prompt.skipped_no_room,
 //   prompt.dropped;
 //   and with admission: admission.credit_used, admission.device_pressured,
@@ -2139,6 +2145,11 @@ void Node::publish_status() {
   put("store.claims_unknown", named(claims.unknown));
   put("store.claims_elsewhere", u64(claims.elsewhere));
   put("store.claims_elsewhere_bound", u64(claims.elsewhere_bound));
+  // One past the grace names a claim no listing here has covered in all that time.
+  const auto deletes = _deletes ? _deletes->figures() : ledger::DeleteRecords::Figures{};
+  put("store.delete_records", u64(_deletes ? _deletes->size() : 0));
+  put("store.delete_records_past_grace", u64(deletes.past_grace));
+  put("store.delete_records_oldest_ms", u64(deletes.oldest_unix_ms));
 
   const auto repair = _store->repair_diagnostics();
   put("repair.passes", u64(repair.passes_completed));

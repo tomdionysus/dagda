@@ -18,16 +18,20 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <filesystem>
 #include <functional>
 #include <future>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
 
 #include "dagda/context.h"
+#include "dagda/ledger/delete_records.h"
+#include "dagda/ledger/retention.h"
 #include "dagda/store/remove.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/reachability.h"
@@ -723,6 +727,64 @@ TEST(StoreRemove, AMemberAwayIsNamedUnreachable) {
   ASSERT_NE(evidence.on(away), nullptr);
   EXPECT_EQ(evidence.state(away, id), RemoveState::unreachable);
   EXPECT_EQ(evidence.on(away)->why, "not present");
+}
+
+// One node's pool and claims, and the record of what its deletes named.
+struct Recorded {
+  test::StoreBed bed;
+  std::unique_ptr<StoragePool> pool;
+  std::unique_ptr<ledger::RetentionStore> claims;
+  std::unique_ptr<ledger::DeleteRecords> deletes;
+
+  Recorded() {
+    const auto state = bed.dir.path() / "state";
+    const auto disk = bed.dir.path() / "disk";
+    std::filesystem::create_directories(disk);
+    pool = bed.pool(state, {{disk, 64 * 1024 * 1024}});
+    EXPECT_TRUE(test::wait_until([&] { return pool->online_backends() == 1; }));
+    claims = std::make_unique<ledger::RetentionStore>(state, bed.key, test::quiet_logger(), bed.ports.files());
+    deletes = std::make_unique<ledger::DeleteRecords>(state / "retention" / "ledger-deleted", bed.node_local, test::quiet_logger(), bed.ports.files());
+  }
+  ObjectId put(uint8_t salt) {
+    const auto bytes = test::pattern(4096, salt);
+    const auto id = object_id(bytes);
+    EXPECT_TRUE(pool->put(id, bytes));
+    return id;
+  }
+  RemoveReplica replica() { return {*pool, *claims, nullptr, nullptr, nullptr, {deletes.get(), &bed.wall}}; }
+};
+
+// The late claimer: a claim the delete had seen may reach this node after it, whether or not the object had come
+// here by then, so the delete is recorded for every object it names.
+TEST(StoreRemove, ADeleteIsRecordedForEachObjectItNamesHeldHereOrNot) {
+  Recorded node;
+  const auto author = contract::NodeId::random();
+  const auto held = node.put(1);
+  node.claims->retain(RetentionClass::data, held, {author, 3});
+  const auto absent = object_id(test::pattern(4096, 2));
+
+  const auto answer = remove_here(node.replica(), {held, absent}, {{author, 3}});
+  ASSERT_EQ(answer.size(), 2u);
+  for (const auto& id : {held, absent}) {
+    EXPECT_TRUE(node.deletes->covers(id, {author, 3}));
+    EXPECT_FALSE(node.deletes->covers(id, {author, 4})) << "a later claim is still owed";
+  }
+  EXPECT_FALSE(node.claims->retained(RetentionClass::data, held));
+}
+
+// Without its record a claim made again would bring the object back, so a delete that cannot be recorded does nothing.
+TEST(StoreRemove, ADeleteThatCannotBeRecordedReleasesNothing) {
+  Recorded node;
+  const auto author = contract::NodeId::random();
+  const auto held = node.put(1);
+  node.claims->retain(RetentionClass::data, held, {author, 3});
+  contract::RetentionClock observed{{author, 3}};
+  while (observed.size() <= ledger::DeleteRecords::clock_authors_max) observed.emplace(contract::NodeId::random(), 1);
+
+  EXPECT_THROW((void)remove_here(node.replica(), {held}, observed), std::length_error);
+  EXPECT_TRUE(node.claims->retained(RetentionClass::data, held));
+  EXPECT_TRUE(node.pool->has(held));
+  EXPECT_EQ(node.deletes->size(), 0u);
 }
 
 }  // namespace

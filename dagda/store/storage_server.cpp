@@ -71,6 +71,7 @@ StorageServer::StorageServer(dannan::Context& context, Stores stores, StorageSer
       _currency(stores.currency),
       _unkept(std::move(stores.unkept)),
       _space_heads(std::move(stores.space_heads)),
+      _deletes(stores.deletes),
       _offers(stores.offers),
       _options(options),
       _admission(admission),
@@ -598,7 +599,7 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
       const auto asked = _context.time().source().now();
       const auto admitted = admit_data(frame, extent, true);
       if (!admitted) return refused_after_wait(asked);
-      answer.objects = remove_here({_data, _claims, _ledger, _cache, _currency}, std::move(remove.ids), remove.observed, &answer.why);
+      answer.objects = remove_here({_data, _claims, _ledger, _cache, _currency, _deletes}, std::move(remove.ids), remove.observed, &answer.why);
       advertise();
       return reply(message::remove_objects_reply, message::encode_removal(answer));
     }
@@ -625,8 +626,8 @@ Handled StorageServer::handle_repeat(const dannan::membership::NodeRecord& peer,
 
   // The heads, a space once, before any admission or stripe: they may be read from the device.
   std::vector<RepeatedClaimCheck> checks;
-  if (_ledger) {
-    const auto listing = _ledger->release();
+  {
+    const auto listing = _ledger ? _ledger->release() : nullptr;
     struct Read {
       std::optional<contract::SpaceHeads> heads;
       bool failed = false;
@@ -647,7 +648,7 @@ Handled StorageServer::handle_repeat(const dannan::membership::NodeRecord& peer,
       return kept.heads;
     };
     checks.reserve(repeat.claims.size());
-    for (const auto& claim : repeat.claims) checks.emplace_back(*_ledger, listing, heads, claim.space, claim.dot);
+    for (const auto& claim : repeat.claims) checks.emplace_back(_ledger, _deletes.records, listing, heads, claim.space, claim.dot);
   }
 
   // Each object's claims, by where their answers go.
@@ -685,7 +686,7 @@ Handled StorageServer::handle_repeat(const dannan::membership::NodeRecord& peer,
     std::map<ObjectId, std::vector<Asked>> wanted;
     for (const auto& id : part)
       for (const auto& one : by_id.at(id)) {
-        const auto judged = checks.empty() ? ClaimJudgement::write : checks[one.claim].judge(repeat.object_class, id);
+        const auto judged = checks[one.claim].judge(repeat.object_class, id);
         if (judged == ClaimJudgement::over) answers[one.answer] = Repeated::over;
         if (judged != ClaimJudgement::write) continue;
         // One a delete has marked is going: not present.

@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "dagda/ledger/collector.h"
+#include "dagda/ledger/delete_records.h"
 #include "dagda/ledger/holds.h"
 #include "dagda/ledger/owed_copies.h"
 #include "dagda/ledger/retention.h"
@@ -105,6 +106,8 @@ struct GcBed {
   // What CONTROL objects are owed, told of each removal as the node's record is.
   std::unique_ptr<OwedCopies> owed;
   std::vector<ObjectId> told_removed;
+  // What deletes here named.
+  std::unique_ptr<DeleteRecords> deletes;
   // Told as a CONTROL object is about to go, past every check.
   std::function<void(const ObjectId&)> before_removal;
   // Whether a CONTROL object may go sooner, and what the members answer; each question asked.
@@ -127,6 +130,7 @@ struct GcBed {
     control_seen =
         std::make_unique<UnreferencedSince>(state / "retention" / "unreferenced-control.bin", bed.node_local, test::quiet_logger(), bed.ports.files());
     owed = std::make_unique<OwedCopies>(state / "owed-copies.bin", bed.node_local, test::quiet_logger(), bed.ports.files());
+    deletes = std::make_unique<DeleteRecords>(state / "retention" / "ledger-deleted", bed.node_local, test::quiet_logger(), bed.ports.files());
     holds = std::make_unique<Holds>(pool->claim_locks());
     CollectorOptions options;
     options.garbage_grace = 1h;
@@ -160,7 +164,8 @@ struct GcBed {
                           bed.wall,
                           {},
                           [this] { return share_wait; },
-                          [this](std::chrono::nanoseconds used) { spent.push_back(used); }},
+                          [this](std::chrono::nanoseconds used) { spent.push_back(used); },
+                          deletes.get()},
         nullptr, [this](std::string_view kind, std::string_view detail) { traces.push_back(std::string(kind) + " " + std::string(detail)); });
   }
 
@@ -1170,6 +1175,49 @@ TEST(LedgerCollector, ARemovedControlObjectsDebtIsGoneBeforeTheSweepGoesOn) {
   EXPECT_EQ(gc.pass().removed_control, 2u);
   EXPECT_EQ(owed_at, (std::vector<size_t>{2, 1}));
   EXPECT_EQ(gc.owed->control_size(), 0u);
+}
+
+// A delete's record is kept until a listing says the same, and one no listing covers is counted apart once it is
+// older than the grace, whether or not there is a state to list.
+TEST(LedgerCollector, APassEndsTheDeleteRecordsItsListingCoversAndCountsTheRest) {
+  GcBed gc;
+  const auto covered = NodeId::random();
+  const auto uncovered = NodeId::random();
+  const std::vector first{store::object_id(pattern(64, 1))};
+  const std::vector second{store::object_id(pattern(64, 2))};
+  gc.deletes->note(first, {{covered, 5}}, nullptr, gc.bed.wall.unix_ms());
+  gc.deletes->note(second, {{uncovered, 5}}, nullptr, gc.bed.wall.unix_ms());
+
+  auto listed = complete_release({{covered, 5}});
+  contract::SpaceId space{};
+  space.bytes[0] = 1;
+  listed.spaces[space] = contract::SpaceCoverage{{{covered, 5}}, {covered}, true};
+  gc.provider.answer.complete = true;
+  gc.provider.head = head_of(1);
+  gc.provider.heads[head_of(1)] = listed;
+  (void)gc.pass();
+  EXPECT_FALSE(gc.deletes->covers(first.front(), {covered, 5})) << "the listing says it now";
+  EXPECT_TRUE(gc.deletes->covers(second.front(), {uncovered, 5}));
+  EXPECT_EQ(gc.deletes->size(), 1u);
+  EXPECT_EQ(gc.deletes->figures().past_grace, 0u);
+
+  gc.bed.wall.advance(2h);
+  (void)gc.pass();
+  EXPECT_EQ(gc.deletes->figures().objects, 1u);
+  EXPECT_EQ(gc.deletes->figures().past_grace, 1u);
+}
+
+TEST(LedgerCollector, APassOnTheClaimsAloneEndsNoDeleteRecordAndCountsThem) {
+  GcBed gc(true);
+  const auto author = NodeId::random();
+  const std::vector ids{store::object_id(pattern(64, 1))};
+  gc.deletes->note(ids, {{author, 5}}, nullptr, gc.bed.wall.unix_ms());
+  gc.bed.wall.advance(2h);
+  PassDue due;
+  due.gc_due = true;
+  (void)gc.collector->claims_pass(due);
+  EXPECT_TRUE(gc.deletes->covers(ids.front(), {author, 5}));
+  EXPECT_EQ(gc.deletes->figures().past_grace, 1u);
 }
 
 }  // namespace

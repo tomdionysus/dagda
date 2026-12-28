@@ -18,6 +18,7 @@
 #include "dagda/store/object_id.h"
 #include "dagda/store/persistent_cache.h"
 #include "dagda/store/storage_pool.h"
+#include "dannan/contract/time_source.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/sched/work.h"
 
@@ -31,6 +32,10 @@
 // here it keeps. That inventory is published at the start of each
 // collector pass (Node::publish_inventory), never at a commit, so an object a commit has just
 // stopped naming is kept until the next pass. What is kept is named, node by node.
+namespace dagda::ledger {
+class DeleteRecords;
+}
+
 namespace dagda::store {
 
 /// What one node did with one object in an instant delete.
@@ -123,10 +128,17 @@ class InventoryCurrency {
   virtual bool by_claims() const { return false; }
 };
 
+/// Where a node records what its deletes named (ledger::DeleteRecords), so that a claim made before a delete and
+/// delivered after it does not bring the object back. Both or neither; what they point at outlives their user.
+struct DAGDA_EXPORT DeleteNotes {
+  ledger::DeleteRecords* records = nullptr;           ///< The records; none keeps none.
+  const dannan::contract::WallClock* wall = nullptr;  ///< What dates one.
+};
+
 /// What a replica works on: this node's DATA pool, its claims, the ledger whose published inventory
 /// says what the owner's state refers to (none, or none published: every copy is kept, unless
-/// `currency` answers by_claims()), and the
-/// cache, whose copy goes with the pool's.
+/// `currency` answers by_claims()), the cache, whose copy goes with the pool's, and the record of what its
+/// deletes named.
 struct DAGDA_EXPORT RemoveReplica {
   StoragePool& data;                               ///< This node's DATA pool.
   contract::ClaimStore& claims;                    ///< Its claims.
@@ -134,12 +146,14 @@ struct DAGDA_EXPORT RemoveReplica {
   PersistentBlockCache* cache = nullptr;           ///< The cache whose copy goes with the pool's; none for no cache.
   /// Whether the published inventory is current; none takes it as current.
   const InventoryCurrency* currency = nullptr;
+  DeleteNotes deletes{};  ///< Where the delete is recorded; none for no record.
 };
 
-/// What remove_here() waits on: the state device (the claims' journal) and the DATA device.
+/// What remove_here() waits on: the state device (the claims' journal and the delete's record) and the DATA device.
 inline constexpr dannan::sched::Waits remove_here_waits = dannan::sched::Waits::state_device | dannan::sched::Waits::data_device;
 /// The replica's half, after its scope check: under each object's claim guard
-/// (StoragePool::claim_locks), releases the DATA claims `observed` dominates (never one that names its
+/// (StoragePool::claim_locks), records the delete for every object named, held here or not (one that cannot be
+/// recorded throws, with no claim released and no copy gone), releases the DATA claims `observed` dominates (never one that names its
 /// space: the clock names none), then removes the local
 /// copy of each object no claim of either kind remains on and a complete published inventory does not refer to;
 /// one entry per distinct id, in id order. An inventory `currency` says is behind the owner's state

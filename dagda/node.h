@@ -924,6 +924,8 @@ class DAGDA_EXPORT Node {
   std::unique_ptr<ledger::OwedCopies> _owed;
   // The members that may lack claims made here; as _owed, it outlives the store.
   std::unique_ptr<ledger::ClaimDebts> _claim_debts;
+  // What deletes here named, for the store, the server and the collector; it outlives them.
+  std::unique_ptr<ledger::DeleteRecords> _deletes;
   // Whether the inventory an instant delete reads is still the owner's state (store/remove.h).
   // With an owner registered it asks the union, which only a pass's lock may: a pass running
   // refuses the delete rather than wait on it. With none, the register spaces are asked

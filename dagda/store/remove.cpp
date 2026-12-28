@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "dagda/ledger/delete_records.h"
+
 namespace dagda::store {
 
 const char* remove_state_name(RemoveState state) noexcept {
@@ -71,6 +73,9 @@ std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector
   bool by_claims = false;
   {
     const auto guard = replica.data.claim_locks().lock(ids);
+    // First: once a claim is released, one made before this delete may come again.
+    if (replica.deletes.records)
+      replica.deletes.records->note(ids, observed, replica.ledger ? replica.ledger->release() : nullptr, replica.deletes.wall->unix_ms());
     (void)replica.claims.release_observed(contract::RetentionClass::data, ids, observed);
     // With no state to ask, whether an object is referenced is what the claims on its copy say.
     by_claims = replica.currency && replica.currency->by_claims();

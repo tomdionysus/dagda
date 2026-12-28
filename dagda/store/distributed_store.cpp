@@ -1243,6 +1243,7 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
       _currency(stores.currency),
       _owed(stores.owed),
       _claim_debts(stores.claim_debts),
+      _deletes(stores.deletes),
       _options(options),
       _time(context.time().source()),
       _self(context.identity().id()),
@@ -5384,7 +5385,7 @@ RemoveEvidence DistributedStore::remove(const std::vector<ObjectId>& input, cons
     local.why = "storage_busy: DATA admission busy or stopping";
     every(local, RemoveState::unreachable);
   } else {
-    local.objects = remove_here({_data, _claims, _ledger, &_cache, _currency}, ids, observed, &local.why);
+    local.objects = remove_here({_data, _claims, _ledger, &_cache, _currency, _deletes}, ids, observed, &local.why);
   }
   evidence.nodes.push_back(std::move(local));
 
