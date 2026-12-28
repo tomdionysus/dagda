@@ -469,8 +469,10 @@ struct DAGDA_EXPORT RepeatRequest {
   /// The object's classes; only with its bytes.
   std::optional<ledger::PutClasses> classes = std::nullopt;
 };
-/// Throws std::invalid_argument for what decode_repeat would refuse.
-DAGDA_EXPORT Bytes encode_repeat(const RepeatRequest& request);
+/// The most a claim that names no space adds to a repeat of one object.
+inline constexpr size_t repeat_claim_overhead = 1 + 16 + 8 + 4 + 32;
+/// Written into `into`, as encode_object is. Throws std::invalid_argument for what decode_repeat would refuse.
+DAGDA_EXPORT Bytes encode_repeat(const RepeatRequest& request, Bytes into = {});
 /// Throws dannan::net::DecodeError for a class out of range, no time left, no claims, a claim with no origin,
 /// sequence or ids or that names a zero space, more than max_repeat_batch ids, and bytes or classes on
 /// claims that are not all on one object.

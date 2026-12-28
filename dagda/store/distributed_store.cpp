@@ -2212,6 +2212,20 @@ bool DistributedStore::put_on(const NodeRecord& target, const ObjectId& id, std:
   return ok;
 }
 
+DistributedStore::Copied DistributedStore::copy_on(const NodeRecord& target, const ObjectId& id, std::span<const uint8_t> data,
+                                                   const ledger::PutClasses& classes, FrameType frame, std::optional<std::chrono::milliseconds> within) {
+  if (target.id == _self) return put_on(target, id, data, classes, frame, within) ? Copied::held : Copied::not_taken;
+  const auto bound = within ? std::min(_options.object_transfer_call, *within) : _options.object_transfer_call;
+  if (bound.count() <= 0) return Copied::not_taken;
+  auto message = copy_message(target.id, contract::RetentionClass::data, id, data, bound, said_or_known(id, classes));
+  const auto started = _time.now();
+  const auto outcome = call_and_wait(target, message.type, std::move(message.payload), frame, bound, peer_call_watch());
+  const auto copied = note_placed(message.sent, outcome);
+  if (copied == Copied::held) note_network(data.size(), _time.now() - started);
+  if (frame == FrameType::foreground) _activity.note(frame, data.size());
+  return copied;
+}
+
 // ---- Tickets ---------------------------------------------------------------
 
 std::optional<WriteEvidence> DistributedStore::status(Ticket ticket) const {
@@ -3203,9 +3217,16 @@ bool DistributedStore::pay_copy(const std::stop_token& stop, const NodeRecord& t
   }
   if (!data) return false;
   // This node's own claim was made above, before its copy.
-  bool refused_closed = false;
-  if (!put_on(target, id, data->bytes, data->classes, FrameType::speculative, std::nullopt, target.id == _self ? std::nullopt : claim, &refused_closed))
-    return refused_closed ? close(closed_there_why) : false;
+  if (claim && target.id != _self) {
+    bool refused_closed = false;
+    if (!put_on(target, id, data->bytes, data->classes, FrameType::speculative, std::nullopt, claim, &refused_closed))
+      return refused_closed ? close(closed_there_why) : false;
+  } else {
+    const auto copied = copy_on(target, id, data->bytes, data->classes, FrameType::speculative);
+    // Every claim here has ended there, so that member is owed no copy.
+    if (copied == Copied::over) return true;
+    if (copied == Copied::not_taken) return false;
+  }
   _owed_copies.fetch_add(1, std::memory_order_relaxed);
   note_acknowledged(id, target.id, claim);
   return true;
@@ -3280,18 +3301,91 @@ uint64_t DistributedStore::owe_placed(const NodeId& peer, contract::RetentionCla
   }
 }
 
+DistributedStore::CopyMessage DistributedStore::copy_message(const NodeId& peer, contract::RetentionClass object_class, const ObjectId& id,
+                                                             std::span<const uint8_t> data, std::chrono::milliseconds within,
+                                                             const ledger::PutClasses& classes) {
+  const bool is_data = object_class == contract::RetentionClass::data;
+  CopyMessage out;
+  out.sent = {peer, object_class, id, owe_placed(peer, object_class, id), {}};
+  std::vector<message::RepeatedClaim> claims;
+  for (const auto& [origin, sequence] : _claims.claims(object_class, id).adds) {
+    // Any past the message's bound are made by the lane once the copy is there.
+    if (claims.size() == most_claims_with_a_copy) break;
+    claims.push_back({std::nullopt, {origin, sequence}, {id}});
+    out.sent.claims.push_back({origin, sequence});
+  }
+  auto into = is_data ? _context.buffers()->take(data.size() + message::object_overhead + claims.size() * message::repeat_claim_overhead) : Bytes{};
+  if (claims.empty()) {
+    out.type = is_data ? message::put_object : message::put_control_object;
+    out.payload = message::encode_object(id, data, std::nullopt, std::move(into), classes);
+    return out;
+  }
+  message::RepeatRequest request;
+  request.object_class = object_class;
+  request.time_left = within;
+  request.claims = std::move(claims);
+  request.data = data;
+  request.principal = writer_of(std::nullopt, {});
+  if (is_data) request.classes = classes;
+  out.type = is_data ? message::repeat_object : message::repeat_claims;
+  out.payload = message::encode_repeat(request, std::move(into));
+  return out;
+}
+
+DistributedStore::Copied DistributedStore::note_placed(const CopySent& sent, const CallOutcome& outcome) {
+  using message::Repeated;
+  if (sent.claims.empty()) {
+    note_placed(sent.peer, sent.object_class, sent.id, sent.ticket, outcome);
+    return outcome.reply && outcome.reply->type == dannan::net::message::ok ? Copied::held : Copied::not_taken;
+  }
+  auto copied = Copied::not_taken;
+  // Refused by name, by a busy peer or a full one: nothing is there to claim. One that ran out of time part way
+  // may have the copy.
+  auto answer = outcome.reply && !refused_as(outcome, "too_late") ? PlacedCopy::Answer::refused : PlacedCopy::Answer::none;
+  std::vector<contract::RetentionDot> made;
+  if (outcome.reply && outcome.reply->type == message::repeat_reply) {
+    try {
+      const auto answers = message::decode_repeated(outcome.reply->payload, sent.claims.size());
+      bool owed = false;
+      for (size_t i = 0; i < answers.size(); ++i) {
+        if (answers[i] == Repeated::stands) answer = PlacedCopy::Answer::landed;
+        if (answers[i] == Repeated::stands || answers[i] == Repeated::over)
+          made.push_back(sent.claims[i]);
+        else
+          owed = true;
+      }
+      if (answer == PlacedCopy::Answer::landed)
+        copied = Copied::held;
+      else if (owed)
+        answer = PlacedCopy::Answer::none;
+      else
+        copied = Copied::over;
+    } catch (const std::exception& error) {
+      _logger.debug("copy with its claims peer=" + dannan::identity::to_string(sent.peer) + " id=" + to_string(sent.id) + " error=" + error.what());
+      answer = PlacedCopy::Answer::none;
+    }
+  }
+  settle_placed({sent.peer, sent.object_class, sent.id, sent.ticket, answer, std::move(made)});
+  return copied;
+}
+
 void DistributedStore::note_placed(const NodeId& peer, contract::RetentionClass object_class, const ObjectId& id, uint64_t ticket, const CallOutcome& outcome) {
-  if (!_claim_debts) return;
   const bool landed = outcome.reply && outcome.reply->type == dannan::net::message::ok;
   // Any other answer is a copy not taken, by a busy peer or a full one: nothing is there to claim.
   const auto answer = landed ? PlacedCopy::Answer::landed : outcome.reply ? PlacedCopy::Answer::refused : PlacedCopy::Answer::none;
-  if (answer == PlacedCopy::Answer::refused && !ticket) return;
+  settle_placed({peer, object_class, id, ticket, answer, {}});
+}
+
+void DistributedStore::settle_placed(PlacedCopy copy) {
+  if (!_claim_debts || (copy.answer == PlacedCopy::Answer::refused && !copy.ticket)) return;
+  const auto peer = copy.peer;
+  const auto ticket = copy.ticket;
   bool kept = false;
   {
     Lock lock(_owed_mutex);
     kept = _placed.size() < _options.placed_claims;
     if (kept)
-      _placed.push_back({peer, object_class, id, ticket, answer});
+      _placed.push_back(std::move(copy));
     else if (!ticket)
       _placed_missed.insert(peer);
   }
@@ -3361,7 +3455,12 @@ void DistributedStore::claim_placed_on(const std::stop_token& stop, const NodeId
       bool unmarked = false;
       for (; at < copies.size() && ids.size() < std::max<size_t>(1, _options.retain_batch) && by_dot.size() < most_dots_a_step; ++at) {
         // Read now: a commit may have named it since the copy was sent.
-        const auto adds = _claims.claims(object_class, copies[at].id).adds;
+        // One made with the copy, or over there, needs no second message.
+        auto adds = _claims.claims(object_class, copies[at].id).adds;
+        for (const auto& dot : copies[at].made) {
+          const auto found = adds.find(dot.origin);
+          if (found != adds.end() && found->second == dot.sequence) adds.erase(found);
+        }
         if (adds.empty()) continue;
         unmarked = unmarked || !copies[at].ticket;
         if (!ids.empty() && ids.back() == copies[at].id) continue;
@@ -4055,11 +4154,12 @@ void DistributedStore::prompt_replication_loop(std::stop_token stop) {
         data = read_local(_data, _context.buffers(), *id);
       }
       if (!data) continue;
-      if (put_on(*destination, *id, data->bytes, data->classes, FrameType::speculative)) {
+      const auto copied = copy_on(*destination, *id, data->bytes, data->classes, FrameType::speculative);
+      if (copied == Copied::held) {
         _prompt_copies.fetch_add(1, std::memory_order_relaxed);
         _context.events().notify(_storage_event);
         note_acknowledged(*id, destination->id);
-      } else {
+      } else if (copied == Copied::not_taken) {
         retry_later();
       }
     } catch (const std::exception& error) {
@@ -5130,41 +5230,48 @@ ControlPush DistributedStore::push_control_to(const NodeRecord& target, std::spa
     return out;
   }
   out.answered = true;
-  std::vector<Request> requests;
-  std::vector<ObjectId> sent;
-  std::vector<uint64_t> sizes;
-  std::vector<uint64_t> tickets;
-  for (size_t i = 0; i < lacking.size(); ++i) {
-    if (out.bytes && out.bytes >= budget) {
-      out.left.assign(lacking.begin() + static_cast<std::ptrdiff_t>(i), lacking.end());
+  // A window at a time, so each message says the time left when it goes.
+  const size_t window = std::max<size_t>(1, std::min(dannan::net::max_pending_replies, dannan::net::max_outbound_messages) / 4);
+  const auto keep = [&](size_t from) { out.left.assign(lacking.begin() + static_cast<std::ptrdiff_t>(from), lacking.end()); };
+  for (size_t at = 0; at < lacking.size() && out.left.empty();) {
+    const auto within = std::min(_options.metadata_call, remaining());
+    if (within.count() <= 0) {
+      keep(at);
       break;
     }
-    // One that has gone since it was listed is nobody's to send.
-    const auto bytes = _control.get(lacking[i]);
-    if (!bytes) continue;
-    out.bytes += bytes->size();
-    sent.push_back(lacking[i]);
-    sizes.push_back(bytes->size());
-    // Owed before it goes, so a stop between the copy and its claims leaves a record.
-    tickets.push_back(owe_placed(target.id, contract::RetentionClass::control, lacking[i]));
-    requests.push_back({target, message::put_control_object, message::encode_object(lacking[i], *bytes), FrameType::speculative});
-  }
-  if (requests.empty()) return out;
-  const size_t window = std::max<size_t>(1, std::min(dannan::net::max_pending_replies, dannan::net::max_outbound_messages) / 4);
-  const auto started = _time.now();
-  const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), window, _options.metadata_call, {}, &_calls, remaining);
-  uint64_t landed = 0;
-  for (size_t i = 0; i < outcomes.size(); ++i) {
-    note_placed(target.id, contract::RetentionClass::control, sent[i], tickets[i], outcomes[i]);
-    if (outcomes[i].reply && outcomes[i].reply->type == dannan::net::message::ok) {
-      landed += sizes[i];
-      ++out.objects_sent;
-    } else {
-      _logger.debug("CONTROL repair push peer=" + target.host + " object=" + to_string(sent[i]) + " error=" + outcome_text(outcomes[i]));
-      out.refused.push_back(sent[i]);
+    std::vector<Request> requests;
+    std::vector<CopySent> sent;
+    std::vector<uint64_t> sizes;
+    for (; at < lacking.size() && requests.size() < window; ++at) {
+      if (out.bytes && out.bytes >= budget) {
+        keep(at);
+        break;
+      }
+      // One that has gone since it was listed is nobody's to send.
+      const auto bytes = _control.get(lacking[at]);
+      if (!bytes) continue;
+      out.bytes += bytes->size();
+      sizes.push_back(bytes->size());
+      auto message = copy_message(target.id, contract::RetentionClass::control, lacking[at], *bytes, within, {});
+      requests.push_back({target, message.type, std::move(message.payload), FrameType::speculative});
+      sent.push_back(std::move(message.sent));
     }
+    if (requests.empty()) continue;
+    const auto started = _time.now();
+    const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), window, within, {}, &_calls, remaining);
+    uint64_t landed = 0;
+    for (size_t i = 0; i < outcomes.size(); ++i) {
+      const auto copied = note_placed(sent[i], outcomes[i]);
+      if (copied == Copied::held) {
+        landed += sizes[i];
+        ++out.objects_sent;
+      } else if (copied == Copied::not_taken) {
+        _logger.debug("CONTROL repair push peer=" + target.host + " object=" + to_string(sent[i].id) + " not taken: " + outcome_text(outcomes[i]));
+        out.refused.push_back(sent[i].id);
+      }
+    }
+    if (landed) note_network(landed, _time.now() - started);
   }
-  if (landed) note_network(landed, _time.now() - started);
   return out;
 }
 
@@ -6593,20 +6700,18 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       ++sending->outstanding;
       ++result.remote_operations;
       time_repair("push " + to_string(sending->id).substr(0, 8) + " asked " + std::to_string(bytes));
+      auto message =
+          copy_message(to.id, contract::RetentionClass::data, sending->id, data, _options.object_transfer_call, said_or_known(sending->id, copy.classes));
       _context.routes().call(
-          to, message::put_object,
-          message::encode_object(sending->id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead),
-                                 said_or_known(sending->id, copy.classes)),
-          FrameType::speculative, _options.object_transfer_call, _executor,
+          to, message.type, std::move(message.payload), FrameType::speculative, _options.object_transfer_call, _executor,
           [weak = std::weak_ptr<Shared>(_shared), plan = sending, id = sending->id, peer = to.id, host = to.host, bytes, seq, extent,
-           claims = owe_placed(to.id, contract::RetentionClass::data, sending->id)](CallOutcome outcome) {
+           sent = std::move(message.sent)](CallOutcome outcome) {
             const auto shared = weak.lock();
             if (!shared) return;
             ReadLock alive(shared->alive);
             auto* store = shared->store;
             if (!store) return;
-            store->note_placed(peer, contract::RetentionClass::data, id, claims, outcome);
-            const bool ok = outcome.reply && outcome.reply->type == dannan::net::message::ok;
+            const bool ok = store->note_placed(sent, outcome) == Copied::held;
             store->time_repair("push " + to_string(id).substr(0, 8) + " answered " + (ok ? "1" : "0"));
             if (ok) {
               // The copy reaches every ticket that names the peer pending, and the

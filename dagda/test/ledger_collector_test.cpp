@@ -1215,7 +1215,7 @@ TEST(LedgerCollector, APassOnTheClaimsAloneEndsNoDeleteRecordAndCountsThem) {
   gc.bed.wall.advance(2h);
   PassDue due;
   due.gc_due = true;
-  (void)gc.collector->claims_pass(due);
+  (void)gc.collector->claims_pass(due, [] { return false; });
   EXPECT_TRUE(gc.deletes->covers(ids.front(), {author, 5}));
   EXPECT_EQ(gc.deletes->figures().past_grace, 1u);
 }

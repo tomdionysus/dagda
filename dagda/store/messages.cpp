@@ -781,7 +781,7 @@ const char* repeat_fault(const RepeatRequest& request) {
 
 }  // namespace
 
-Bytes encode_repeat(const RepeatRequest& request) {
+Bytes encode_repeat(const RepeatRequest& request, Bytes into) {
   if (const auto* fault = repeat_fault(request)) throw std::invalid_argument(fault);
   Writer head;
   head.u8(static_cast<uint8_t>(request.object_class));
@@ -800,7 +800,8 @@ Bytes encode_repeat(const RepeatRequest& request) {
   if (request.principal) encode_principal(tail, *request.principal);
   if (request.classes) encode_classes(tail, *request.classes);
   // Laid out in one allocation, as encode_object is.
-  Bytes out;
+  Bytes out = std::move(into);
+  out.clear();
   out.reserve(head.data().size() + (request.data ? 4 + request.data->size() : 0) + tail.data().size());
   out.insert(out.end(), head.data().begin(), head.data().end());
   if (request.data) {
