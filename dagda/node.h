@@ -552,6 +552,8 @@ class DAGDA_EXPORT Node {
   store::DistributedStore& store() noexcept { return *_store; }
   /// The availability survey.
   store::AvailabilityService& availability() noexcept { return *_availability; }
+  /// The CONTROL objects' survey: what each member lacks of them.
+  store::AvailabilityService& control_availability() noexcept { return *_control_availability; }
   /// Repair.
   store::Repair& repair() noexcept { return *_repair; }
   /// The storage server.
@@ -941,6 +943,7 @@ class DAGDA_EXPORT Node {
   std::unique_ptr<store::DistributedStore> _store;
   std::unique_ptr<heads::Spaces> _spaces;
   std::unique_ptr<store::AvailabilityService> _availability;
+  std::unique_ptr<store::AvailabilityService> _control_availability;
   // Asks the members before a CONTROL object goes sooner than the grace. Outlives the collector.
   std::unique_ptr<store::UnkeptSurvey> _unkept_survey;
   // The maintenance thread's time beside user access, which the collector, repair and the local

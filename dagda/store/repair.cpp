@@ -68,11 +68,12 @@ constexpr int control_list_rest = 9;
 }  // namespace
 
 Repair::Repair(dannan::Context& context, DistributedStore& store, AvailabilityService& availability, contract::ObjectLedger& ledger, RepairOptions options,
-               dannan::status::ActivityClocks* activity, contract::TimeBudget* budget, NamedControlSource named_control)
+               dannan::status::ActivityClocks* activity, contract::TimeBudget* budget, NamedControlSource named_control, AvailabilityService* control)
     : _context(context),
       _activity(activity ? *activity : context.activity()),
       _store(store),
       _availability(availability),
+      _control_survey(control),
       _ledger(ledger),
       _options(options),
       _named_control(std::move(named_control)),
@@ -170,12 +171,6 @@ RepairCredit Repair::earn_credit(TimePoint now, std::optional<std::chrono::milli
 }
 
 bool Repair::survey(const std::function<void()>& pause) {
-  // Never the first: until there is one, repair knows nothing.
-  const auto asked = _time.now();
-  if (const auto paced = paced_by(); _availability.snapshot() && !may_start(asked, paced)) {
-    _availability.defer(asked + turn_wait(asked, paced));
-    return false;
-  }
   struct Paid {
     Repair& repair;
     const TimePoint begun;
@@ -187,8 +182,25 @@ bool Repair::survey(const std::function<void()>& pause) {
       repair._budget.spend(now - begun);
     }
   };
-  const Paid paid{*this, _time.now()};
-  return _availability.refresh(pause);
+  bool peers_asked = false;
+  for (auto* survey : {&_availability, _control_survey}) {
+    if (!survey) continue;
+    const auto asked = _time.now();
+    // Never the first: until there is one, repair knows nothing.
+    if (const auto paced = paced_by(); survey->snapshot() && !may_start(asked, paced)) {
+      survey->defer(asked + turn_wait(asked, paced));
+      continue;
+    }
+    const Paid paid{*this, _time.now()};
+    peers_asked = survey->refresh(pause) || peers_asked;
+  }
+  return peers_asked;
+}
+
+std::optional<TimePoint> Repair::survey_due() const noexcept {
+  auto due = _availability.due();
+  if (const auto control = _control_survey ? _control_survey->due() : std::nullopt) due = due ? std::min(*due, *control) : *control;
+  return due;
 }
 
 void Repair::list_control(const std::function<void()>& pause) {
@@ -251,18 +263,21 @@ uint8_t Repair::paced_by() const {
 
 contract::BackgroundBacklog Repair::backlog() const {
   auto out = _space;
-  const auto last = _availability.snapshot();
-  if (!last) return out;
-  out.objects = last->copies.objects;
-  if (_quiescent && quiet_on(lists())) return out;
-  out.below_copies = last->copies.below;
-  out.last_copy = last->copies.last_copy;
+  const bool quiet = _quiescent && quiet_on(lists());
+  for (const auto* survey : {&_availability, _control_survey}) {
+    const auto last = survey ? survey->snapshot() : nullptr;
+    if (!last) continue;
+    out.objects += last->copies.objects;
+    if (quiet) continue;
+    out.below_copies += last->copies.below;
+    out.last_copy += last->copies.last_copy;
+  }
   return out;
 }
 
 bool Repair::quiet_on(const RepairLists& lists) const {
   return lists.inventory == _quiescent_lists[0] && lists.pull == _quiescent_lists[1] && lists.lacks == _quiescent_lists[2] &&
-         _control_list == _quiescent_lists[3];
+         _control_list == _quiescent_lists[3] && (_control_survey ? _control_survey->peer_lacks() : nullptr) == _quiescent_lists[4];
 }
 
 bool Repair::may_start(TimePoint now, uint8_t paced) {
@@ -426,6 +441,139 @@ RepairRefill Repair::refill_control(Turn& turn) {
   return out;
 }
 
+RepairPush Repair::push_control(Turn& turn, PushPart part) {
+  RepairPush out;
+  const auto lacks = _control_survey ? _control_survey->peer_lacks() : nullptr;
+  const auto inventory = _ledger.inventory();
+  const auto unnamed = _control_survey ? _control_survey->unnamed() : nullptr;
+  if (!lacks || (!inventory && !unnamed)) return out;
+  const auto started = _time.now();
+  const auto self = _context.identity().id();
+  const auto named = inventory ? inventory->lookup(contract::RetentionClass::control) : contract::IdLookup();
+
+  // The peers that answered the survey and are present.
+  std::vector<std::pair<dannan::membership::NodeRecord, const std::vector<ObjectId>*>> peers;
+  for (auto& node : _context.nodes().active()) {
+    if (node.id == self) continue;
+    if (const auto found = lacks->lacks.find(node.id); found != lacks->lacks.end() && found->second) peers.emplace_back(std::move(node), found->second.get());
+  }
+  std::erase_if(_lanes, [&](const auto& lane) { return !lacks->lacks.contains(lane.first); });
+  const auto membership = _context.events().count(dannan::status::NodeEvents::membership);
+  const bool moved = membership != _lanes_membership;
+  _lanes_membership = membership;
+  for (const auto& [peer, list] : peers) {
+    auto& lane = _lanes[peer.id];
+    if (const auto& now_listed = lacks->lacks.at(peer.id); lane.list != now_listed) {
+      lane.list = now_listed;
+      lane.next[0] = lane.next[1] = 0;
+      lane.pending.clear();
+      lane.refused.clear();
+    }
+    if (moved) lane.retry.succeeded();
+    if (lane.due && (moved || started >= *lane.due)) {
+      lane.due.reset();
+      lane.resting = false;
+      lane.pending.insert(lane.pending.end(), lane.refused.begin(), lane.refused.end());
+      lane.refused.clear();
+    }
+  }
+
+  // Whether `a` is nearer the object than `b` is: every holder works out the same one.
+  const auto nearer = [](const dannan::identity::NodeId& a, const dannan::identity::NodeId& b, const ObjectId& id) {
+    for (size_t i = 0; i < a.bytes.size(); ++i)
+      if (a.bytes[i] != b.bytes[i]) return (a.bytes[i] ^ id.bytes[i]) < (b.bytes[i] ^ id.bytes[i]);
+    return false;
+  };
+  // The part an object goes in; none when another holder sends it, or it does not count.
+  const auto part_of = [&](const ObjectId& id) -> std::optional<PushPart> {
+    size_t copies = 1;
+    for (const auto& [peer, list] : peers) {
+      if (std::binary_search(list->begin(), list->end(), id)) continue;
+      if (nearer(peer.id, self, id)) return std::nullopt;
+      ++copies;
+    }
+    if (!named.contains(id) && !(unnamed && unnamed(id))) return std::nullopt;
+    return copies < _options.control_copies ? PushPart::short_of_copies : PushPart::rest;
+  };
+
+  constexpr size_t look_every = 4096;
+  const auto which = static_cast<size_t>(part);
+  const auto spent = [&] { return should_yield(turn) || _time.now() - started >= _options.control_fetch; };
+  bool stopped = false;
+  bool worked = false;
+  for (bool more = true; more && !stopped;) {
+    more = false;
+    // A batch for each peer in turn, so one with much to come does not hold back the others.
+    for (const auto& [peer, list] : peers) {
+      auto& lane = _lanes.at(peer.id);
+      if (lane.resting) continue;
+      if (worked && spent()) {
+        stopped = out.unfinished = true;
+        break;
+      }
+      std::vector<ObjectId> batch;
+      std::erase_if(lane.pending, [&](const ObjectId& id) {
+        if (batch.size() >= push_batch) return false;
+        const auto goes = part_of(id);
+        if (goes == part) batch.push_back(id);
+        return !goes || *goes == part;
+      });
+      for (auto& next = lane.next[which]; next < list->size() && batch.size() < push_batch;) {
+        const auto& id = (*list)[next++];
+        if (part_of(id) == part) batch.push_back(id);
+        if (next % look_every == 0 && spent()) {
+          stopped = out.unfinished = true;
+          break;
+        }
+      }
+      if (batch.empty()) {
+        if (stopped) break;
+        continue;
+      }
+      if (credit() == 0) {
+        lane.pending.insert(lane.pending.end(), batch.begin(), batch.end());
+        out.waiting_for_credit = stopped = true;
+        break;
+      }
+      worked = more = true;
+      // Half of what the link takes in the batch's time, so the batch ends inside it.
+      const auto fits = static_cast<uint64_t>(bandwidth() * std::chrono::duration<double>(_options.control_fetch).count() / 2.0);
+      const auto sent = _store.push_control_to(peer, batch, std::max<uint64_t>(1, std::min(credit(), fits)), _options.control_fetch);
+      out.asked += batch.size();
+      out.sent += sent.objects_sent;
+      out.bytes += sent.bytes;
+      _credit -= static_cast<double>(sent.bytes);
+      if (_options.trace)
+        _options.trace("control-push",
+                       dannan::identity::to_string(peer.id) + " asked=" + std::to_string(batch.size()) + " sent=" + std::to_string(sent.objects_sent));
+      if (sent.objects_sent) lane.retry.succeeded();
+      const auto& again = sent.answered ? sent.refused : batch;
+      lane.pending.insert(lane.pending.end(), sent.left.begin(), sent.left.end());
+      lane.refused.insert(lane.refused.end(), again.begin(), again.end());
+      lane.resting = !sent.answered || lane.refused.size() >= push_refused_bound;
+      if (!again.empty() && !lane.due) {
+        const auto now = _time.now();
+        const auto policy = dannan::sched::RetryPolicy::unbounded(_options.control_retry_floor, _options.control_retry_ceiling);
+        lane.due = now + lane.retry.failed(policy, now).value_or(_options.control_retry_ceiling);
+      }
+      if (stopped) break;
+    }
+  }
+  const auto ended = _time.now();
+  for (const auto& [peer, list] : peers) {
+    const auto& due = _lanes.at(peer.id).due;
+    if (!due) continue;
+    const auto wait = std::max(std::chrono::milliseconds(1), std::chrono::ceil<std::chrono::milliseconds>(*due - ended));
+    out.retry_in = out.retry_in ? std::min(*out.retry_in, wait) : wait;
+  }
+  auto& observations = _context.observations();
+  observations.add("maintenance.repair.control_sent", out.sent);
+  observations.add("maintenance.repair.control_sent_bytes", out.bytes);
+  log_slow_stage(_logger, _time, "control-push", started,
+                 "asked=" + std::to_string(out.asked) + " sent=" + std::to_string(out.sent) + " bytes=" + std::to_string(out.bytes));
+  return out;
+}
+
 void Repair::note_control_miss(const ObjectId& id, const ControlLocal& local) {
   const auto now = _time.now();
   if (_refill_warned && now - *_refill_warned < std::chrono::minutes(1)) return;
@@ -486,7 +634,7 @@ RepairResult Repair::drain(std::chrono::milliseconds deadline) {
   return out;
 }
 
-RepairSettled Repair::settle(const RepairWalks& walks, const RepairResult& step, const RepairRefill& refill) {
+RepairSettled Repair::settle(const RepairWalks& walks, const RepairResult& step, const RepairRefill& refill, const RepairPush& push) {
   const auto owes = [&](RepairOwing owing, RepairSettled settled) {
     _owing.store(static_cast<uint16_t>(0x100U | static_cast<unsigned>(owing)), std::memory_order_relaxed);
     return settled;
@@ -498,8 +646,10 @@ RepairSettled Repair::settle(const RepairWalks& walks, const RepairResult& step,
   if (walks.restored) return owes(RepairOwing::restored, RepairSettled::more_work);
   if (step.bytes_transferred) return owes(RepairOwing::landed, RepairSettled::more_work);
   if (refill.fetched || refill.unfinished) return owes(RepairOwing::refill, RepairSettled::more_work);
+  if (push.sent || push.unfinished) return owes(RepairOwing::push, RepairSettled::more_work);
   if (walks.unfinished) return owes(RepairOwing::claim_walk, RepairSettled::more_work);
   if (refill.waiting_for_credit) return owes(RepairOwing::refill_credit, RepairSettled::waiting_for_credit);
+  if (push.waiting_for_credit) return owes(RepairOwing::push_credit, RepairSettled::waiting_for_credit);
   if (walks.waiting_for_credit) return owes(RepairOwing::claim_credit, RepairSettled::waiting_for_credit);
   _credit = std::min(0.0, _credit);
   return owes(RepairOwing::nothing, RepairSettled::quiescent);
@@ -523,6 +673,7 @@ RepairPass Repair::pass(std::stop_token stop, unsigned stages) {
   };
 
   const auto current = lists();
+  const auto control_lacks = _control_survey ? _control_survey->peer_lacks() : nullptr;
   const auto events = _context.events().total();
   if (_quiescent) {
     const bool retry_due = _quiescent_until && now >= *_quiescent_until;
@@ -540,21 +691,29 @@ RepairPass Repair::pass(std::stop_token stop, unsigned stages) {
   const auto walks = claim_walks(turn);
   out.restored = walks.restored;
   out.refill = refill_control(turn);
+  out.push = push_control(turn, PushPart::short_of_copies);
   out.step = transfer(turn, current);
+  if (out.step.complete && !out.step.in_flight && !out.push.unfinished && !out.push.waiting_for_credit) {
+    const auto first = std::exchange(out.push, push_control(turn, PushPart::rest));
+    out.push.asked += first.asked;
+    out.push.sent += first.sent;
+    out.push.bytes += first.bytes;
+  }
   if (out.step.credit_limited) {
     // The credit accrued by the next pass covers the next extent.
     note(RepairGate::credit);
     return out;
   }
   note(RepairGate::ran);
-  if (settle(walks, out.step, out.refill) == RepairSettled::quiescent) {
+  if (settle(walks, out.step, out.refill, out.push) == RepairSettled::quiescent) {
     // Nothing to do: quiet until an event, until the survey's lists change, or until the
     // first object the pass left on a retry, of either class, is due.
     _quiescent = true;
     _quiescent_until.reset();
     if (out.step.retry_in) _quiescent_until = now + *out.step.retry_in;
-    if (out.refill.retry_in) {
-      const auto due = now + *out.refill.retry_in;
+    for (const auto& retry_in : {out.refill.retry_in, out.push.retry_in}) {
+      if (!retry_in) continue;
+      const auto due = now + *retry_in;
       _quiescent_until = _quiescent_until ? std::min(*_quiescent_until, due) : due;
     }
     _quiescent_events = events;
@@ -562,6 +721,7 @@ RepairPass Repair::pass(std::stop_token stop, unsigned stages) {
     _quiescent_lists[1] = current.pull;
     _quiescent_lists[2] = current.lacks;
     _quiescent_lists[3] = _control_list;
+    _quiescent_lists[4] = control_lacks;
   }
   return out;
 }

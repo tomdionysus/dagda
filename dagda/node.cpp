@@ -85,6 +85,10 @@ const char* owing_name(store::RepairOwing owing) noexcept {
       return "CONTROL objects left to fetch";
     case store::RepairOwing::refill_credit:
       return "the CONTROL refill waits for credit";
+    case store::RepairOwing::push:
+      return "CONTROL objects left to send";
+    case store::RepairOwing::push_credit:
+      return "the CONTROL push waits for credit";
   }
   return "unknown";
 }
@@ -651,6 +655,11 @@ void Node::open() {
       _context, *_ledger, [this](std::span<const ledger::ObjectClasses> learnt) { _data->learn_classes(learnt); }, availability,
       store::AvailabilityService::Unowned{[this] { return registered_provider() == nullptr; },
                                           [this](const store::ObjectId& id) { return _claims->released(contract::RetentionClass::data, id); }});
+  _control_availability = std::make_unique<store::AvailabilityService>(
+      _context, *_ledger, store::AvailabilityService::LearnClasses{}, availability,
+      store::AvailabilityService::Unowned{[this] { return registered_provider() == nullptr; },
+                                          [this](const store::ObjectId& id) { return _claims->released(contract::RetentionClass::control, id); }},
+      contract::RetentionClass::control);
 
   _unkept_survey = std::make_unique<store::UnkeptSurvey>(_context, _options.store.control_call);
 
@@ -660,11 +669,12 @@ void Node::open() {
   if (!repair.time) repair.time = _options.maintenance.time;
   if (!repair.trace) repair.trace = _options.maintenance.trace;
   repair.share = _options.share;
+  repair.control_copies = _options.store.replication;
   _heads_control = std::make_unique<heads::HeadsControl>(_register_spaces, _spaces.get(), *_control);
   // One budget only on one clock: a repair given its own keeps its own.
   _repair = std::make_unique<store::Repair>(
       _context, *_store, *_availability, *_ledger, repair, _activity.get(), repair.time == _options.maintenance.time ? &_background : nullptr,
-      [this](bool answered_too, const std::function<void()>& pause) { return _heads_control->named(answered_too, pause); });
+      [this](bool answered_too, const std::function<void()>& pause) { return _heads_control->named(answered_too, pause); }, _control_availability.get());
 
   step("open storage-server");
   auto server = _options.server;
@@ -822,6 +832,7 @@ void Node::stop() {
     for (auto* exchange : _spaces->exchanges()) exchange->begin_stop();
   if (_store) _store->begin_stop();
   if (_availability) _availability->begin_stop();
+  if (_control_availability) _control_availability->begin_stop();
   if (_unkept_survey) _unkept_survey->begin_stop();
   stop_maintenance();
   {
@@ -873,6 +884,7 @@ void Node::stop() {
   _membership.reset();
   close("storage-server", _server);
   close("repair", _repair);
+  close("control-availability", _control_availability);
   close("availability", _availability);
   if (_spaces) _spaces->stop();
   close("heads", _spaces);
