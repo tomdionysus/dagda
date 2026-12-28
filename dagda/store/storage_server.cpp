@@ -675,6 +675,13 @@ Handled StorageServer::handle_repeat(const dannan::membership::NodeRecord& peer,
     if (!slot) return busy();
   }
 
+  // Under the object's stripe.
+  const auto standing = [&](const ObjectId& id, const contract::RetentionDot& dot) {
+    if (_data.claim_locks().deleting(id) || !(is_data ? _data.has(id) : _control.has(id))) return false;
+    const auto adds = _claims.claims(repeat.object_class, id).adds;
+    const auto found = adds.find(dot.origin);
+    return found != adds.end() && found->second >= dot.sequence;
+  };
   std::vector<Repeated> answers(count, Repeated::unchecked);
   std::optional<Handled> refused;
   bool stored = false;
@@ -688,6 +695,8 @@ Handled StorageServer::handle_repeat(const dannan::membership::NodeRecord& peer,
       for (const auto& one : by_id.at(id)) {
         const auto judged = checks[one.claim].judge(repeat.object_class, id);
         if (judged == ClaimJudgement::over) answers[one.answer] = Repeated::over;
+        // Made here already, it needs no judging: a commit no listing has covered yet would keep it owed.
+        if (judged == ClaimJudgement::unchecked && standing(id, repeat.claims[one.claim].dot)) answers[one.answer] = Repeated::stands;
         if (judged != ClaimJudgement::write) continue;
         // One a delete has marked is going: not present.
         answers[one.answer] = Repeated::absent;
