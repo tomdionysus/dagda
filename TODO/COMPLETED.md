@@ -26,7 +26,7 @@ The product files were put back and the tree rebuilt whole.
 Two machine names taken out of the plan notes' history. Only `feature/upgrade-check` moved, `d455c8d2` to `9c2965ef`, 107 commits after `05cba9f4`; the tree at the tip is unchanged, so nothing was built (agreed with the coordinator). All 25 tags and every other branch kept their ids. After it, no named machine, private address or user path is on any branch or tag, code and commit messages included. Pushed to GitHub with a lease, on the maintainer's own yes in this session, and checked ref for ref.
 
 - Commit ids of that branch from `2baf99fb` on, cited in these notes before this entry, are the old ones; the map is `filter-repo/commit-map` in the rewrite's mirror, beside the backup bundle.
-- Left: GitHub's two merged pull request refs keep the old history (with the maintainer, through the coordinator).
+- Left: GitHub's two merged pull request refs keep the old history; the maintainer chose to leave them.
 
 ## 2026-12-28: the whole suite on `aa6f945a`, read (build-host-4, Dannan `f84d4f5f`)
 
