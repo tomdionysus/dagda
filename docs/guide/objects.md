@@ -70,11 +70,18 @@ restarts too, until an operator retires it and its record is gone.
 A write that ends with a member of its set holding no copy, because the member was down, cut off,
 or failed its put, while a copy landed somewhere, records the object in this node's *owed copies*
 before it answers. The record is on disk under the node-local key, so it survives a restart. A
-thread of its own pays the debt: when a node joins or comes back, and every `owed_retry` (30 s)
-otherwise, but not at the write itself, whose own copies may still be on their way, it copies the object to each present member of its set that lacks it, and forgets it
-once every member holds it, or once it is gone everywhere (deleted). A member that does not say
-whether it holds the object (no answer, or a refusal) is sent nothing and stays owed. The set is worked out when
+thread of its own reads what is owed when a node joins or comes back, and every `owed_retry` (30 s)
+otherwise, but not at the write itself, whose own copies may still be on their way. It gives each peer's
+part to a lane, a thread for that peer alone, so a peer that does not answer holds back nothing owed to
+another. A lane copies the object to its peer if the peer says it lacks it, and the debt is forgotten
+once every member of the set holds it, or once it is gone everywhere (deleted). The set is worked out when
 the debt is paid, so a set that changed in the meantime is the one served.
+
+A member that does not say whether it holds the object (no answer, or a refusal) is sent nothing and stays
+owed. A refusal is an answer, and the lane goes on to the next object. No answer ends that part of the lane
+(the CONTROL objects, the DATA objects or the claims), and the next pass begins after the object that was
+not answered for. A peer whose lane met silence is asked again when it comes back or at the next
+`owed_retry`, not by the passes in between.
 
 Absence never ends a debt, however long. Dannan forgets a node away for longer than
 `dannan::NodeConfig::forget_after` (30 days), but it is still a member (`dannan::Nodes::members`): while one
