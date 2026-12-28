@@ -5275,6 +5275,71 @@ TEST(StoreRepair, ANodeThatJoinsASmallClusterGetsWhatNothingNames) {
   EXPECT_EQ(held(control, c.control()), control.size());
 }
 
+// Every node holds CONTROL, so every one of them finds a replaced node short of all of it. One
+// sends each object and the others leave it to that one, or the node would be sent the whole
+// tree once for each peer. The replaced node takes none of it here, so a second sender would
+// find the object still missing and have every reason to send it.
+TEST(StoreRepair, OneHolderSendsAReplacedNodeEachControlObject) {
+  dannan::contract::Mutex mutex;
+  std::map<ObjectId, std::map<NodeId, size_t>> sent;
+  ReplacedNode nodes;
+  ASSERT_NO_FATAL_FAILURE(nodes.fill());
+  ASSERT_NO_FATAL_FAILURE(nodes.replace(Replaced::store));
+  auto& c = nodes.cluster[2];
+  c.interpose([&](MessageType type, const dannan::membership::NodeRecord& peer, const dannan::net::Message& request) -> std::optional<Handled> {
+    if (type != message::put_control_object) return std::nullopt;
+    dannan::contract::Lock lock(mutex);
+    ++sent[message::decode_object_view(request.payload).id][peer.id];
+    return Handled::failed(503, "storage_busy", "the test takes none");
+  });
+  const auto senders_pass = [&] {
+    for (auto* node : {&nodes.cluster[0], &nodes.cluster[1]}) (void)node->run_maintenance_once();
+  };
+  // Sent twice, so the one that sends has been refused and has come back to it.
+  (void)wait_until(
+      [&] {
+        senders_pass();
+        dannan::contract::Lock lock(mutex);
+        return std::all_of(nodes.control.begin(), nodes.control.end(), [&](const ObjectId& id) {
+          size_t times = 0;
+          for (const auto& [node, count] : sent[id]) times += count;
+          return times >= 2;
+        });
+      },
+      90s);
+  for (int pass = 0; pass < 5; ++pass) senders_pass();
+  c.interpose({});
+  dannan::contract::Lock lock(mutex);
+  for (const auto& id : nodes.control) EXPECT_EQ(sent[id].size(), 1u) << "senders of " << to_string(id);
+}
+
+// A node of an older version refuses the question about CONTROL. It counts as not answering
+// for CONTROL, so it is sent none, and its DATA is surveyed and repaired all the same.
+TEST(StoreRepair, APeerThatRefusesTheControlQuestionStillGetsItsData) {
+  std::atomic<size_t> refused{0};
+  ReplacedNode nodes;
+  ASSERT_NO_FATAL_FAILURE(nodes.fill());
+  ASSERT_NO_FATAL_FAILURE(nodes.replace(Replaced::store));
+  auto& c = nodes.cluster[2];
+  c.interpose([&](MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message& request) -> std::optional<Handled> {
+    if (type != message::trie_diff) return std::nullopt;
+    if (ledger::decode_trie_question(request.payload).trie == ledger::TrieName::held_data) return std::nullopt;
+    ++refused;
+    return Handled::failed(400, "bad_request", "unknown trie");
+  });
+  const auto puts_before = c.calls_of(message::put_control_object);
+  (void)wait_until(
+      [&] {
+        for (auto* node : {&nodes.cluster[0], &nodes.cluster[1]}) (void)node->run_maintenance_once();
+        return refused.load() > 0 && nodes.lacks_data() == 0;
+      },
+      90s);
+  EXPECT_GT(refused.load(), 0u) << "never asked about CONTROL, so nothing is tested";
+  EXPECT_EQ(nodes.lacks_data(), 0u);
+  EXPECT_EQ(c.calls_of(message::put_control_object), puts_before);
+  c.interpose({});
+}
+
 // With an owner that names what it keeps, an object it let go is no repair's to send: a
 // node that has none of it is sent none, though its peers hold it still and may claim it.
 // The one thing that brings such an object back is the node's own claim (L23), which the
