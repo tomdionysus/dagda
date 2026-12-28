@@ -1330,6 +1330,22 @@ TEST_F(StepsBed, WhatATurnLeavesOwingIsKeptWithItsReason) {
   expect(unfinished, done, RepairOwing::claim_walk);
   expect(waiting, done, RepairOwing::claim_credit);
   expect(idle, done, RepairOwing::nothing);
+
+  // What the push of CONTROL to the peers left.
+  const auto pushed = [&](const store::RepairPush& push, store::RepairSettled settled, RepairOwing owing) {
+    EXPECT_EQ(repair.settle(idle, done, {}, push), settled);
+    ASSERT_TRUE(repair.gates().owing.has_value());
+    EXPECT_EQ(*repair.gates().owing, owing);
+  };
+  store::RepairPush sent;
+  sent.sent = 1;
+  store::RepairPush stopped;
+  stopped.unfinished = true;
+  store::RepairPush unpaid;
+  unpaid.waiting_for_credit = true;
+  pushed(sent, store::RepairSettled::more_work, RepairOwing::push);
+  pushed(stopped, store::RepairSettled::more_work, RepairOwing::push);
+  pushed(unpaid, store::RepairSettled::waiting_for_credit, RepairOwing::push_credit);
 }
 
 // Macha's busy wake (maintenance.cpp:1327-1336): a pass that began with a viewer

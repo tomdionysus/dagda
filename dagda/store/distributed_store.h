@@ -968,6 +968,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// The same, on the store's workers, its result posted to `executor`, never inline.
   void ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                     std::function<void(DataLocal)> done);
+  /// The bytes of a DATA object held here, from the index, never a read; 0 when not held.
+  uint64_t data_size(const ObjectId& id) const { return _data.payload_size(id); }
 
   /// One repair step: reports what landed since the last step, then tops up the window
   /// of transfers, the most urgent first, until `byte_budget` is spent, `window` is

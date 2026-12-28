@@ -22,13 +22,13 @@ namespace dagda::store {
 
 using dannan::contract::TimePoint;
 
-// The claim walk's restorer: presence costs nothing, and only a missing
-// claimed object, which may be fetched, needs an extent of credit.
+// The claim walk's restorer: presence costs nothing. A missing claimed object may
+// be fetched, so it waits for an extent of credit, and then costs the bytes that came.
 class Repair::Restorer final : public ledger::ClaimRestorer {
  public:
   // `missing`: takes the CONTROL claims not brought back.
-  Restorer(DistributedStore& store, double& credit, uint64_t extent, const RepairTrace& trace, std::set<ObjectId>& missing)
-      : _store(store), _credit(credit), _extent(extent), _trace(trace), _missing(missing) {}
+  Restorer(DistributedStore& store, double& credit, uint64_t extent, std::chrono::milliseconds fetch, const RepairTrace& trace, std::set<ObjectId>& missing)
+      : _store(store), _credit(credit), _extent(extent), _fetch(fetch), _trace(trace), _missing(missing) {}
   Outcome restore(contract::RetentionClass type, const ObjectId& id) override {
     const std::string walked = std::string(type == contract::RetentionClass::data ? "data " : "control ") + to_string(id);
     const auto trace = [&](const char* outcome) {
@@ -39,11 +39,20 @@ class Repair::Restorer final : public ledger::ClaimRestorer {
       trace("waiting-for-credit");
       return Outcome::waiting_for_credit;
     }
-    const bool restored = type == contract::RetentionClass::data ? _store.ensure_local(id, false) : _store.ensure_control_local(id);
+    bool restored = false;
+    uint64_t came = 0;
+    if (type == contract::RetentionClass::data) {
+      restored = _store.ensure_local(id, false);
+      if (restored) came = _store.data_size(id);
+    } else {
+      const auto local = _store.ensure_control_local_in_turn(id, _fetch);
+      restored = local.held;
+      came = local.bytes;
+    }
+    _credit = std::max(0.0, _credit - static_cast<double>(came));
     trace(restored ? "restored" : "not-restored");
     if (!restored) return Outcome::not_restored;
     if (type == contract::RetentionClass::control) _missing.erase(id);
-    _credit = std::max(0.0, _credit - static_cast<double>(_extent));
     return Outcome::restored;
   }
 
@@ -51,6 +60,7 @@ class Repair::Restorer final : public ledger::ClaimRestorer {
   DistributedStore& _store;
   double& _credit;
   const uint64_t _extent;
+  const std::chrono::milliseconds _fetch;
   const RepairTrace& _trace;
   std::set<ObjectId>& _missing;
 };
@@ -340,7 +350,7 @@ Repair::Turn Repair::begin_turn(TimePoint now, uint8_t paced, PeerReading readin
 RepairWalks Repair::claim_walks(Turn&) {
   RepairWalks out;
   const auto extent = std::max<uint64_t>(1, _options.extent_size);
-  Restorer restorer(_store, _credit, extent, _options.trace, _walk_missing);
+  Restorer restorer(_store, _credit, extent, _options.control_fetch, _options.trace, _walk_missing);
   for (auto* walk : {&_data_walk, &_control_walk}) {
     const auto step = walk->step(_ledger, restorer);
     out.examined += step.examined;
