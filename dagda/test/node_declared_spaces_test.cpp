@@ -1175,7 +1175,9 @@ TEST(NodeHeldPuts, ANumberThatTookTheWholeDeadlineSendsNothing) {
   const auto wrote = a.api().objects().write(*hold, id, std::span<const uint8_t>(data), durable_within(10ms));
   EXPECT_TRUE(wrote.lost);
   EXPECT_EQ(wrote.replicas.size(), 1u);
-  if (!wrote.replicas.empty()) EXPECT_NE(wrote.replicas.front().why.find("deadline"), std::string::npos) << wrote.replicas.front().why;
+  if (!wrote.replicas.empty()) {
+    EXPECT_NE(wrote.replicas.front().why.find("deadline"), std::string::npos) << wrote.replicas.front().why;
+  }
   EXPECT_FALSE(a.data().has(id));
   hold.reset();
   a.stop();
@@ -1718,7 +1720,9 @@ TEST(NodeSpaceFacts, FactsOfALaterHeadAreNotTakenForAnEarlierOne) {
     const auto opened = a.api().heads().open(std::move(spec), call_deadline);
     ASSERT_TRUE(opened.opened) << opened.why;
     ASSERT_EQ(accepted_head(a, space), before) << "not the earlier head, so nothing is tested";
-    if (births_too) ASSERT_TRUE(std::filesystem::exists(facts)) << "dropped as a copy's, so nothing is tested";
+    if (births_too) {
+      ASSERT_TRUE(std::filesystem::exists(facts)) << "dropped as a copy's, so nothing is tested";
+    }
     const auto known = a.dagda_node().spaces()->find(space)->replica().closed_facts(before.hash);
     EXPECT_TRUE(!known || !known->contains(claim.author) || known->at(claim.author) < claim.number) << "a later head's facts were taken for this one's";
     a.stop();

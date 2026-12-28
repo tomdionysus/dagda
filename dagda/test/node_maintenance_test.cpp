@@ -844,7 +844,8 @@ TEST(NodeMaintenance, ASecondHeadAtTheSameGenerationMovesTheRegisterStamp) {
 // commit of its own. Once the register has moved on and the grace has passed the object goes
 // from every node, that one too: a copy repair made is no more for ever than any other.
 TEST(NodeMaintenance, ARepairedCopyGoesWithItsRegistersClaim) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   ClusterNodeOptions options;
   options.wall = &wall;
   options.garbage_grace = 2h;
@@ -904,7 +905,8 @@ TEST(NodeMaintenance, ARepairedCopyGoesWithItsRegistersClaim) {
 // the object. Back, its first passes may still go by the head it left with: whatever they send,
 // the object goes from both nodes for good.
 TEST(NodeMaintenance, AHolderBackAfterTheReleaseLeavesNoCopyBehind) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   ClusterNodeOptions options;
   options.wall = &wall;
   options.garbage_grace = 2h;

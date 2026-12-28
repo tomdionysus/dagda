@@ -5172,8 +5172,9 @@ struct ReplacedNode {
     c.start();
     ASSERT_TRUE(cluster.converged());
     for (const auto& id : data) ASSERT_FALSE(c.data().has(id));
-    if (what == Replaced::store)
+    if (what == Replaced::store) {
       for (const auto& id : control) ASSERT_FALSE(c.control().has(id));
+    }
   }
 
   size_t lacks_data() const {

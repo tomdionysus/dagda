@@ -59,7 +59,9 @@ struct Refill {
     for (int n = 0; n < count; ++n) {
       const auto bytes = numbered(n);
       ids.push_back(object_id(bytes));
-      if (held) EXPECT_TRUE(peer->control().put(ids.back(), bytes));
+      if (held) {
+        EXPECT_TRUE(peer->control().put(ids.back(), bytes));
+      }
     }
     provider.answer.control = ids;
     node->publish_inventory(provider);
