@@ -598,6 +598,9 @@ void Node::open() {
                                                 store::DistributedStore::Stores{*_data, *_control, *_cache, *_claims, _credit.get(), _io.get(), _ledger.get(),
                                                                                 _activity.get(), _owed.get(), &_currency, _claim_debts.get()},
                                                 store_options);
+  // Said and served: refusing to open would leave a node down that ran before its upgrade.
+  if (const auto short_of = store::memory_never_fits(_context.budget().stats(), store_options.extent_size); !short_of.empty())
+    _logger.error("reads of these classes are refused: the memory budget can never hold one extent for them: " + short_of);
 
   if (_options.heads) {
     // A space replays with the owner's codec, so its plane cannot be marked until it
@@ -1964,6 +1967,13 @@ void Node::publish_status() {
     for (size_t at = disks.size(); at < _disks_shown; ++at)
       for (const auto* field : {".path", ".state", ".why", ".since_unix_ms"}) surface.withdraw("dagda.storage.disk." + std::to_string(at) + field);
     _disks_shown = disks.size();
+  }
+  // Empty when every class of work can hold an extent.
+  put("store.memory_never_fits", store::memory_never_fits(_context.budget().stats(), _options.store.extent_size));
+  if (_store) {
+    const auto memory = _store->read_memory_diagnostics();
+    put("store.reads_never_fit", u64(memory.never_fits));
+    put("store.reads_timed_out_for_memory", u64(memory.timed_out));
   }
   put("control.used", u64(_control->used()));
   put("control.limit", u64(_control->limit()));

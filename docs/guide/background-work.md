@@ -102,6 +102,14 @@ Repair's own lines tell work from waiting:
   incomplete, repair reads the register spaces and the declared ones for itself, so what they lack is
   still counted and fetched; the collector does not use that reading. `none`: nothing
   has been counted yet.
+- `dagda.store.memory_never_fits` names each class of work whose share of the node's memory budget is
+  smaller than one extent, with the extent and the room, for example
+  `background extent_bytes=4194304 room_bytes=2097152`. Empty is right. The node runs and serves what
+  it can, and logs the same once as an error when it opens; reads of a class named here are refused at
+  once (`ReadEnd::no_memory`), so repair may never copy. Raise `memory_bytes` or lower a reserve.
+- `dagda.store.reads_never_fit` counts the reads refused for that reason.
+  `dagda.store.reads_timed_out_for_memory` counts those that waited for memory until their deadline: a
+  figure that keeps rising is a node short of memory, not of disk or network.
 - `dagda.heads.<space>.head_offers_deferred` counts the times a member present did not take a new head
   offered to it. It gets the head by its own repair. A figure that keeps rising is a member that is
   listed and does not answer.

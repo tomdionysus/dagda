@@ -1132,6 +1132,105 @@ class DistributedStore::OwedLanes {
   std::map<NodeId, ledger::ControlDebt> _control_after DANNAN_GUARDED_BY(_mutex);
 };
 
+namespace {
+
+// A class as the operator reads it: speculative is the budget's word for background work.
+std::string memory_class(dannan::sched::WorkClass work) {
+  return work == dannan::sched::WorkClass::speculative ? "background" : std::string(dannan::sched::work_class_name(work));
+}
+
+}  // namespace
+
+uint64_t memory_room(const dannan::sched::RetainedMemoryStats& budget, dannan::sched::WorkClass work) {
+  using dannan::sched::WorkClass;
+  auto room = budget.capacity_bytes;
+  const auto keep = [&](uint64_t reserve) { room -= std::min(room, reserve); };
+  if (work == WorkClass::control) return room;
+  keep(budget.control_reserve_bytes);
+  if (work == WorkClass::foreground) return room;
+  keep(budget.foreground_reserve_bytes);
+  if (work == WorkClass::loader) return room;
+  keep(budget.loader_reserve_bytes);
+  return room;
+}
+
+std::string memory_never_fits(const dannan::sched::RetainedMemoryStats& budget, uint64_t extent_bytes) {
+  using dannan::sched::WorkClass;
+  std::string out;
+  for (const auto work : {WorkClass::control, WorkClass::foreground, WorkClass::loader, WorkClass::speculative}) {
+    const auto room = memory_room(budget, work);
+    if (extent_bytes <= room) continue;
+    out += (out.empty() ? "" : ", ") + memory_class(work) + " extent_bytes=" + std::to_string(extent_bytes) + " room_bytes=" + std::to_string(room);
+  }
+  return out;
+}
+
+// A read's cancel is a flag its caller sets and tells nobody of, and the budget looks at a flag only when it is
+// woken. So one thread looks at the flags of the reads that wait, and wakes the budget for one that is set; each
+// read keeps the one wait, and its place in its class's queue. Thread-safe.
+class DistributedStore::MemoryWaits {
+ public:
+  explicit MemoryWaits(dannan::Budget& budget) : _budget(budget) {}
+
+  std::optional<dannan::sched::RetainedMemoryLedger::Lease> acquire(dannan::sched::WorkClass work, uint64_t bytes, dannan::contract::TimePoint end,
+                                                                    const std::atomic_bool* cancelled) {
+    Waiting waiting{cancelled};
+    {
+      Lock lock(_mutex);
+      if (_stopped) return std::nullopt;
+      _waiting.insert(&waiting);
+    }
+    if (cancelled) _wake.notify_all();
+    struct Leave {
+      MemoryWaits& waits;
+      Waiting& waiting;
+      ~Leave() {
+        Lock lock(waits._mutex);
+        waits._waiting.erase(&waiting);
+      }
+    } leave{*this, waiting};
+    return _budget.acquire(work, object_payload_owner, bytes, end, &waiting.ended);
+  }
+
+  void watch(const std::stop_token& stop) {
+    while (!stop.stop_requested()) {
+      bool ended = false;
+      {
+        Lock lock(_mutex);
+        if (!_wake.wait(lock, stop, [&]() DANNAN_NO_THREAD_SAFETY_ANALYSIS { return watched_locked(); })) return;
+        _wake.wait_for(lock, stop, std::chrono::milliseconds(25), [] { return false; });
+        for (auto* waiting : _waiting)
+          if (waiting->cancelled && waiting->cancelled->load(std::memory_order_relaxed) && !waiting->ended.exchange(true)) ended = true;
+      }
+      if (ended) _budget.wake();
+    }
+  }
+
+  void stop() {
+    {
+      Lock lock(_mutex);
+      _stopped = true;
+      for (auto* waiting : _waiting) waiting->ended = true;
+    }
+    _budget.wake();
+  }
+
+ private:
+  struct Waiting {
+    const std::atomic_bool* cancelled = nullptr;
+    std::atomic_bool ended{false};
+  };
+  bool watched_locked() const DANNAN_REQUIRES(_mutex) {
+    return std::any_of(_waiting.begin(), _waiting.end(), [](const Waiting* waiting) { return waiting->cancelled && !waiting->ended.load(); });
+  }
+
+  dannan::Budget& _budget;
+  dannan::contract::Mutex _mutex;
+  std::condition_variable_any _wake;
+  std::set<Waiting*> _waiting DANNAN_GUARDED_BY(_mutex);
+  bool _stopped DANNAN_GUARDED_BY(_mutex) = false;
+};
+
 DistributedStore::DistributedStore(dannan::Context& context, Stores stores, DistributedStoreOptions options)
     : _context(context),
       _activity(stores.activity ? *stores.activity : context.activity()),
@@ -1156,7 +1255,8 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
       _offers(_time, options.object_transfer_call),
       _repair(std::make_unique<RepairState>()),
       _shared(std::make_shared<Shared>()),
-      _owed_lanes(std::make_unique<OwedLanes>()) {
+      _owed_lanes(std::make_unique<OwedLanes>()),
+      _memory_waits(std::make_unique<MemoryWaits>(context.budget())) {
   if (!_options.replication) throw std::invalid_argument("the store needs at least one replica");
   // Refused here, loudly: an extent past what the wire carries is written and never
   // copied, and a claim past what a peer takes is refused by every peer.
@@ -1178,6 +1278,8 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
       [this](std::stop_token stop) { _context.threads().loop("dagda.prompt-replication", stop, [this, stop] { prompt_replication_loop(stop); }); });
   _local_writer =
       std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.local-copy-writer", stop, [this, stop] { local_writer_loop(stop); }); });
+  _memory_watch =
+      std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.memory-waits", stop, [this, stop] { _memory_waits->watch(stop); }); });
   // A debt kept from before a restart is drained from the start.
   if (_owed || _claim_debts) {
     {
@@ -1202,6 +1304,7 @@ CallOutcome DistributedStore::call_and_wait(const NodeRecord& target, dannan::ne
 DistributedStore::~DistributedStore() {
   _context.nodes().unwatch(_watch);
   _stopping = true;
+  stop_memory_waits();
   // Every call a worker waits on completes at once, cancelled.
   _calls.stop();
   _control_fetch.begin_stop();
@@ -1227,6 +1330,8 @@ DistributedStore::~DistributedStore() {
   _owed_wake.notify_all();
   if (_owed_thread.joinable()) _owed_thread.join();
   _owed_lanes->stop();
+  _memory_watch.request_stop();
+  if (_memory_watch.joinable()) _memory_watch.join();
 }
 
 // ---- Placement -------------------------------------------------------------
@@ -3821,6 +3926,7 @@ std::optional<Bytes> DistributedStore::get(const ObjectId& id, ReadOptions optio
 ReadResult DistributedStore::read_impl(const ObjectId& id, const ReadOptions& options) {
   const auto until = _time.now() + options.deadline;
   auto result = read_stages(id, options);
+  if (result.end == ReadEnd::no_memory) return result;
   if (options.settle_absence && !result.object) {
     AbsenceRounds rounds;
     auto again = options;
@@ -3887,15 +3993,19 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
     if (auto smaller = _context.budget().reserve(dannan::sched::work_class(options.frame), object_payload_owner, held)) lease = std::move(*smaller);
   };
   std::shared_ptr<ObjectBuffer> local;
-  std::optional<dannan::sched::RetainedMemoryLedger::Lease> local_memory;
+  // The reader's class of memory, held by the buffer until its last reader lets it go
+  // (Macha's ds:1749-1753 at f0597a4). Before the DATA credit: a read that waits for memory
+  // keeps no place from work that needs none.
+  auto memory = read_memory(options, own_deadline, until);
+  if (!memory.lease) {
+    ReadResult none;
+    if (memory.never_fits) none.end = ReadEnd::no_memory;
+    return none;
+  }
   bool missed = false;
   {
     const auto admitted = admit_data(options.frame, _options.extent_size, wait(), options.cancelled.get());
     if (!admitted) return {};
-    // The reader's class of memory, held by the buffer until its last reader lets
-    // it go (Macha's ds:1749-1753 at f0597a4).
-    local_memory = read_memory(options, own_deadline, until);
-    if (!local_memory) return {};
     const bool every_backend = _data.every_backend_online();
     local = read_local(_data, _context.buffers(), id);
     missed = !local && every_backend && _data.every_backend_online();
@@ -3904,19 +4014,15 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
   if (local) {
     if (interactive) _activity.note(options.frame, local->bytes.size());
     said("owned", local->bytes.size(), true);
-    local->lease = std::move(*local_memory);
+    local->lease = std::move(*memory.lease);
     right_size(local->lease, local->bytes.capacity());
     return {std::move(local), ReadSource::local, _self, FetchAnswer::ok};
   }
-  local_memory.reset();
   if (past_deadline()) return {};
   std::optional<Bytes> cached;
-  std::optional<dannan::sched::RetainedMemoryLedger::Lease> cache_memory;
   {
     const auto admitted = admit_data(options.frame, _options.extent_size, wait(), options.cancelled.get());
     if (!admitted) return {};
-    cache_memory = read_memory(options, own_deadline, until);
-    if (!cache_memory) return {};
     cached = _cache.get(id);
   }
   if (_options.read_trace) _options.read_trace("cache");
@@ -3924,10 +4030,10 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
     if (interactive) _activity.note(options.frame, cached->size());
     if (should_own(id)) enqueue_local_copy(id, *cached, {}, true, std::nullopt);
     said("cache", cached->size(), true);
-    right_size(*cache_memory, cached->capacity());
-    return {buffer_of(std::move(*cached), std::move(*cache_memory)), ReadSource::cache, _self, FetchAnswer::ok};
+    right_size(*memory.lease, cached->capacity());
+    return {buffer_of(std::move(*cached), std::move(*memory.lease)), ReadSource::cache, _self, FetchAnswer::ok};
   }
-  cache_memory.reset();
+  memory.lease.reset();
   if (past_deadline() || (options.cancelled && options.cancelled->load(std::memory_order_relaxed))) return {};
   auto result = get_remote(id, options, interactive, own_deadline ? std::optional(until) : std::nullopt);
   if (result.object && options.frame == FrameType::read_ahead) _activity.note(options.frame, result.object->bytes.size());
@@ -3942,36 +4048,30 @@ void DistributedStore::add_own_absence(const ObjectId& id, bool missed, ReadResu
   result.claimed = result.claimed || _claims.retained(contract::RetentionClass::data, id);
 }
 
-std::optional<dannan::sched::RetainedMemoryLedger::Lease> DistributedStore::read_memory(const ReadOptions& options, bool own_deadline,
-                                                                                        dannan::contract::TimePoint until) {
-  // The budget waits on the node's time and only sees a cancel when woken, so the
-  // wait is taken in slices, the flag read between them, as the arbiter polls it. A
-  // read with no deadline of its own waits under the no-progress bound its peer calls
-  // have: no call here waits for ever.
-  constexpr auto slice = std::chrono::milliseconds(25);
+DistributedStore::ReadMemory DistributedStore::read_memory(const ReadOptions& options, bool own_deadline, dannan::contract::TimePoint until) {
   const auto work = dannan::sched::work_class(options.frame);
-  // Rounded up, so a wait that runs out ends at or past the read's deadline, never a
-  // part of a millisecond before it.
-  const auto left = own_deadline ? std::chrono::ceil<std::chrono::milliseconds>(until - _time.now()) : _options.call_no_progress;
-  // On the node's time, the one the budget reads a deadline on (Dannan 0.15): a deadline
-  // on the real clock is already past on a node whose time runs ahead of it, and the
-  // budget refused at once, which read as stopping.
-  const auto end = _time.now() + std::max(left, std::chrono::milliseconds::zero());
   auto& budget = _context.budget();
-  // An extent no class but control could ever hold is refused at once, not waited on.
-  if (const auto stats = budget.stats(); _options.extent_size > stats.capacity_bytes - stats.control_reserve_bytes) return std::nullopt;
-  while (true) {
-    if (options.cancelled && options.cancelled->load(std::memory_order_relaxed)) return std::nullopt;
-    const auto now = _time.now();
-    if (now >= end) return budget.reserve(work, object_payload_owner, _options.extent_size);
-    const auto until_slice = std::min(end, now + slice);
-    if (auto lease = budget.acquire(work, object_payload_owner, _options.extent_size, until_slice)) return lease;
-    // Empty well inside its slice: the budget is stopping, which asking again does not
-    // change. A timed wait may wake a little early; that is a slice, not a refusal.
-    if (_time.now() < now + slice / 2 && until_slice > now + slice / 2) return std::nullopt;
-    if (_stopping.load(std::memory_order_relaxed)) return std::nullopt;
+  if (auto lease = budget.reserve(work, object_payload_owner, _options.extent_size)) return {std::move(lease)};
+  if (const auto room = memory_room(budget.stats(), work); _options.extent_size > room) {
+    _memory_never_fits.fetch_add(1, std::memory_order_relaxed);
+    // Once a class: the node says it as an error when it opens, and in its status while it stands.
+    if (!_memory_refusal_said[static_cast<size_t>(work)].exchange(true, std::memory_order_relaxed))
+      _logger.warn("read refused: larger than its class of memory can ever hold class=" + memory_class(work) +
+                   " extent_bytes=" + std::to_string(_options.extent_size) + " room_bytes=" + std::to_string(room));
+    return {std::nullopt, true};
   }
+  // On the node's time, which the budget reads a deadline on.
+  const auto bound = options.frame == FrameType::foreground ? _options.call_no_progress : _options.control_call;
+  const auto end = own_deadline ? until : _time.now() + bound;
+  if (_time.now() < end) {
+    if (auto lease = _memory_waits->acquire(work, _options.extent_size, end, options.cancelled.get())) return {std::move(lease)};
+  }
+  const bool cancelled = options.cancelled && options.cancelled->load(std::memory_order_relaxed);
+  if (!cancelled && !_stopping.load(std::memory_order_relaxed) && _time.now() >= end) _memory_timed_out.fetch_add(1, std::memory_order_relaxed);
+  return {};
 }
+
+void DistributedStore::stop_memory_waits() noexcept { _memory_waits->stop(); }
 
 ReadResult DistributedStore::get_remote(const ObjectId& id, const ReadOptions& options, bool opportunistic_persist,
                                         std::optional<dannan::contract::TimePoint> until) {

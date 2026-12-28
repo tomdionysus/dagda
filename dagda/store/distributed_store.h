@@ -262,10 +262,17 @@ enum class ReadSource : uint8_t { none, local, cache, remote };
 /// no_memory (its class of the node's memory can never hold an extent: asking again is no use).
 enum class ReadEnd : uint8_t { served, not_found, cancelled, timed_out, unavailable, no_memory };
 
+/// The most `work` may ever hold of a node's retained memory at once, by its budget's reserves: what is
+/// asked for past it is refused for good, however much is free.
+DAGDA_EXPORT uint64_t memory_room(const dannan::sched::RetainedMemoryStats& budget, dannan::sched::WorkClass work);
+/// The classes that can never hold an extent of `extent_bytes`, each as "<class> extent_bytes=<n>
+/// room_bytes=<m>", separated by ", "; empty when every class can.
+DAGDA_EXPORT std::string memory_never_fits(const dannan::sched::RetainedMemoryStats& budget, uint64_t extent_bytes);
+
 /// Reads the node's retained memory ended, since start.
 struct DAGDA_EXPORT ReadMemoryDiagnostics {
   uint64_t never_fits = 0;  ///< Reads refused because their class can never hold an extent.
-  uint64_t timed_out = 0;   ///< Reads whose deadline passed while they waited for memory.
+  uint64_t timed_out = 0;   ///< Reads that waited for memory until their deadline, or the bound of a read with none.
 };
 
 /// How a read is made: its class, deadline, stripe and cancellation.
@@ -743,6 +750,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
     _stopping.store(true, std::memory_order_release);
     _calls.stop();
     _control_fetch.begin_stop();
+    stop_memory_waits();
   }
 
   /// Writes. The blocking forms throw std::runtime_error for bytes that are
@@ -985,7 +993,9 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// and for tests. Single owner, as repair_step.
   RepairResult repair_drain(std::chrono::milliseconds deadline);
   /// Reads the node's retained memory ended, since start.
-  ReadMemoryDiagnostics read_memory_diagnostics() const { return {}; }
+  ReadMemoryDiagnostics read_memory_diagnostics() const {
+    return {_memory_never_fits.load(std::memory_order_relaxed), _memory_timed_out.load(std::memory_order_relaxed)};
+  }
   /// Repair's progress and silent failures since start.
   RepairDiagnostics repair_diagnostics() const;
   /// What this node's repair is about to receive: the server answers a peer's
@@ -1209,10 +1219,18 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   };
   /// Whether `target` holds the object; nothing when it did not answer within `bound`.
   std::optional<bool> probe_on(const dannan::membership::NodeRecord& target, const ObjectId& id, std::chrono::milliseconds bound);
-  /// An extent of the reader's class of the node's memory, waited for under the
-  /// read's deadline (or the no-progress bound with none) and its cancel; nothing
-  /// past either.
-  std::optional<dannan::sched::RetainedMemoryLedger::Lease> read_memory(const ReadOptions& options, bool own_deadline, dannan::contract::TimePoint until);
+  /// What asking for a read's memory came to: the lease, or none and whether none ever could be.
+  struct ReadMemory {
+    std::optional<dannan::sched::RetainedMemoryLedger::Lease> lease;
+    bool never_fits = false;
+  };
+  /// An extent of the reader's class of the node's memory, in one wait that the release, the
+  /// read's deadline, its cancel or the store's stop ends. With no deadline of its own a
+  /// foreground read waits call_no_progress and background work control_call, after which its
+  /// owner tries again later. One its class could never hold is refused at once.
+  ReadMemory read_memory(const ReadOptions& options, bool own_deadline, dannan::contract::TimePoint until);
+  /// Ends every wait for memory, and refuses those that come after. Waits on nothing.
+  void stop_memory_waits() noexcept;
   /// The stages, then how the read ended.
   ReadResult read_impl(const ObjectId& id, const ReadOptions& options);
   ReadResult read_stages(const ObjectId& id, const ReadOptions& options);
@@ -1429,6 +1447,15 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   std::atomic<bool> _stopping{false};
   /// The calls to peers the store waits on, which the stop ends.
   contract::InFlightCalls _calls{"the store is stopping; the call to the peer was cancelled"};
+
+  /// The reads waiting for memory, which a cancel or the stop ends.
+  class MemoryWaits;
+  std::unique_ptr<MemoryWaits> _memory_waits;
+  std::atomic<uint64_t> _memory_never_fits{0};
+  std::atomic<uint64_t> _memory_timed_out{0};
+  /// A class whose first refusal for good has been logged, by WorkClass.
+  std::array<std::atomic_bool, 4> _memory_refusal_said{};
+  std::jthread _memory_watch;
 
   /// The workers' queue. Lock order: taken with no other lock held.
   mutable dannan::contract::Mutex _jobs_mutex;

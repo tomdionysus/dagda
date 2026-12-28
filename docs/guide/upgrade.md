@@ -115,6 +115,7 @@ before it starts.
 | `dagda.store.owed` and `dagda.store.owed_control` | 0 |
 | `dagda.store.control_missing` (from 0.9.0) | 0, with `dagda.store.control_missing_basis` at `complete` |
 | `dagda.store.claims_behind` (from 0.9.0) | empty |
+| `dagda.store.memory_never_fits` (from 0.9.0) | empty |
 | `dagda.repair.push_phase_complete` | true |
 | `dagda.repair.unsourceable` | 0 |
 

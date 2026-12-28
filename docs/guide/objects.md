@@ -305,3 +305,10 @@ Repair retries a refused fetch on its backoff and a read asks the next holder. R
 object it fetched waits at most `DistributedStoreOptions::data_wait`, and the object is tried again
 when it passes. Work of the node's own with no caller deadline (prompt copies, a read or write
 with none) still waits under the arbiter's no-progress window, which any release restarts.
+
+A read of an object also needs room for one extent in its class of the node's memory. It asks for
+that before it takes a place at the disk, and waits in one turn until memory is released, its
+deadline passes or it is cancelled (`ReadOptions::cancelled` needs only to be set). With no deadline
+a foreground read waits at most `call_no_progress` and any other `control_call`. When the class can
+never hold an extent, the read is refused at once with `ReadEnd::no_memory`: asking again is no use
+until the node's memory budget is changed. [Background work](background-work.md) names the figures.
