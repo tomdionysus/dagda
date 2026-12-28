@@ -44,6 +44,7 @@ std::string key_text(SectionKind kind, const Bytes& key) {
     case SectionKind::held:
     case SectionKind::claims:
     case SectionKind::named_claims:
+    case SectionKind::deleted:
     case SectionKind::counts:
     case SectionKind::sightings:
       return hex(key);
@@ -331,6 +332,9 @@ class Comparison {
       case SectionKind::named_claims:
         difference(category, "named claim is lost: " + named_claims_text(item.key, item.value));
         break;
+      case SectionKind::deleted:
+        difference(category, "delete record " + name + " is lost");
+        break;
       case SectionKind::claim_frames:
         difference(category, name + " is lost: " + frame_text(item.value));
         break;
@@ -512,6 +516,9 @@ class Comparison {
       case SectionKind::named_claims:
         if (a.value != b.value)
           difference(category, "named claim changed from " + named_claims_text(a.key, a.value) + " to " + named_claims_text(b.key, b.value));
+        break;
+      case SectionKind::deleted:
+        if (a.value != b.value) difference(category, "delete record " + name + " has changed");
         break;
       case SectionKind::claim_frames:
         if (a.value != b.value) difference(category, name + " changed from " + frame_text(a.value) + " to " + frame_text(b.value));

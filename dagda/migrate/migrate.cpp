@@ -328,6 +328,7 @@ std::vector<std::filesystem::path> known_ledgers_dirs(const std::filesystem::pat
   holding(state / "retention" / "ledger-control");
   holding(state / "retention" / "ledger-data-named");
   holding(state / "retention" / "ledger-control-named");
+  holding(state / "retention" / "ledger-deleted");
   if (std::filesystem::is_directory(ledger, ec)) {
     for (const auto& entry : std::filesystem::directory_iterator(ledger, ec))
       if (entry.is_directory() && entry.path().filename().string().starts_with("data-")) dirs.push_back(entry.path());
@@ -819,6 +820,7 @@ KnownLedgers known_ledgers(const std::filesystem::path& state) {
   keep(out.tries, retention / "ledger-control");
   keep(out.tries, retention / "ledger-data-named");
   keep(out.tries, retention / "ledger-control-named");
+  keep(out.tries, retention / "ledger-deleted");
   keep(out.journals, retention / "claims.log");
   keep(out.sightings, retention / "unreferenced-data.bin");
   keep(out.sightings, retention / "unreferenced-control.bin");

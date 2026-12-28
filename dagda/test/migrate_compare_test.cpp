@@ -185,6 +185,20 @@ TEST(MigrateCompare, ClaimsThatNameTheirSpaceAreCompared) {
   }
 }
 
+// So is the record of the deletes the node has seen: its totals, one object, its clock's head and page.
+TEST(MigrateCompare, TheRecordOfDeletesIsCompared) {
+  Bed bed;
+  bed.v18.delete_seen(bed.bed.key);
+  bed.migrate_with_manifests();
+  const auto report = bed.compare();
+  EXPECT_TRUE(report.passed()) << report.summary();
+  const auto* category = report.category("deletes retention/ledger-deleted");
+  ASSERT_NE(category, nullptr) << report.summary();
+  EXPECT_EQ(category->before, 4u);
+  EXPECT_EQ(category->after, 4u);
+  EXPECT_EQ(category->result(), CategoryResult::same);
+}
+
 // The pass reads and authenticates on workers beside the one writing the manifest
 // (TODO/2026-11-19-migrate-speed.md), and the manifest is the one a serial pass writes:
 // the same items in the same order, byte for byte. Sixty more loose objects than the
@@ -414,6 +428,23 @@ TEST(MigrateCompareDamage, ANamedClaimLostOrChanged) {
   std::filesystem::remove(bed.manifests / "damaged");
   change(std::nullopt);
   expect_names(bed.after_damage(), "named claim is lost: " + claim + " claimed 11 released 0");
+}
+
+// A record of a delete lost would let a late claim bring its object back.
+TEST(MigrateCompareDamage, ADeleteRecordLostOrChanged) {
+  Bed bed;
+  bed.v18.delete_seen(bed.bed.key);
+  bed.migrate_with_manifests();
+  const auto& id = bed.v18.loose[1].first;
+  const auto change = [&](std::optional<Bytes> value) {
+    ledger::ObjectTrie trie(bed.v18.state / "retention" / "ledger-deleted", bed.v18.node_local(), {}, test::quiet_logger(), bed.bed.ports.files());
+    trie.apply(std::vector<ledger::ObjectTrie::Change>{{id, std::move(value)}});
+  };
+  change(Bytes(16, 0xee));
+  expect_names(bed.after_damage(), "delete record " + store::to_string(id) + " has changed");
+  std::filesystem::remove(bed.manifests / "damaged");
+  change(std::nullopt);
+  expect_names(bed.after_damage(), "delete record " + store::to_string(id) + " is lost");
 }
 
 // Each operation of the journal is named for what it is.

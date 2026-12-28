@@ -406,6 +406,28 @@ TEST(MigrateState, ClaimsThatNameTheirSpaceMigrateWithTheRest) {
   EXPECT_EQ(v18.migrate().ledgers_migrated, 0u);
 }
 
+// The record of the deletes a node has seen is re-sealed both ways: left under the old key it would not
+// open, and read as empty it would let a late claim bring back what a delete removed. The layout gone
+// back to does not read it, and it is right still when the state comes forward again.
+TEST(MigrateState, TheRecordOfDeletesMigratesWithTheRestAndGoesBack) {
+  StoreBed bed;
+  V18State v18(bed);
+  v18.delete_seen(bed.key);
+  const auto keeps = [&](std::shared_ptr<const domain::StorageKey> key) {
+    ledger::DeleteRecords deletes(v18.state / "retention" / "ledger-deleted", std::move(key), test::quiet_logger(), bed.ports.files());
+    EXPECT_EQ(deletes.size(), 1u);
+    EXPECT_TRUE(deletes.covers(v18.loose[1].first, {v18.origin, 21}));
+    EXPECT_FALSE(deletes.covers(v18.loose[1].first, {v18.origin, 22}));
+  };
+  EXPECT_EQ(v18.migrate().ledgers_migrated, 8u);
+  keeps(v18.node_local());
+  MigrationOptions back;
+  back.cache = v18.cache;
+  back.files = &bed.ports.files();
+  EXPECT_EQ(migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), back).ledgers_migrated, 8u);
+  keeps(bed.key);
+}
+
 // A migrated marker keeps the node id it was written with, and the pool
 // refuses another node's disk: an id that differs is refused here, before any
 // write, not by the node that later cannot open the disk.

@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "dagda/ledger/delete_records.h"
 #include "dagda/ledger/held_ledger.h"
 #include "dagda/ledger/reference_counts.h"
 #include "dagda/ledger/retention.h"
@@ -252,6 +253,14 @@ struct V18State {
     claims.retain_named(contract::RetentionClass::control, {{{space, contract::ClaimKind::commit, origin, 12}, {control_objects[0].first}}});
     EXPECT_TRUE(claims.compact_if_needed(0));
     claims.retain_named(contract::RetentionClass::data, {{{space, contract::ClaimKind::put, origin, 13}, {packed[1].first}}});
+  }
+
+  // The record of a delete this node has seen, as a node that keeps one leaves it: its totals, one
+  // object, and its clock's head and page.
+  void delete_seen(std::shared_ptr<const domain::StorageKey> key) const {
+    ledger::DeleteRecords deletes(state / "retention" / "ledger-deleted", std::move(key), quiet_logger(), ports.files());
+    deletes.note(std::vector<ObjectId>{loose[1].first}, {{origin, 21}}, {}, 1'000);
+    EXPECT_EQ(deletes.size(), 1u);
   }
 
   // Domain v1's storage key from the cluster key file as it is now.

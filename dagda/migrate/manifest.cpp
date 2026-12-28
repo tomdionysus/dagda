@@ -1342,6 +1342,12 @@ void Pass::read_ledgers(ManifestFile& file) {
     if (std::filesystem::exists(_state / "retention" / named, ec))
       read_trie(file, "5\x01" + named, "claims retention/" + named, SectionKind::named_claims, _state / "retention" / named);
   }
+  // So is what a node keeps of the deletes it has seen.
+  if (std::filesystem::exists(_state / "retention" / "ledger-deleted", ec))
+    read_trie(file,
+              "5\x01"
+              "ledger-deleted",
+              "deletes retention/ledger-deleted", SectionKind::deleted, _state / "retention" / "ledger-deleted");
   read_claim_frames(file);
   read_trie(file,
             "6\x01"

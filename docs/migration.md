@@ -65,9 +65,10 @@ on the first record that opens), a retention checkpoint from before the
 claims ledger or claims with no `ledger` marker, and every ledger probed.
 The tool reads only the ledgers it knows by name: `ledger/control`,
 `ledger/data-*`, `ledger/referenced/{extents,nodes}`,
-`retention/{claims.log,ledger-data,ledger-control}` and the two
-`retention/unreferenced-*.bin`, and with `--heads` the metadata below. Everything
-else under the state is left byte for byte, `metadata/` among it without `--heads`.
+`retention/{claims.log,ledger-data,ledger-control}`, the ledgers of a state written
+since claims named their space (`retention/ledger-{data,control}-named` and
+`retention/ledger-deleted`) and the two `retention/unreferenced-*.bin`, and with
+`--heads` the metadata below. Everything else under the state is left byte for byte, `metadata/` among it without `--heads`.
 
 Exit code 0 means the state is v19 (migrated now, or already); 1 means
 refused or failed, with the reason on standard error; 2 is a usage error.
@@ -194,6 +195,7 @@ by category:
 | held | Every record of `ledger/control` and `ledger/data-*`, read as a store would with the journal applied; `seeded`, `verify-next` | `object <id> is no longer held` |
 | claims and dots | Every record of `retention/ledger-{data,control}`, decoded; every frame of `retention/claims.log`, whole | `claim on <id> changed from adds {...} removed {...} to ...`, `frame 3 is lost: add class 0 dot ...` |
 | claims that name their space | Every record of `retention/ledger-{data,control}-named`, where the state has them, decoded | `named claim is lost: object <id> space <hash> commit by <author> claimed 11 released 0` |
+| deletes | Every record of `retention/ledger-deleted`, where the state has one, byte for byte | `delete record <id> is lost`, `delete record <id> has changed` |
 | reference counts | Every count in `ledger/referenced/{extents,nodes}`; `state` (root and totals) | `count of <id> changed from 2 to 3` |
 | sightings | Every first sighting of each table, in the clear before and sealed after | `sighting of <id> changed from A to B` |
 | other files | Every other regular file under the state and each store, by size and SHA-256, so nothing is left out for not being known | `file availability/last-survey.bin has changed` |
@@ -308,7 +310,10 @@ numbers, those this node gave and those a head says are closed. Macha
 would not see the first, and would collect what it keeps; for the second it would
 not open the ledger, nor for the third the author file or the head. A state that
 holds any of them is refused by name before the
-first write, and goes back only as the copy made before it moved forward.
+first write, and goes back only as the copy made before it moved forward. The
+record of the deletes the node has seen (`retention/ledger-deleted`) goes back
+with the rest: layout v18 does not read it, and it is still right when the state
+comes forward again.
 
 ## The metadata
 
