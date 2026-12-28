@@ -374,6 +374,81 @@ TEST(NodeMaintenance, TheRegisterSpacesAnswerWhatTheirHeadsName) {
   a.stop();
 }
 
+// What nothing refers to leaves every holder (the maintainer, 2026-12-21), however its copy came. A
+// member that joins after a commit gets the head's tree by reading it, not from the commit, and once
+// the head has moved on and the grace has passed that copy goes there as it does on the author. The
+// author's walk of the new member is over before the read, so nothing but the read brings the copy.
+TEST(NodeMaintenance, ATreeNodeFetchedByAReadGoesOnceNoHeadNamesIt) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  // The passes' own: the spaces' CONTROL epoch moves by it, and a removal needs a later epoch than the first sighting.
+  dannan::test::SteppedTime steady;
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 2h;
+  options.maintenance.time = &steady;
+  options.store.replication = 2;
+  options.store.write_copies = 2;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  a.start();
+  const auto space = open_registers(a, "test/gc-fetched-tree");
+  (void)commit_refs(a, space, "k", {});
+  auto* opened = a.dagda_node().spaces()->find(space);
+  ASSERT_NE(opened, nullptr);
+  const auto root_now = [&] {
+    const auto view = opened->current();
+    return view ? opened->fields(*view).root : std::nullopt;
+  };
+  const auto before = root_now();
+  ASSERT_TRUE(before);
+  ASSERT_TRUE(a.control().has(*before));
+
+  b.start();
+  ASSERT_TRUE(cluster.converged());
+  const auto walked = [&] {
+    const auto lines = a.log().lines();
+    return std::any_of(lines.begin(), lines.end(), [](const auto& line) { return line.find("every claim made here is made on") != std::string::npos; });
+  };
+  ASSERT_TRUE(test::wait_until(walked, 60s)) << "the walk of the new member never ended";
+  ASSERT_FALSE(b.control().has(*before)) << "there before any read, so nothing is tested";
+  ASSERT_EQ(open_registers(b, "test/gc-fetched-tree"), space);
+  ASSERT_TRUE(b.api().registers().get(space, "k", register_deadline).finished);
+  ASSERT_TRUE(b.control().has(*before)) << "the read did not fetch the tree";
+
+  // A commit's stamp follows the machine's clock, and is refused far ahead of this one: brought up to it.
+  const auto advance = [&](std::chrono::milliseconds by) {
+    wall.advance(by);
+    steady.advance(by);
+  };
+  advance(std::chrono::milliseconds(ports.wall().unix_ms() - wall.unix_ms()));
+  (void)commit_refs(a, space, "k", {});
+  (void)commit_refs(a, space, "more", {});
+  const auto after = root_now();
+  ASSERT_TRUE(after);
+  ASSERT_NE(*after, *before);
+  EXPECT_TRUE(b.api().heads().read(space, HeadRead::converged, register_deadline).finished);
+  EXPECT_TRUE(b.api().registers().get(space, "more", register_deadline).finished);
+  // The passes that release and first see it unreferenced, then those past the grace.
+  for (int pass = 0; pass < 4; ++pass)
+    for (auto* node : {&a, &b}) (void)node->run_maintenance_once();
+  EXPECT_TRUE(a.control().has(*before) && b.control().has(*before)) << "freed inside the grace";
+  advance(3h);
+  const auto passes_until = [&](const std::function<bool()>& done) {
+    return test::wait_until(
+        [&] {
+          for (auto* node : {&a, &b}) (void)node->run_maintenance_once();
+          advance(10min);
+          return done();
+        },
+        60s);
+  };
+  ASSERT_TRUE(passes_until([&] { return !a.control().has(*before); })) << "the author never freed it, so the reader's copy says nothing";
+  EXPECT_TRUE(passes_until([&] { return !b.control().has(*before); })) << "the copy a read fetched is never collected";
+  for (auto* node : {&a, &b}) EXPECT_TRUE(node->control().has(*after)) << node->name() << " dropped a tree node its head names";
+}
+
 // Lugh's finding (2026-12-25): a space nobody has founded holds the genesis record alone, which says
 // nothing of what the cluster wrote. An inventory counts it as naming nothing, so it holds no sweep
 // back, and leaves no view of it: a read after the inventory asks the members and founds, as one
