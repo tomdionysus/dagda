@@ -523,6 +523,29 @@ void a_commit_over_a_missing_object_is_refused(bool control) {
 TEST(NodeDeclaredSpaces, ACommitOverAMissingDataObjectIsRefusedAndSaysWhich) { a_commit_over_a_missing_object_is_refused(false); }
 TEST(NodeDeclaredSpaces, ACommitOverAMissingControlObjectIsRefusedAndSaysWhich) { a_commit_over_a_missing_object_is_refused(true); }
 
+// Only what a commit brings is asked for. An object the parent already named may be held by a member that is away, so
+// a commit that names it still is made, and never fails for it.
+void a_commit_that_still_names_what_is_away_is_made(bool control) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  const auto away = control ? control_object(a, 102) : data_object(a, 102);
+  ASSERT_TRUE(put(a, space, "k", {ref_to(away, control)}));
+  // The commit's repeat puts CONTROL here again; it is done before the copy goes.
+  ASSERT_TRUE(a.dagda_node().spaces()->exchange(space)->wait_replicated(call_deadline));
+  ASSERT_TRUE(control ? a.control().remove(away) : a.data().remove(away));
+  const auto brought = control ? control_object(a, 103) : data_object(a, 103);
+  auto second = ref_to(brought, control);
+  second.start = 1;
+  EXPECT_TRUE(put(a, space, "k", {ref_to(away, control), second})) << "refused for an object the parent already named";
+  EXPECT_FALSE(control ? a.control().has(away) : a.data().has(away)) << "held here after all, so nothing is tested";
+  a.stop();
+}
+TEST(NodeDeclaredSpaces, ACommitThatStillNamesDataWhoseHolderIsAwayIsMade) { a_commit_that_still_names_what_is_away_is_made(false); }
+TEST(NodeDeclaredSpaces, ACommitThatStillNamesControlWhoseHolderIsAwayIsMade) { a_commit_that_still_names_what_is_away_is_made(true); }
+
 // Forced test 11e: what a merge brings that no commit here put. While the merge is made, a peer's own merge of
 // the same two heads arrives with a change that lets the object go, and every wait runs out. The merge is published
 // all the same, beside the peer's, and what it names is here until a later merge drops it.
