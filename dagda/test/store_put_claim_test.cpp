@@ -16,6 +16,7 @@
 #include <chrono>
 #include <future>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -672,6 +673,80 @@ TEST(StorePutClaim, AnOffersDebtWhoseNumberClosedAtTheMemberIsStillPaid) {
   EXPECT_TRUE(test::wait_until([&] { return a.store().control_owed_count() == 0; }, 30s));
   EXPECT_TRUE(away.control().has(id));
   EXPECT_FALSE(claimed(away.claims(), RetentionClass::control, id));
+}
+
+// Work that reaches a member and waits there past the end its sender gave it. The design: "Every
+// claim-bearing message carries its deadline, and a receiver refuses one past it", so that a sender
+// that has waited out its deadline knows nothing of its own can still land. The end travels as time
+// left, and the member counts it from the frame's arrival. Every slot of the member's devices is held
+// until the sender has given up, then one is freed: the late request is served first (the wait is in
+// order), then a second one, whose answer says the first is over.
+struct LateWork {
+  LateWork() : a(cluster.add("a", copies(1))), b(cluster.add("b", copies(1))) {
+    cluster.start_all();
+    if (!cluster.converged()) throw std::runtime_error("the two nodes did not meet");
+  }
+
+  void hold_every_slot() {
+    while (auto slot = b.io()->try_control()) slots.push_back(std::move(*slot));
+    if (slots.empty()) throw std::runtime_error("no slot to hold");
+  }
+  uint64_t waits() { return b.io()->stats().control_waits + b.io()->stats().data_waits; }
+
+  dannan::net::CallOutcome ask(dannan::net::MessageType type, Bytes payload, std::chrono::milliseconds end) {
+    for (const auto& record : a.context().nodes().active())
+      if (record.id == b.id()) return a.context().routes().call_and_wait(record, type, std::move(payload), dannan::sched::FrameType::loader, end);
+    throw std::runtime_error("a does not see b");
+  }
+  static bool taken(const dannan::net::CallOutcome& outcome) { return outcome.reply && outcome.reply->type == dannan::net::message::ok; }
+
+  // Sends `late`, which gives up while b has no slot for it, and then `next`, which b answers.
+  void run(dannan::net::MessageType type, Bytes late, Bytes next) {
+    hold_every_slot();
+    const auto calls = b.calls_of(type);
+    const auto waited = waits();
+    EXPECT_FALSE(taken(ask(type, std::move(late), 300ms)));
+    ASSERT_EQ(b.calls_of(type), calls + 1) << "the late request never reached b";
+    ASSERT_GT(waits(), waited) << "the late request did not wait for a slot";
+    slots.pop_back();
+    EXPECT_TRUE(taken(ask(type, std::move(next), 10s)));
+    slots.clear();
+  }
+
+  Cluster cluster;
+  test::ClusterNode& a;
+  test::ClusterNode& b;
+  std::vector<IoReserve::Slot> slots;
+};
+
+TEST(StoreLateWork, AClaimIsNotMadeOnceItsSenderHasGivenUp) {
+  LateWork late;
+  const auto bytes = pattern(4096, 71);
+  const auto other = pattern(4096, 72);
+  const auto id = object_id(bytes);
+  const auto next = object_id(other);
+  ASSERT_TRUE(late.b.control().put(id, bytes));
+  ASSERT_TRUE(late.b.control().put(next, other));
+  const auto claim = [&](const ObjectId& named) { return message::encode_retain({RetentionClass::control, {late.a.id(), 9}, {named}, std::nullopt}); };
+  late.run(message::retain_objects, claim(id), claim(next));
+  EXPECT_TRUE(late.b.claims().retained(RetentionClass::control, next));
+  EXPECT_FALSE(late.b.claims().retained(RetentionClass::control, id)) << "a claim was made after its sender's deadline";
+}
+
+TEST(StoreLateWork, AClaimedPutIsNotStoredOnceItsSenderHasGivenUp) {
+  LateWork late;
+  const auto bytes = pattern(4096, 73);
+  const auto other = pattern(4096, 74);
+  const auto id = object_id(bytes);
+  const auto next = object_id(other);
+  const auto put = [](const ObjectId& named, const Bytes& data, uint64_t number) {
+    return message::encode_object(named, data, std::nullopt, {}, {}, claim_of(number));
+  };
+  late.run(message::put_object, put(id, bytes, 1), put(next, other, 2));
+  EXPECT_TRUE(claimed(late.b.claims(), RetentionClass::data, next));
+  EXPECT_TRUE(late.b.data().has(next));
+  EXPECT_TRUE(late.b.claims().named_claims(RetentionClass::data, id).empty()) << "a put's claim was made after its sender's deadline";
+  EXPECT_FALSE(late.b.data().has(id)) << "a put was stored after its sender's deadline";
 }
 
 }  // namespace
