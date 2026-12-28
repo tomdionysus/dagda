@@ -5,7 +5,7 @@ For Macha's session, when it opens. By reading only (28 December 2026): Macha at
 
 ## The fault
 
-Asked to claim CONTROL objects, Dagda 0.5.1, 0.6.1, 0.7.0 and 0.8.6 drop each one this node lacks and
+Asked to claim CONTROL objects, Dagda 0.5.0, 0.5.1, 0.6.1, 0.7.0 and 0.8.6 drop each one this node lacks and
 cannot fetch, and still answer `held_here = true`, even when every object was dropped. `unheld` is
 filled for DATA alone. So on those versions a caller cannot see the loss, and no change in Macha helps
 before it is on 0.9.0.
