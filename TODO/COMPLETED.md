@@ -4,6 +4,30 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 2026-12-28 - The mends and their breaks on 66dc8acf (runmends.sh, build-host-3), suite stopped at 823
+
+Two earlier starts gave no counts (a compile error; test-tmp not writable by `nobody`). Third start, 03:12Z. Suite: 823 of 2307 ran, 65 red, stopped by hand at about 03:21Z because every failure in all 65 was `the store sent dagda/have_control_objects as loader`; in Context 2, ThreeInARow 1, HeadsCaughtUp, HeadsExchange, HeadsSpace, HeadsPolicy, HeadsMessages, HeadsReconcile, HeadsSurvey, HeadsOfflineRestamp, NodeHeads 2, NodeHeadsRestored 2. Cases after that point did not run.
+
+What was read (moved from the plan):
+
+- *Read:* run7e, 1034 of 1036, the two failures known (`COMPLETED.md`, with the facts run and its 12 traced causes). Three of its twelve cases still owe a proper red: the two lost-node cases (in the run above) and the merge's, by its replacement `WhatAMergeBringsBackStaysThoughThisNodeHadLetItGo`.
+- *What this run adds to the lists below.* Red by design: `ACommitOverAMissing{Data,Control}...` 2, `ALateRepeatOfAClaimDoesNotPlaceAgainTheDataAMemberRemoved`. Green: `WhatAMergeBringsBack...`, `ACommitThatStillNames...` 2, the later commit and the other space, the manifest pass over planted files, `MigrateCopies.ACopyThatDoesNotOpen...`. Red under a new break: the merge's two holds out 1; the parent's objects checked too 1 of 2 (DATA; nothing checks CONTROL yet, so that half stays green); the manifest pass doing what a store's open does to its files 1. Owed still: the breaks for the late repeat's guards, which need its mend.
+- *Read so far of the third start (03:14Z), named groups on the unbroken tip.* All green, no skip: owed 4, ticket 1, classes 1, ledger 2, lost 2, skipped 3, found 19, agree 1, pass 1, copies 1. **Not as listed: facts 7 of 15 red (1 wanted), declared 18 of 48 red.**
+  - **A fault of ours in the product, found by the frame class check, 14 cases red by it alone:** `DistributedStore::held_on` (distributed_store.cpp:2781) asks `have_control_objects` in the loader class; the type travels only in the control frame (messages.cpp:51), as its two other senders send it (:4461, :4576). The call never leaves, so **a CONTROL claim owed to a member is never paid by the repeat.** The same kind of fault as `claimed_on`'s. Not in 0.7.0 or 0.8.6: `held_on` is new on this branch. Mend: the control frame for CONTROL, loader for DATA. Its red exists (the 14, by name in the run's log). Written when the run is read.
+  - *Cases red by it whose break's red then proves nothing by itself:* `AHeadDeliveredLater...` (deliver) and `OneHeadIsEnough...` (usable). Look for their own assertion in the red logs; failing that, both breaks run again after the mend.
+  - *Red by design, as listed:* `FactsMissingOr...`, the commit over a missing object 2, `WhatAMergeBringsStaysWithThePeersHeadThePrimary`, the late repeat 3 (two of them also carry the frame fault).
+  - *`WhatAMergeBringsBackStays...` red, not wanted, a fault of the test's:* its premise fails (`released` false). Nothing was swept between the letting go and the merge, so the claim still stood, and in the merge the merge's own hold keeps it (by reading). Mended, not compiled: the object is collected and put again before the merge.
+  - *Not steady, 3 (passed in both facts runs), a fault of the tests' by reading:* `NodeClosedPuts.AnOpenPutIsNeverClosed`, `.AnAnswerIsKeptOnlyWhileItsAuthorIsWanted`, `.AnAuthorLeftHasEveryNumberClosed`. An answer is taken only when every head it names is accepted here (`known_here_locked`, replica.cpp:737), and `b`'s read may end on the commit's history before `accept_commit` arrives. The product is safe: it learns nothing and asks again. Mended, not compiled: `ClosedPair::open` waits for the acceptance. **To be proved by the break `acceptlate`** (no wait, the acceptance held 2 s at `b`): the three must be red every time; if they are not, the cause is another.
+  - *Reds under a break, read:* each red by its own assertion for owedframe 4, ticket, losses, checkpoint, usable, deliver, author, abstain, lostnode 2, founding 3 of 19, parents 1 of 2 (DATA only, as expected), passopens. mergehold proves nothing yet (the case's premise failed).
+  - **`factshead` stayed green under its break, a fault of the test's:** it put the state back by copying, so the replica saw a restored copy and dropped the facts (`Replica::settle_own_files`, replica.cpp:196) before the guarded check was reached. The case now runs both ways, the second with the birth times back too (a whole file system restored, which `OwnFiles` documents as not seen). Must be seen red under the break.
+
+What the run was to show:
+
+  - *Green wanted:* owed 4, ticket 1, classes 1, ledger 2, lost 2, the 3 that were skipped (0 skipped), `SpaceFounding.*` with the other two founding cases, `AgreeFounding.*`.
+  - *Red by design:* `FactsMissingOr...`, `WhatAMergeBringsStaysWithThePeersHeadThePrimary`, the two `ALateRepeat...`; in the suite also shadow, memory wait and mended copy, and the copy count's own.
+  - *Red under its break, all of them:* owedframe 4 (reporting the refused class too), ticket 1, losses 1, checkpoint 1, usable 1, factshead 1, deliver 1, author 1, abstain 1, lostnode 2, founding (its count is read, `SpaceFounding`'s member that does not serve among them).
+  - The ticket case is broken by `claims_synced` answering yes, the code it guards; a refused frame class is `StoreFrameClasses`' own.
+
 ## 2026-12-28 - The facts run and run7e read, the 12 failures traced
 
 Moved from `ACTIVE.md` as written there. What is still owed of it is in `ACTIVE.md`, "Now".
