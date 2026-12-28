@@ -2266,9 +2266,9 @@ bool alone(SimNodes& nodes, size_t i) {
   return std::none_of(roster.begin(), roster.end(), [&](const auto& record) { return record.id != nodes.id(i); });
 }
 
-store::WriteEvidence write_persisted(World& world, test::SimStore& stores, size_t i, const store::Bytes& data) {
+store::WriteEvidence write_persisted(World& world, test::SimStore& stores, size_t i, const store::Bytes& data, Durability level = Durability::persisted) {
   WriteOptions options;
-  options.ack_level = Durability::persisted;
+  options.ack_level = level;
   const auto written =
       call<store::WriteEvidence>(world, [&](auto executor, auto done) { stores.api(i).objects().write(data, options, deadline, executor, done); });
   EXPECT_TRUE(written) << "the write never answered";
@@ -3280,10 +3280,11 @@ TEST(SimStore, CopiesPlacedPastTheBoundOnThoseToClaimAreClaimedByTheWalk) {
 }
 
 // The member is marked before the copy goes, so a node stopped between the copy and its claim still owes it.
+// The copy is a durable write's own, which goes without the object's older claims: a copy the node sends of its own accord carries them.
 TEST(SimStore, ACopyPlacedByANodeStoppedBeforeItsClaimIsClaimedAfterTheRestart) {
   ClaimsOwed c(84, {}, 0, false);
   const auto ids = c.named_before_node_0_joins(1);
-  (void)write_persisted(c.world, c.stores, 2, ClaimsOwed::before_the_join(0));
+  (void)write_persisted(c.world, c.stores, 2, ClaimsOwed::before_the_join(0), Durability::durable);
   ASSERT_TRUE(c.until([&] { return c.held_on(0, ids) == 1; })) << "the write placed no copy on the new member";
   ASSERT_EQ(c.claimed_on(0, ids), 0u) << "claimed before the node could be stopped";
   c.nodes.stop(2);

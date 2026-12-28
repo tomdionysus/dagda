@@ -1047,7 +1047,8 @@ class AuthorAlone {
     _b->interpose([this, types](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
                                 const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
       if (type == types.accept_commit && _takes_offers.load()) return std::nullopt;
-      if (type == store::message::put_control_object || type == types.put_history_entry || type == types.put_commit || type == types.accept_commit)
+      if (type == store::message::put_control_object || type == store::message::repeat_claims || type == types.put_history_entry || type == types.put_commit ||
+          type == types.accept_commit)
         return dannan::net::Handled::failed(503, "refused", "the test's reader takes no push");
       return std::nullopt;
     });

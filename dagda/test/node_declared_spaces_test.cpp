@@ -2535,9 +2535,14 @@ struct RepeatPair {
     out.store.claim_repeat_trace = gate.hook();
     return out;
   }
+  // Whether `b` learns of `a`'s generation by notice alone: an advert travels with the roster, which no hook refuses.
+  bool by_notice_alone = false;
   heads::SpaceId open(const std::string& name) {
-    const auto id = open_space(a, test::founded_spec(name));
-    EXPECT_EQ(open_space(b, test::founded_spec(name)), id);
+    auto at_a = test::founded_spec(name);
+    if (by_notice_alone) at_a.generation_advert = "test/heard-by-nobody";
+    // `b` first: `a` then never finds it without the space, which only an advert would undo.
+    const auto id = open_space(b, test::founded_spec(name));
+    EXPECT_EQ(open_space(a, std::move(at_a)), id);
     EXPECT_TRUE(declare(a, id));
     return id;
   }
@@ -2546,7 +2551,23 @@ struct RepeatPair {
     ASSERT_TRUE(bed.cluster.converged());
     space = open(space_name);
   }
+  // Names the object in a commit whose claim lands on `b`: a node with no owner collects only what was once claimed there.
+  void claim_on_b(const store::ObjectId& id) {
+    ASSERT_TRUE(put(a, space, "first", {ref_to(id)}));
+    ASSERT_TRUE(repeated(space));
+    ASSERT_TRUE(b_follows(space));
+    ASSERT_TRUE(b.data().has(id) && b.claims().retained(RetentionClass::data, id)) << "never claimed there, so nothing is tested";
+  }
   bool repeated(const heads::SpaceId& id) { return a.dagda_node().spaces()->exchange(id)->wait_replicated(call_deadline); }
+  // Repair finds a member short over as many passes as its survey takes.
+  bool repairs_until(const std::function<bool()>& done) {
+    return test::wait_until(
+        [&] {
+          (void)a.run_maintenance_once();
+          return done();
+        },
+        90s);
+  }
   bool b_follows(const heads::SpaceId& id) {
     const auto last = accepted_head(a, id);
     return test::wait_until([&] { return accepted_head(b, id) == last; });
@@ -2560,10 +2581,11 @@ TEST(NodeDeclaredSpaces, ALateRepeatOfAClaimDoesNotPlaceAgainTheDataAMemberRemov
   ASSERT_NO_FATAL_FAILURE(at.start());
   const auto id = data_object(at.a, 97);
   ASSERT_EQ(data_object(at.b, 97), id);
-  ASSERT_TRUE(at.repeated(at.space));
+  ASSERT_NO_FATAL_FAILURE(at.claim_on_b(id));
   at.gate.shut(at.b.id(), id);
   ASSERT_TRUE(put(at.a, at.space, "k", {ref_to(id)}));
   ASSERT_TRUE(test::wait_until([&] { return at.gate.reached(); })) << "the repeat never went to the member";
+  ASSERT_TRUE(put(at.a, at.space, "first", {}));
   ASSERT_TRUE(put(at.a, at.space, "k", {}));
   ASSERT_TRUE(at.b_follows(at.space));
   ASSERT_NO_FATAL_FAILURE(collect(at.b, at.bed.wall));
@@ -2612,7 +2634,8 @@ bool brings(const dannan::net::Message& message, const store::ObjectId& id) {
 }
 
 // A caller's delete that reaches `node` alone, as when the deleting node stops before the rest.
-std::optional<store::RemoveState> delete_on(ClusterNode& asker, ClusterNode& node, const store::ObjectId& id, const contract::RetentionClock& observed) {
+std::optional<store::RemoveState> delete_on(ClusterNode& asker, ClusterNode& node, const store::ObjectId& id, const contract::RetentionClock& observed,
+                                            std::string* why = nullptr) {
   const store::message::WritePrincipal writer{{dannan::contract::Principal::Kind::node, dannan::identity::to_string(asker.id())}, "test"};
   for (const auto& record : asker.context().nodes().active()) {
     if (record.id != node.id()) continue;
@@ -2621,6 +2644,7 @@ std::optional<store::RemoveState> delete_on(ClusterNode& asker, ClusterNode& nod
     if (!outcome.reply || outcome.reply->type != store::message::remove_objects_reply) return std::nullopt;
     const auto removal = store::message::decode_removal(outcome.reply->payload);
     if (removal.refused || removal.objects.size() != 1) return std::nullopt;
+    if (why) *why = removal.why;
     return removal.objects.front().state;
   }
   return std::nullopt;
@@ -2637,6 +2661,7 @@ struct DeleteBeforeItsHead : RepeatPair {
   // only path that brings one, and the others do not pass the gate.
   std::shared_ptr<std::atomic<bool>> held_back = std::make_shared<std::atomic<bool>>(true);
 
+  DeleteBeforeItsHead() { by_notice_alone = true; }
   void stop_the_repeat(int n) {
     ASSERT_NO_FATAL_FAILURE(start());
     id = data_object(a, n);
@@ -2655,7 +2680,8 @@ struct DeleteBeforeItsHead : RepeatPair {
   }
   // The delete, then two collection steps, which forget a record that nothing keeps.
   void delete_there(store::RemoveState expected) {
-    ASSERT_EQ(delete_on(a, b, id, {{named.author, named.sequence}}), expected);
+    std::string why;
+    ASSERT_EQ(delete_on(a, b, id, {{named.author, named.sequence}}, &why), expected) << why;
     ledger::PassDue due;
     due.garbage_due = true;
     due.gc_due = true;
@@ -2709,8 +2735,8 @@ struct MemberPastTheClaim : RepeatPair {
     ASSERT_NO_FATAL_FAILURE(start());
     id = data_object(a, n);
     ASSERT_EQ(data_object(b, n), id);
-    ASSERT_TRUE(repeated(space));
-    ASSERT_TRUE(b_follows(space));
+    ASSERT_NO_FATAL_FAILURE(claim_on_b(id));
+    ASSERT_TRUE(nobody_behind());
     keep_heads_from(a, b, {}, [held = held_back, count = brought, what = id](const dannan::net::Message& message) {
       if (!brings(message, what)) return false;
       if (!held->load()) count->fetch_add(1);
@@ -2719,6 +2745,7 @@ struct MemberPastTheClaim : RepeatPair {
     ASSERT_TRUE(put(a, space, "k", {ref_to(id)}));
     ASSERT_TRUE(b_follows(space));
     ASSERT_TRUE(test::wait_until([&] { return b_is_behind(); })) << "the claim is not owed, so nothing is tested";
+    ASSERT_TRUE(put(b, space, "first", {}));
     ASSERT_TRUE(put(b, space, "k", {}));
     ASSERT_NO_FATAL_FAILURE(collect_beside_a_commit(b, bed.wall));
     ASSERT_FALSE(b.data().has(id)) << "not collected there, so nothing is tested";
@@ -2749,8 +2776,7 @@ TEST(NodeDeclaredSpaces, ACopyRepairPlacesIsNotClaimedWhereTheHeadsArePastItsCla
   at.held_back->store(false);
   ASSERT_TRUE(at.nobody_behind()) << "never walked to the end, so the walk may claim the copy and not its placing";
   at.brought->store(0);
-  (void)at.a.run_maintenance_once();
-  ASSERT_TRUE(test::wait_until([&] { return at.brought->load() > 0; })) << "repair sent the member nothing, so nothing is tested";
+  ASSERT_TRUE(at.repairs_until([&] { return at.brought->load() > 0; })) << "repair sent the member nothing, so nothing is tested";
   ASSERT_TRUE(at.nobody_behind()) << "the claim of the placed copy was never settled";
   EXPECT_FALSE(at.b.claims().retained(RetentionClass::data, at.id)) << "claimed under a claim that is over there";
   EXPECT_FALSE(at.b.data().has(at.id)) << "brought back where its heads let it go";
@@ -2813,13 +2839,13 @@ TEST(NodeDeclaredSpaces, AControlCopyWhoseClaimsAreOverThereIsNotCountedRefused)
   ASSERT_NO_FATAL_FAILURE(collect_beside_a_commit(at.b, at.bed.wall));
   ASSERT_FALSE(at.b.control().has(id)) << "not collected there, so nothing is tested";
   ASSERT_TRUE(at.a.control().has(id) && at.a.claims().retained(RetentionClass::control, id)) << "a has heard of the release, so nothing is tested";
-  const auto sent = at.b.calls_of(store::message::repeat_object);
+  const auto sent = at.b.calls_of(store::message::repeat_claims);
   std::optional<store::ControlPush> pushed;
   for (const auto& member : at.a.context().nodes().active())
     if (member.id == at.b.id()) pushed = at.a.store().push_control_to(member, std::vector{id}, 1 << 20, call_deadline);
   ASSERT_TRUE(pushed);
   EXPECT_TRUE(pushed->answered);
-  EXPECT_GT(at.b.calls_of(store::message::repeat_object), sent) << "nothing was sent, so nothing is tested";
+  EXPECT_GT(at.b.calls_of(store::message::repeat_claims), sent) << "nothing was sent, so nothing is tested";
   EXPECT_EQ(pushed->objects_sent, 0u);
   EXPECT_TRUE(pushed->refused.empty()) << "a copy nobody is owed is counted as refused";
   EXPECT_FALSE(at.b.control().has(id)) << "brought back where its heads let it go";
@@ -2845,8 +2871,7 @@ TEST(NodeDeclaredSpaces, TheClaimsMadeWithAPlacedCopyAreNotSentAgain) {
   const auto copies = at.b.calls_of(store::message::repeat_object);
   const auto claims = [&] { return at.b.calls_of(store::message::repeat_claims) + at.b.calls_of(store::message::retain_objects); };
   const auto before = claims();
-  (void)at.a.run_maintenance_once();
-  ASSERT_TRUE(test::wait_until([&] { return at.b.data().has(id); })) << "repair sent the member nothing, so nothing is tested";
+  ASSERT_TRUE(at.repairs_until([&] { return at.b.data().has(id); })) << "repair sent the member nothing, so nothing is tested";
   ASSERT_TRUE(nobody_behind()) << "the claim of the placed copy was never settled";
   EXPECT_EQ(at.b.calls_of(store::message::repeat_object), copies + 1);
   EXPECT_EQ(claims(), before) << "claims the copy brought were sent a second time";
