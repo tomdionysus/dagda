@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 19:40Z).** Repair of what nothing names is closed (`d68ae862`, pin `f84d4f5f`; the whole suite in `COMPLETED.md`).
+**Now (28 December, 19:50Z).** Repair of what nothing names is closed (`d68ae862`, pin `f84d4f5f`; the whole suite in `COMPLETED.md`).
 
 Running:
 - build-host-2, three cores, claim `lanes`: a new tree there (`/srv/dagda-mends`, laid out as build-host-3's), the full build of `feature/space-references`' local tip, lanes and memory waits together (`full3.sh`, `full3.exit`). It replaces the one-core build on build-host-4, stopped.
@@ -19,6 +19,14 @@ Next, in order (the first two are done):
 6. **Straight after the collection rule, a change of its own inside 0.9.0: all crypto behind injected ports** (the maintainer's P0 order; placed by the coordinator, 28 December). Every sealed ledger and the kept proofs file seal and open through the injected suite, their nonces from an injected random source. The bytes on disk do not change. Direct calls of Dannan's `aes_gcm_seal` and open today, by search: `heads/sealed_file.cpp`, `ledger/sealed_journal.cpp`, `ledger/unreferenced_since.cpp`, `store/sealing.cpp` (the objects themselves), `migrate/retag.cpp`, `migrate/legacy_v18.cpp`. Red tests first: `test/contract_ioc_check_test.cpp` fails on a direct call from outside the root and the adapters; files written before the change still open. To read then: where each nonce comes from today, and what the injected call costs on the object path.
 7. **After that, inside 0.9.0 (the coordinator's order, 28 December): the survey's memory must not grow with the store.** Today a peer that holds nothing gets a list of all it lacks: 32 MiB held and a peak of +103 MiB at 1M objects, so about 1 GB at 10M. Page it: memory bounded whatever the object count, with a test that the peak stays flat from 1M to 10M, or a bound stated and enforced. The up to three lists kept for each peer count in it.
 8. **Before the joint upgrade run: the survey measured on a cold page cache and over a real link.**
+
+**GCM nonces: two findings (28 December, by reading; reported to the coordinator, placement awaited; the late claimer waits for the answer).** No counters: every direct seal but the migration's draws 12 random bytes. Bound 2^32 seals per key.
+- *Domain key* (shared by every member, never rotated, so counted over the whole cluster): `store/sealing.cpp` :23, :34, :39 (once per copy written), `heads/replica.cpp` :1031 (each history frame) and :2629 (checkpoint), `heads/cache_seed.cpp:44`. *Node-local key*: the other heads files, `heads/node_pack.cpp:210`, `ledger/sealed_journal.cpp:70`, `ledger/unreferenced_since.cpp:59`. To trace: `heads/own_files.cpp` :149, :207. DurableStore (a key per file) and the wrap (a fresh key) go through the suite.
+- *1. The domain key can pass the bound*, and nothing warns or refuses; the status counts only since the node opened. 2^32 is 1.4 years at 100 seals a second over the cluster, about 5.5 months at 100 writes a second with three copies.
+- *2. `migrate/retag.cpp` leaves two tags under one nonce and ciphertext.* A holder of disk images from before and after the migration can solve for GCM's authentication key H, the same for all data under the domain key, and forge tags. No plaintext leaks; a forged object still fails its hash. To read: whether a forged history frame or checkpoint is caught.
+- *Recommended:* the salted envelope of 13 December inside 0.9.0, after the injected crypto (it changes bytes on disk and touches the way back); a known limit in the upgrade guide for images and backups from before the migration; migrated data is cured only by re-sealing.
+
+**The late claimer's message (shape chosen, not written; the coordinator still to be told it is two names, not one).** `dagda/repeat_claims` (control lane; CONTROL bytes allowed) and `dagda/repeat_object` (data lane; one DATA object's bytes with its claims), one encoding, and a reply. Carries: class, time left, claims of {optional space, dot, ids}, bytes only for exactly one object, the principal. The reply per claim and object: stands, over, absent, or unchecked (the debt stays). Two names so that the route table itself keeps the lanes.
 
 The suite's script on build-host-3: `/srv/dagda-mends/suite6.sh` (once, one core, as `nobody`; it refuses unless the tree is `d68ae862` by checksum and nothing is left to build; `suite6.exit`, `suite6-run.log`). The last one took about 53 minutes on one core.
 
