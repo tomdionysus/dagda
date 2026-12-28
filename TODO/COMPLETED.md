@@ -4,6 +4,11 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## 2026-12-28: the three delete cases mended (`aa6f945a`, build-host-4)
+
+- 3 ran on Dannan `f84d4f5f`: `ALateRepeatOfAClaimDoesNotBringBackWhatADeleteRemovedBeforeItsHeadCame` and `ALateRepeatOfAClaimDoesNotBringWhatADeleteNamedBeforeTheObjectCame` red by their own assertions (the copy and the claim came back), `ALaterCommitIsStillPaidWhereADeleteCameBeforeItsHead` green.
+- The fault was the setup's: a claim could reach the member without the repeat's gate. A traced run did not reproduce it (all three passed their setup), so the path is by reading only: `claim_placed`. Now the member refuses every claim and copy of the object until the delete is made there.
+
 ## 2026-12-28 - The frame class mend on a3942985 (named2.sh, build-host-4)
 
 Dannan `f84d4f5f`, Release, 255 steps, no compile error. Unbroken: owed 4 of 4 green, frame class 1 of 1 green, facts 14 of 15 green, declared 41 of 48 green. The refused class is reported nowhere.
