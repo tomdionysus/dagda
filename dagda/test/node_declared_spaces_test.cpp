@@ -424,6 +424,55 @@ TEST(NodeDeclaredSpaces, AMissingTreeNodeOfAnUndeclaredHeadHidesOnlyWhatIsUnderI
   a.stop();
 }
 
+// Two values with lists of their own, and each tree node under the root away in turn: whichever the walk comes to first, the
+// list that is whole is read, and what it names is named.
+TEST(NodeDeclaredSpaces, AMissingTreeNodeDoesNotStopTheReadOfTheRestOfTheTree) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  const std::vector<store::ObjectId> valued{control_object(a, 114), control_object(a, 115)};
+  for (size_t value = 0; value < valued.size(); ++value) {
+    std::vector<test::NeutralRef> refs{ref_to(valued[value], true)};
+    for (size_t n = 0; n < 600; ++n) {
+      test::NeutralRef gap;
+      gap.start = n + 1;
+      gap.gap = true;
+      gap.id = test::fake_object(1000 * (value + 1) + n);
+      refs.push_back(gap);
+    }
+    ASSERT_TRUE(put(a, space, value ? "m" : "k", refs));
+  }
+  ASSERT_TRUE(a.dagda_node().spaces()->exchange(space)->wait_replicated(call_deadline));
+
+  auto& node = a.dagda_node();
+  const auto* opened = node.spaces()->find(space);
+  const auto view = opened->current();
+  ASSERT_TRUE(view);
+  const auto root = *opened->fields(*view).root;
+  std::set<store::ObjectId> hidden;
+  size_t away = 0;
+  for (const auto& id : tree_nodes(a, space)) {
+    if (id == root) continue;
+    const auto bytes = a.control().get(id);
+    ASSERT_TRUE(bytes);
+    ASSERT_TRUE(a.control().remove(id));
+    ++away;
+    // One made afresh: another keeps what it read of the same heads.
+    heads::HeadsControl undeclared(node.register_spaces(), node.spaces(), a.control());
+    const auto named = undeclared.named(false, {});
+    std::vector<store::ObjectId> lost;
+    for (const auto& object : valued)
+      if (!std::binary_search(named->objects.begin(), named->objects.end(), object)) lost.push_back(object);
+    EXPECT_LE(lost.size(), 1u) << "with " << store::to_string(id) << " away neither list was read";
+    hidden.insert(lost.begin(), lost.end());
+    ASSERT_TRUE(a.control().put(id, *bytes));
+  }
+  EXPECT_GE(away, 2u) << "the lists have no nodes of their own, so nothing is tested";
+  EXPECT_EQ(hidden.size(), valued.size()) << "a list's own node away did not hide what it names, so nothing is tested";
+  a.stop();
+}
+
 // A head may name objects beside its tree, of either kind. They live as what a value names does: kept
 // while the head names them, gone once it does not.
 TEST(NodeDeclaredSpaces, WhatTheHeadNamesBesideItsTreeStaysWhileItDoes) {
