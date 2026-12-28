@@ -105,6 +105,44 @@ So "T of a space", numbered sweeps and sightings stamped by sweep go. Per space 
 caught up or not, and since when. The sightings file keeps its form and its wall-clock times, so an
 older build reads it as written.
 
+#### What local state cannot say (28 December; proposed, waits for the coordinator)
+
+A node also holds DATA copies for spaces whose heads it does not have. One whose claim never got here
+looks, from here, exactly like a stranded object. So "every space on this disk has done its list" is
+not enough, and this node alone may never free such an object. The coordinator's rule: an object is
+freed only when it is known to belong to no live space anywhere.
+
+- **An object never claimed here goes only after every member has answered, for that object, that
+  nothing there keeps it.** This is the question CONTROL has already (`UnkeptSurvey`,
+  dagda/store/unkept.h), widened to DATA. No list of the domain is kept anywhere.
+- **What a member answers.** Kept: a claim, a hold, a put within the grace, or a head of any space
+  there names it. Cannot tell: a space on its disk is not open, not readable, or has not done its
+  first complete list. Not kept: only when neither holds.
+- **What leaves it standing:** a member away, silent or that cannot tell, or one that came
+  meanwhile. Only an answer or a retirement ends that (the maintainer, 21 December). It holds back collection only. Bytes,
+  since when, and the members waited for are shown to the operator.
+- **A member with no space on its disk and no owner** answers "cannot tell" today (unkept.cpp:31), so
+  one storage-only member would stop this for ever. It must answer from its claims, holds and puts,
+  and say that it has no space.
+- **An object whose claims here were all let go** has the same gap on old data: another space, not on
+  this disk, may name it while its claim never got here. So the first complete list of a space also
+  claims what it names on the other holders, as a durable debt. Until every member has said that its
+  lists are done and those claims delivered, every unclaimed object is asked about. After that, one
+  whose claims were let go goes by claims alone, and one never claimed here is still asked about.
+- **Between the answers and the unlink:** claims are read again under the object's lock. A commit that
+  counts this copy has claimed it here; one that did not count it does not need it.
+- **A put in progress:** under a hold, its copy carries the put's claim (seen by every reader through
+  the shadow), so it is not unclaimed, however long the commit takes. Without a hold only the grace
+  protects it, from the last put, as today; the commit must then be refused by name, never succeed
+  over a missing object.
+
+Red tests: a copy for a space not on this disk, its claim never delivered, survives past the grace; the
+same with the member that has the space away, and with that space not open there; an old object nobody
+names is freed once all have answered; it is freed with a storage-only member in the cluster; a copy
+whose own claims were let go, named by a space elsewhere, survives; a put under a hold, the grace
+shortened and the commit held past it, survives and the commit stands; the same without a hold ends in
+a commit refused by name or an object that is there.
+
 ### 4. Ends, so nothing grows without removal
 
 - A put's claim ends as agreed: the naming head arrives, its number is seen closed, the writer
@@ -169,11 +207,8 @@ collected as usual (condition 3). Whether to offer this at all is question 1.
 13. Shrinking in ordinary running (the coordinator's condition 5): a store of 0.7.0 data opened by
     0.9.0, each space's first complete list done; objects replaced after it go within the grace, with
     no operator act, on every member.
-    And what the old line stranded (the coordinator, 28 December): an object held, never claimed here
-    and named by no head goes within the grace once every space on this node's disk has done its first
-    complete list, and stays before that; nothing named goes. This replaces the rule that, with no owner,
-    only what was claimed here and since released is swept (node.cpp, `ensure_collector_locked`).
-    Shown again in the joint upgrade run on 0.7.0 and 0.8.6 data.
+    What the old line stranded is a design question until the coordinator agrees "What local state
+    cannot say" below; its tests are listed there.
 14. Upgraded in place, no found-over (condition 4): 0.9.0 opens a state a released build wrote, alone
     and as a node awaiting the act. From that first open, an object a space names that has no claim
     here stays, past the grace, until that space's first complete list has claimed it; garbage of a
