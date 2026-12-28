@@ -3316,8 +3316,18 @@ struct CommittedControl {
     ASSERT_TRUE(opened && opened->opened) << "on node " << i << ": " << (opened ? opened->why : "never answered");
     space = opened->space;
   }
+  // The spec only lets a commit say that the values name all they reference. Until a head does, the space is not
+  // answered for (RegisterReachability), and nothing here knows what its values name.
+  void declare() {
+    const auto change = test::neutral_mutation([](test::NeutralEditing& editing) { editing.set_note(test::declared_note, "yes"); });
+    const auto made =
+        call<MutationEvidence>(world, [&](auto executor, auto done) { stores.api(2).heads().mutate_delta(space, change, deadline, executor, done); });
+    ASSERT_TRUE(made && made->finished) << "the declaration: " << (made ? made->why : "never answered");
+    _declared = true;
+  }
   // `count` commits on node 2, each of one key whose value names a CONTROL object only node 2 has.
   void commit(size_t count) {
+    if (!_declared) ASSERT_NO_FATAL_FAILURE(declare());
     for (size_t k = 0; k < count; ++k) {
       const auto number = std::to_string(_made++);
       const auto data = bytes("named by the value of key " + number);
@@ -3389,6 +3399,7 @@ struct CommittedControl {
 
  private:
   size_t _made = 0;
+  bool _declared = false;
 };
 
 // The gap found on a live cluster (the coordinator, 2026-12-27): a commit's CONTROL objects were sent once, to
