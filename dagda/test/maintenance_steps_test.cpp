@@ -635,7 +635,7 @@ class MachaLoop {
       if (repair_continue) deadline = std::min(deadline, now + interval);
     }
     // A deferred survey, or a peer to ask again.
-    if (const auto due = _node.availability().due()) deadline = std::min(deadline, std::max(*due, now));
+    if (const auto due = repair.survey_due()) deadline = std::min(deadline, std::max(*due, now));
     _deadline = deadline;
   }
 

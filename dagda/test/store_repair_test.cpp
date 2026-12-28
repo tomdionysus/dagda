@@ -5137,8 +5137,12 @@ struct ReplacedNode {
   std::vector<ObjectId> data;
   std::vector<ObjectId> control;
 
-  void fill() {
-    for (const auto* name : {"a", "b", "c"}) cluster.add(name, repair_alone(3, 3));
+  // `ceiling`: the longest wait between two tries of a CONTROL object.
+  void fill(std::chrono::milliseconds ceiling = RepairOptions{}.control_retry_ceiling) {
+    auto alone = repair_alone(3, 3);
+    alone.repair.control_retry_ceiling = ceiling;
+    alone.repair.control_retry_floor = std::min(alone.repair.control_retry_floor, ceiling);
+    for (const auto* name : {"a", "b", "c"}) cluster.add(name, alone);
     cluster.start_all();
     ASSERT_TRUE(cluster.converged());
     auto& a = cluster[0];
@@ -5312,6 +5316,33 @@ TEST(StoreRepair, OneHolderSendsAReplacedNodeEachControlObject) {
   c.interpose({});
   dannan::contract::Lock lock(mutex);
   for (const auto& id : nodes.control) EXPECT_EQ(sent[id].size(), 1u) << "senders of " << to_string(id);
+}
+
+// The one that should send an object may never manage it: here whichever sends it first is refused
+// it for good. The others must not leave it to that one for ever, or the node stays short.
+TEST(StoreRepair, AnotherHolderSendsWhatTheFirstCannotDeliver) {
+  dannan::contract::Mutex mutex;
+  std::map<ObjectId, NodeId> first;
+  ReplacedNode nodes;
+  ASSERT_NO_FATAL_FAILURE(nodes.fill(2s));
+  ASSERT_NO_FATAL_FAILURE(nodes.replace(Replaced::store));
+  auto& c = nodes.cluster[2];
+  c.interpose([&](MessageType type, const dannan::membership::NodeRecord& peer, const dannan::net::Message& request) -> std::optional<Handled> {
+    if (type != message::put_control_object) return std::nullopt;
+    dannan::contract::Lock lock(mutex);
+    if (first.try_emplace(message::decode_object_view(request.payload).id, peer.id).first->second != peer.id) return std::nullopt;
+    return Handled::failed(503, "storage_busy", "the test takes none from the first");
+  });
+  (void)wait_until(
+      [&] {
+        for (auto* node : {&nodes.cluster[0], &nodes.cluster[1]}) (void)node->run_maintenance_once();
+        return nodes.lacks_control() == 0;
+      },
+      90s);
+  EXPECT_EQ(nodes.lacks_control(), 0u);
+  c.interpose({});
+  dannan::contract::Lock lock(mutex);
+  for (const auto& id : nodes.control) EXPECT_TRUE(first.contains(id)) << "never sent, so nothing is tested: " << to_string(id);
 }
 
 // A node of an older version refuses the question about CONTROL. It counts as not answering
