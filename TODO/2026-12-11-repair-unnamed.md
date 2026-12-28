@@ -20,7 +20,8 @@ The fix goes on that line, beside the CONTROL refill. Points 1 to 4 stand. Point
 
 - *The survey is a second `AvailabilityService`, for CONTROL.* The class becomes a constructor argument; it chooses `held_view`, `not_held`, `lookup` and `size`, the trie's name and the `Unowned` question. Each
   has its own retries, pacing and published lists, so a peer that refuses the CONTROL question fails that survey alone, with nothing to write for it. The CONTROL one learns no classes, and compares records by
-  presence only. A peer is asked if it hosts extents, as today: read first whether a member that hosts none holds CONTROL too, in which case the filter differs by class.
+  presence only. The peers asked
+  differ by class (read, 28 December): DATA's are those that host extents; CONTROL's are every active member that shows Dagda, since `offer_control` offers to all of them. CONTROL takes no notice of `used_of`, which is DATA's: a peer's DATA sweep must not make the CONTROL survey ask again at once.
 - *On the wire:* `TrieName::held_control = 1`; `decode_trie_question` takes both, and an older node refuses it by name. `StorageServer::answer_trie` (storage_server.cpp:177) picks `_control.held_view()` or
   `_data.held_view()` at the root question. A pin carries its trie's name and is found by the name and the root's hash. `pinned_max` stays four
   **for each trie**, not eight in all: `StoreRepair.ATrieDiffPinsAtMostFourSnapshots` holds that a fifth DATA root drops the oldest, and CONTROL's pins must not push DATA's out.
@@ -29,6 +30,12 @@ The fix goes on that line, beside the CONTROL refill. Points 1 to 4 stand. Point
   connection, gives each answer to `note_placed`, and charges the bank the bytes sent. A refusal is retried on the refill's kind of backoff, by the same sender.
 - *Order, a small change from point 6:* two turns of that stage about DATA's in place of one mixed queue, since DATA's queue is keyed by id alone and an id may be in both classes. Objects with fewer copies than the
   copy count go before DATA's step; those short only of "every node" go once DATA's step is complete. Told to the coordinator with the report.
+- *The push's state, decided while writing it (28 December):* a cursor into the survey's own lists for each peer and each of the two parts, never a queue of ids, so its memory does not grow with what is missing. A list
+  published anew starts the cursors again. A refused object is kept for the peer's next try, 1024 for each peer at most; at that number, or when the peer does not answer the presence question, the peer rests
+  until its retry (1 s, doubling to 300 s; a change of members ends the wait) and the others go on. An owner's inventory is asked again as each object is sent, so one let go since the survey is not sent.
+  `DistributedStore::push_control_to` does one batch to one peer (probe, `owe_placed`, puts at the speculative class, `note_placed`) and sends nothing when the probe fails. `Repair` takes the CONTROL survey as a
+  last constructor argument that may be null, so a host that builds its own `Repair` pushes DATA alone until it gives one; `Repair::survey_due()` answers for both surveys. `RepairOwing` gains `push` and
+  `push_credit`. `backlog()` counts CONTROL's short copies too.
 - *Quiet:* the CONTROL survey's lacks join the lists `Repair::quiet_on` compares, its `due()` joins the wake-up, and `begin_stop` reaches both surveys. `settle` takes the stage's end as it takes the refill's.
 
 Tests, red first, none compiled on this line yet: the three `StoreRepair.AReplacedNode*`, `SmallClaimedObjects.*`, `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim`,
