@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 11:03Z).** No cores are held.
+**Now (28 December, 11:06Z).** The first red test of (c) is running on build-host-4 (claimed, 2 cores): `NodeMaintenance.ATreeNodeFetchedByAReadGoesOnceNoHeadNamesIt`, in the worktree of `feature/space-references`, not committed. `fetched.sh` there writes `fetched.exit` (wanted `1/1`, red at "the copy a read fetched is never collected") and `fetched.log`. Then: commit it, release the cores; next the claims message's class (red test: an old frame refused by name), claims recorded where a fetched CONTROL copy is written, then the refill itself.
 - **The whole suite is read** (`aa6f945a`, Dannan `f84d4f5f`; `COMPLETED.md`): 2310 ran, 2268 passed, 42 failed: 41 red by design, 1 test fault (the no-disk case, mend (b)). **The hold on product code is lifted.**
 - **(a) The rewrite and (b) the two mended tests are done** (`COMPLETED.md`). **In hand: (c)**, red tests first, then (d) and (e) in the order below.
 - **(c) The CONTROL refill's design, read again against the away member's pass (28 December, by reading; no code).** It stands (section "Design of its code" below), with these additions:
