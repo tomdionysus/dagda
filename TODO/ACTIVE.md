@@ -1979,15 +1979,27 @@ stops; Dannan 0.16.0 and Dagda 0.9.0 start on the old state; one operator foundi
 object equals the one last written, every removed name stays removed. Late: it waits for Dannan's founding over old stores and step 11.
 Reason: parts proved one at a time do not prove the move of a real cluster's state.
 
-**Agreed by the coordinator (28 December): both released Dagdas, each on its own Dannan, the founding from a stale node and the second read-back. Proposed to Dannan, not yet answered:**
+**Agreed with the coordinator and Dannan (28 December).** Dannan's founding over old stores is unbuilt, so what is said of it is design:
 
-- *Old side:* by CHANGELOG.md no released Dagda is built on Dannan 0.15; 0.7.x and 0.8.x are on 0.14. So two runs: Dagda 0.7.0
-  and 0.8.6, each as released, with its own Dannan. The custody upgrade (`dannan-custody upgrade`) is then an operator step before the founding act.
-- *Workload:* a fixed seed; objects small and large, DATA and CONTROL; registers and head spaces; removes, and names written again after a
+- *Old side:* no released Dagda is built on Dannan 0.15, so two runs: Dagda 0.7.0 and 0.8.6, each as released, with its own Dannan, from
+  the released packages. Dannan runs its own smaller one from 0.15.0, registers only.
+- *Operator steps, each node stopped:* `dannan-custody ceiling` (exit 3: that node would refuse to stamp), then `dannan-custody upgrade`, once;
+  with certificates a new CA, and a new certificate for each node from the public key it prints. Then ONE founding act. No way back
+  once upgraded: each run starts from a kept copy of the old state directories. Dannan writes this in its guide; ours points at it.
+- *Workload (ours):* a fixed seed; objects small and large, DATA and CONTROL; registers and head spaces; removes, and names written again after a
   remove. A record kept outside the cluster holds each name's last acknowledged write. A write whose answer was lost may read back as
-  either value, and is counted apart.
-- *The lost node:* one rejoins before the stop; in a second case one is still behind at the stop, and each of a current and a stale node is the founder in turn.
-- *Check:* from every node, at once and again after collection has run past its grace; `copies()` at the count wanted; no missing CONTROL.
+  either value, and is counted apart. Spaces held only in memory are left out: they are exported and restored at the founding.
+- *Case A:* the lost node rejoins and catches up before the stop.
+- *Case B:* it is still behind at the stop; all nodes named and up. Founding from a current node and from the stale one gives the same data.
+- *Case C:* the act run on the stale node with the others named but down does not complete; nothing is decided until they come.
+- *Case D:* the stale node named alone. As designed it goes through, its values marked "not known to be decided" and `set_reformed` raised; it must
+  never look like a clean founding. Whether the act asks harder is Dannan's open question.
+- *Check (ours):* from every node, at once and again after collection has run past its grace; held copies against the configured count, not `wanted`; no
+  missing CONTROL.
+- *Check (Dannan's, a checker it supplies):* the same node id, seal root, settings and register values; from 0.14 a new node key and cluster id; one first
+  record at generation 1 on every node, its members exactly those named; counters and stamps never backwards; removed registers stay removed;
+  no loss mark in A and B; every old lease void.
+- *Where:* real processes on a claimed Pi. Dannan supplies the act as a command. It is Dannan's step 9, after its step 5 and the model; no date.
 - *Going back* belongs to the collection rethink's test 1, not to this run.
 
 - **28 December, the coordinator:** repair of what nothing names (with the small-cluster case) and one owed lane for each peer are in 0.9.0. Reason: a write accepted on one node must be certain to be copied later, with no read and no host's help.
