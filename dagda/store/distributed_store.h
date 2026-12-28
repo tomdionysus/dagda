@@ -931,7 +931,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// answer; the form with a deadline does.
   bool has_on(const dannan::membership::NodeRecord& target, const ObjectId& id);
   /// The same ended by `deadline`: nothing when the peer did not say by then.
-  std::optional<bool> has_on(const dannan::membership::NodeRecord& target, const ObjectId& id, std::chrono::milliseconds deadline);
+  /// `silent` is set when it did not answer at all, and left when it refused.
+  std::optional<bool> has_on(const dannan::membership::NodeRecord& target, const ObjectId& id, std::chrono::milliseconds deadline, bool* silent = nullptr);
   /// Whether `target` holds each object in a copy that reads back intact
   /// (have_valid_objects, at most 16 ids a request); an id it could not say
   /// for now is left out.

@@ -2981,7 +2981,7 @@ bool DistributedStore::pay_copy(const std::stop_token& stop, const NodeRecord& t
   const auto& [id, claim] = pass.data[debt];
   // The claim is owed to nobody: the copies are, plainly, by the next pass. The other members are asked
   // still, since each has its own answer for a ticket of that claim.
-  const auto close = [&](std::string_view why) {
+  const auto close = [&](const std::string& why) {
     note_put_closed(id, target.id, *claim, why);
     if (pass.votes.close(debt)) {
       owe_plainly(pass.data[debt]);
@@ -3010,7 +3010,7 @@ bool DistributedStore::pay_copy(const std::stop_token& stop, const NodeRecord& t
     OwedLanes& lanes;
     ~Body() { lanes.give_body(); }
   } body{*_owed_lanes};
-  auto data = read_local(_data, _context.buffers(), id);
+  ObjectData data = read_local(_data, _context.buffers(), id);
   if (!data) {
     ReadOptions options;
     options.frame = FrameType::speculative;
