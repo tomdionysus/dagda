@@ -3704,6 +3704,40 @@ TEST_F(OwedPastASilentCheck, AnObjectNeverAnsweredForDoesNotHoldBackTheRest) {
   the_silent_one_is_paid_once_it_answers([&](size_t i) { return stores->api(i).objects().has(first); });
 }
 
+// The claims that follow a copy to a peer: what goes unanswered is which objects it holds, asked before
+// they are made there.
+class OwedPastASilentClaim : public OwedPastASilentPeer {
+ protected:
+  OwedPastASilentClaim() : OwedPastASilentPeer({store::message::have_objects}) {}
+};
+
+TEST_F(OwedPastASilentClaim, ACopyReachesTheOtherWhileTheClaimsOfOneThatLandedGoUnanswered) {
+  node_two_alone();
+  const auto written = write_persisted(world, *stores, 2, bytes("named by a node alone, and owed to both"));
+  ASSERT_TRUE(written.met);
+  const auto space = open_registers(world, *stores, 2);
+  const auto named = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores->api(2).registers().commit(space, {heads::RegisterOp::put("k", bytes("names it"), {written.id})}, deadline, executor, done);
+  });
+  ASSERT_TRUE(named) << "the commit never answered";
+  ASSERT_TRUE(named->mutation.finished) << named->mutation.why;
+
+  silent.arm();
+  nodes.start(0);
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores->api(0).objects().has(written.id) && silent.peer(); }))
+      << "no copy landed, or its claims were not made";
+  ASSERT_EQ(*silent.peer(), nodes.id(0));
+  // Whoever is to ask it has asked it by then.
+  (void)test::run_paced(world, [] { return false; }, std::chrono::milliseconds(200));
+  nodes.start(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return sees_live(nodes, 2, 1, true); }));
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores->api(1).objects().has(written.id); }, at_once)) << "a copy waited on another peer's claims";
+
+  silent.release();
+  const auto claimed = [&](size_t i) { return stores->api(i).claims().retained(contract::RetentionClass::data, written.id); };
+  EXPECT_TRUE(test::run_paced(world, [&] { return claimed(0) && claimed(1); })) << "a copy was never claimed where it landed";
+}
+
 // The retry is far off here: whatever brings a pass is a peer's return.
 class OwedToAQuietPeer : public OwedPastASilentPeer {
  protected:
