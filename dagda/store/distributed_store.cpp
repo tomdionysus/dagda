@@ -4718,6 +4718,9 @@ ControlClaim DistributedStore::retain_control(const std::vector<ObjectId>& input
     return out;
   }
 
+  const auto repeating = [&](const NodeRecord& target, const ObjectId& id) {
+    if (scope == ClaimScope::every_node && _options.claim_repeat_trace) _options.claim_repeat_trace(target.id, id);
+  };
   const auto put_graph_on = [&](const NodeRecord& target) {
     if (target.id == _self) {
       // Not filtered by presence: a put refreshes an existing object's age,
@@ -4726,10 +4729,12 @@ ControlClaim DistributedStore::retain_control(const std::vector<ObjectId>& input
       if (!slot) return false;
       for (const auto& id : ids) {
         const auto bytes = _control.get(id);
+        repeating(target, id);
         if (!bytes || !_control.put(id, *bytes)) return false;
       }
       return true;
     }
+    for (const auto& id : ids) repeating(target, id);
     ControlOffer sent;
     return offer_control_on(target, ids, FrameType::control, sent, remaining);
   };

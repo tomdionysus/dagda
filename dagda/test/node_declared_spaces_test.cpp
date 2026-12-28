@@ -15,10 +15,12 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <functional>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -490,7 +492,10 @@ TEST(NodeDeclaredSpaces, AReplacedHeadIsNotHeld) {
 // Forced test 11e: what a merge brings that no commit here put. While the merge is made, a peer's own merge of
 // the same two heads arrives with a change that lets the object go, and every wait runs out. The merge is published
 // all the same, beside the peer's, and what it names is here until a later merge drops it.
-TEST(NodeDeclaredSpaces, WhatAMergeBringsStaysThoughItsHeadIsReplacedMeanwhile) {
+//
+// Whichever of the two heads is the merge's primary, the lower hash: with the peer's the merge changes nothing the
+// object is named by, and what the peer's head brought is claimed here all the same.
+void what_a_merge_brings_stays(bool ours_is_primary) {
   Bed bed;
   auto options = bed.options();
   options.exchange.write_copies = 1;
@@ -521,17 +526,27 @@ TEST(NodeDeclaredSpaces, WhatAMergeBringsStaysThoughItsHeadIsReplacedMeanwhile) 
 
   // The peer's head, the only one to name the object, which nothing on this node ever claimed.
   auto nodes = heads::ControlTreeNodeStore::for_commit(a.control(), a.store());
-  const auto peer = dannan::identity::NodeId::random();
   auto named = test::make_group(2);
   named.refs = {ref_to(brought)};
-  const auto theirs = test::neutral_branch(base, test::neutral_head_from(base.payload), heads::Dot{peer, 1}, {{"k", named}}, {}, nodes);
+  auto peer = dannan::identity::NodeId::random();
+  const auto of_the_peer = [&] { return test::neutral_branch(base, test::neutral_head_from(base.payload), heads::Dot{peer, 1}, {{"k", named}}, {}, nodes); };
+  auto theirs = of_the_peer();
+  for (int n = 0; n < 200 && (mine.hash < theirs.record.hash) != ours_is_primary; ++n) {
+    peer = dannan::identity::NodeId::random();
+    theirs = of_the_peer();
+  }
+  ASSERT_EQ(mine.hash < theirs.record.hash, ours_is_primary);
   accept(theirs.record);
   ASSERT_EQ(opened->usable_heads().size(), 2u) << "no merge to make, so nothing is tested";
 
   int merges = 0;
   std::optional<bool> here_once_published;
+  bool claimed_once_published = false;
   merge->before = [&] {
-    if (++merges == 2) here_once_published = a.data().has(brought);
+    if (++merges == 2) {
+      here_once_published = a.data().has(brought);
+      claimed_once_published = a.claims().retained(RetentionClass::data, brought);
+    }
     if (merges != 1) return;
     auto let_go = test::make_group(2);
     let_go.refs.clear();
@@ -545,14 +560,19 @@ TEST(NodeDeclaredSpaces, WhatAMergeBringsStaysThoughItsHeadIsReplacedMeanwhile) 
   ASSERT_TRUE(a.api().heads().read(space, HeadRead::converged, call_deadline).finished);
   EXPECT_EQ(merges, 2) << "the merge in hand was not published beside the peer's";
   EXPECT_TRUE(here_once_published.value_or(false)) << "collected under the merge that brings it";
+  EXPECT_TRUE(claimed_once_published) << "named by a head that stands here, held here, and not claimed";
   ASSERT_EQ(opened->usable_heads().size(), 1u);
 
   // Nothing is held past the merge: a commit covers its claim, and the object goes.
   write("after");
   collect(a, bed.wall);
-  EXPECT_FALSE(a.data().has(brought));
+  EXPECT_FALSE(a.data().has(brought)) << "claimed here once: " << a.claims().released(RetentionClass::data, brought)
+                                      << ", claims standing: " << a.claims().claims(RetentionClass::data, brought).adds.size()
+                                      << ", heads: " << opened->usable_heads().size();
   a.stop();
 }
+TEST(NodeDeclaredSpaces, WhatAMergeBringsStaysThoughItsHeadIsReplacedMeanwhile) { what_a_merge_brings_stays(true); }
+TEST(NodeDeclaredSpaces, WhatAMergeBringsStaysWithThePeersHeadThePrimary) { what_a_merge_brings_stays(false); }
 
 // A DATA and a CONTROL object a value named and names no longer, put again since.
 struct PutAgain {
@@ -1954,8 +1974,10 @@ HeadLookup<test::NeutralItem> looked_up(ClusterNode& node, const heads::SpaceId&
                             [answer](HeadLookup<test::NeutralItem> read) { answer->set_value(std::move(read)); });
   return ready.get();
 }
-// Takes the root of the tree the space reads now from this node's disk.
+// Takes the root of the tree the space reads now from this node's disk, once no commit's claims are still being made:
+// making them writes the root again.
 void lose_the_root(ClusterNode& node, const heads::SpaceId& space) {
+  ASSERT_TRUE(node.dagda_node().spaces()->exchange(space)->wait_replicated(call_deadline));
   const auto* opened = node.dagda_node().spaces()->find(space);
   ASSERT_TRUE(node.control().remove(*opened->fields(*opened->current()).root));
 }
@@ -1979,6 +2001,110 @@ TEST(NodeDeclaredSpaces, SoonerAReaderAtAHeadLetGoIsToldToReadAgain) {
   EXPECT_TRUE(again.value);
   EXPECT_FALSE(again.read_again);
   at.a.stop();
+}
+
+// Stops the repeat of a commit's claims as it is about to write one object on one node.
+class RepeatGate {
+ public:
+  // Declared after the nodes: however the test ends, the repeat is let go before they stop.
+  struct Opener {
+    RepeatGate& gate;
+    ~Opener() { gate.open(); }
+  };
+  std::function<void(const dannan::identity::NodeId&, const store::ObjectId&)> hook() {
+    return [this](const dannan::identity::NodeId& target, const store::ObjectId& id) {
+      std::unique_lock lock(_mutex);
+      if (!_at || *_at != std::pair{target, id}) return;
+      _reached = true;
+      _changed.wait(lock, [&] { return !_at; });
+    };
+  }
+  void shut(const dannan::identity::NodeId& target, const store::ObjectId& id) {
+    std::lock_guard lock(_mutex);
+    _at = {target, id};
+    _reached = false;
+  }
+  bool reached() {
+    std::lock_guard lock(_mutex);
+    return _reached;
+  }
+  void open() {
+    {
+      std::lock_guard lock(_mutex);
+      _at.reset();
+    }
+    _changed.notify_all();
+  }
+
+ private:
+  std::mutex _mutex;
+  std::condition_variable _changed;
+  std::optional<std::pair<dannan::identity::NodeId, store::ObjectId>> _at;
+  bool _reached = false;
+};
+
+// A commit is answered before its claims are repeated on every member. A repeat that lands after the object's claim
+// ended and the object was removed never brings it back: here first. A repeat that leaves this node out never
+// reaches the gate, and is done.
+TEST(NodeDeclaredSpaces, ALateRepeatOfAClaimDoesNotBringBackWhatWasRemovedHere) {
+  RepeatGate gate;
+  Bed bed;
+  auto options = bed.options();
+  options.store.claim_repeat_trace = gate.hook();
+  auto& a = bed.cluster.add("a", std::move(options));
+  const RepeatGate::Opener opener{gate};
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  auto* exchange = a.dagda_node().spaces()->exchange(space);
+  const auto id = control_object(a, 95);
+  gate.shut(a.id(), id);
+  ASSERT_TRUE(put(a, space, "k", {ref_to(id, true)}));
+  ASSERT_TRUE(test::wait_until([&] { return gate.reached() || exchange->wait_replicated(0ms); }));
+  ASSERT_TRUE(put(a, space, "k", {}));
+  ASSERT_NO_FATAL_FAILURE(collect(a, bed.wall));
+  ASSERT_FALSE(a.control().has(id)) << "not collected, so nothing is tested";
+  gate.open();
+  ASSERT_TRUE(exchange->wait_replicated(call_deadline));
+  EXPECT_FALSE(a.control().has(id)) << "brought back by the repeat of a claim that is over";
+  a.stop();
+}
+
+// The same on another member, which removed its copy while the node that repeats the claim still holds one.
+TEST(NodeDeclaredSpaces, ALateRepeatOfAClaimDoesNotBringBackWhatAMemberRemoved) {
+  RepeatGate gate;
+  Bed bed;
+  auto options = bed.options(2);
+  options.store.claim_repeat_trace = gate.hook();
+  auto& a = bed.cluster.add("a", std::move(options));
+  auto& b = bed.cluster.add("b", bed.options(2));
+  const RepeatGate::Opener opener{gate};
+  bed.cluster.start_all();
+  ASSERT_TRUE(bed.cluster.converged());
+  const auto space = open_space(a);
+  ASSERT_EQ(open_space(b), space);
+  ASSERT_TRUE(declare(a, space));
+  auto* exchange = a.dagda_node().spaces()->exchange(space);
+  const auto id = control_object(a, 96);
+  ASSERT_TRUE(put(a, space, "first", {ref_to(id, true)}));
+  ASSERT_TRUE(exchange->wait_replicated(call_deadline));
+  ASSERT_TRUE(b.control().has(id) && b.claims().retained(RetentionClass::control, id)) << "never claimed there, so nothing is tested";
+
+  gate.shut(b.id(), id);
+  ASSERT_TRUE(put(a, space, "second", {ref_to(id, true)}));
+  ASSERT_TRUE(test::wait_until([&] { return gate.reached(); })) << "the repeat never went to the member";
+  ASSERT_TRUE(put(a, space, "first", {}));
+  ASSERT_TRUE(put(a, space, "second", {}));
+  const auto last = accepted_head(a, space);
+  ASSERT_TRUE(test::wait_until([&] { return accepted_head(b, space) == last; }));
+  ASSERT_NO_FATAL_FAILURE(collect(b, bed.wall));
+  ASSERT_FALSE(b.control().has(id)) << "not collected there, so nothing is tested";
+  ASSERT_TRUE(a.control().has(id)) << "nothing left to send, so nothing is tested";
+  gate.open();
+  ASSERT_TRUE(exchange->wait_replicated(call_deadline));
+  EXPECT_FALSE(b.control().has(id)) << "brought back by the repeat of a claim that is over";
+  a.stop();
+  b.stop();
 }
 
 // The head is still here and a node of its tree is not: every read that takes a head says it.

@@ -491,6 +491,9 @@ struct DAGDA_EXPORT DistributedStoreOptions {
   std::function<void(std::string_view kind, std::string_view detail)> repair_trace;
   /// Told as a read's local and cache stages end, for tests.
   std::function<void(std::string_view stage)> read_trace;
+  /// Told before each CONTROL object a commit's repeated claim writes on `target`, and here once its bytes are
+  /// read, for tests: it may block, so that something else lands between. Called on the claiming thread.
+  std::function<void(const dannan::identity::NodeId& target, const ObjectId& id)> claim_repeat_trace;
   /// Told, from any thread, as each repair transfer is asked for, answered and stored,
   /// for finding where a transfer's time goes (the harness's trace). Thread-safe.
   std::function<void(std::string_view event)> repair_timing;
