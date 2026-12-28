@@ -39,12 +39,13 @@ constexpr size_t batch_clocks = 64;
 constexpr size_t author_bytes = 16 + 8;
 constexpr size_t reserved_bytes = 16;
 
-// Page 0 is the clock's head, and clock 0 the totals.
+// Page 0 is the clock's head, and clock 0 the totals. The lowest byte goes first in each: the trie parts its keys a byte a level and
+// reads none past the last, so keys that differed only at the end could be written and never read.
 ObjectId clock_key(uint64_t number, uint64_t page) {
   ObjectId out{};
   for (size_t i = 0; i < 8; ++i) {
-    out.bytes[reserved_bytes + i] = static_cast<uint8_t>(number >> (56 - 8 * i));
-    out.bytes[reserved_bytes + 8 + i] = static_cast<uint8_t>(page >> (56 - 8 * i));
+    out.bytes[reserved_bytes + i] = static_cast<uint8_t>(number >> (8 * i));
+    out.bytes[reserved_bytes + 8 + i] = static_cast<uint8_t>(page >> (8 * i));
   }
   return out;
 }
