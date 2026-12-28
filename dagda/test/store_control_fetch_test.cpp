@@ -324,6 +324,83 @@ TEST(StoreControlFetch, ABoundedPullNamesOnlyThePeersThatSaidTheyDoNotHoldIt) {
   EXPECT_EQ(local.lacking, std::vector<dannan::identity::NodeId>{without.id()});
 }
 
+// Repair's form asks in turn, so a member that lacks many objects takes one copy of each over the link and
+// not one from every holder, and is told the bytes it is to pay for.
+TEST(StoreControlFetch, APullInTurnTakesOneCopyThoughEveryPeerHoldsIt) {
+  const auto bytes = pattern(8192, 21);
+  const auto id = object_id(bytes);
+  Cluster cluster;
+  auto& asker = cluster.add("asker");
+  auto& one = cluster.add("one");
+  auto& two = cluster.add("two");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(one.control().put(id, bytes));
+  ASSERT_TRUE(two.control().put(id, bytes));
+
+  ControlObjectFetch fetch(asker.context(), asker.control(), asker.claims(), asker.data().claim_locks());
+  const auto local = fetch.pull_in_turn(id, 10s, {});
+  EXPECT_TRUE(local.held) << local.why;
+  EXPECT_EQ(local.bytes, bytes.size());
+  EXPECT_EQ(asker.control().get(id), std::optional<Bytes>{bytes});
+  EXPECT_EQ(one.calls_of(message::get_control_object) + two.calls_of(message::get_control_object), 1u);
+}
+
+// One bound over the whole of it, whatever each peer does: a silent peer asked first leaves time for the
+// one after it.
+TEST(StoreControlFetch, APullInTurnGivesASilentPeerOnlyItsPartOfTheBound) {
+  const auto bytes = pattern(8192, 22);
+  const auto id = object_id(bytes);
+  dannan::test::Gate gate;
+  Cluster cluster;
+  auto& asker = cluster.add("asker");
+  auto& one = cluster.add("one");
+  auto& two = cluster.add("two");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  std::vector<dannan::identity::NodeId> order;
+  for (const auto& record : asker.context().nodes().active())
+    if (record.id != asker.id()) order.push_back(record.id);
+  ASSERT_EQ(order.size(), 2u);
+  auto& silent = order[0] == one.id() ? one : two;
+  auto& holder = order[0] == one.id() ? two : one;
+  ASSERT_TRUE(holder.control().put(id, bytes));
+  dannan::test::GateOpener opener(gate);
+  never_answers(silent, gate);
+
+  ControlObjectFetch fetch(asker.context(), asker.control(), asker.claims(), asker.data().claim_locks());
+  const auto local = fetch.pull_in_turn(id, 4s, {});
+  EXPECT_TRUE(local.held) << local.why;
+  EXPECT_EQ(local.asked.size(), 2u);
+  EXPECT_EQ(silent.calls_of(message::get_control_object), 1u);
+}
+
+// Nobody answers: it ends at the bound, not at each peer's own, and names both. What cannot be had is the
+// caller's to report, since repair asks for many.
+TEST(StoreControlFetch, APullInTurnEndsAtItsBoundAndNamesTheSilent) {
+  const auto id = object_id(pattern(4096, 23));
+  dannan::test::Gate gate;
+  Cluster cluster;
+  auto& asker = cluster.add("asker");
+  auto& one = cluster.add("one");
+  auto& two = cluster.add("two");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  dannan::test::GateOpener opener(gate);
+  never_answers(one, gate);
+  never_answers(two, gate);
+
+  ControlObjectFetch fetch(asker.context(), asker.control(), asker.claims(), asker.data().claim_locks());
+  const auto started = std::chrono::steady_clock::now();
+  const auto local = fetch.pull_in_turn(id, 600ms, {});
+  EXPECT_LT(std::chrono::steady_clock::now() - started, 10s);
+  EXPECT_FALSE(local.held);
+  EXPECT_EQ(local.bytes, 0u);
+  EXPECT_EQ(local.given_up.size(), 2u);
+  EXPECT_TRUE(local.lacking.empty());
+  EXPECT_EQ(asker.log().count(dannan::status::LogLevel::warn, "control object unavailable"), 0u);
+}
+
 // What nothing refers to leaves every holder (the maintainer, 2026-12-21), and a node frees only what was
 // claimed there and released, so a copy brought here has the claims of the node that sent it: those of its
 // own class, and by either form of the fetch.
