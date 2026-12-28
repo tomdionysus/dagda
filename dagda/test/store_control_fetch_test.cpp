@@ -319,6 +319,52 @@ TEST(StoreControlFetch, ABoundedPullNamesOnlyThePeersThatSaidTheyDoNotHoldIt) {
   EXPECT_EQ(local.lacking, std::vector<dannan::identity::NodeId>{without.id()});
 }
 
+// What nothing refers to leaves every holder (the maintainer, 2026-12-21), and a node frees only what was
+// claimed there and released, so a copy brought here has the claims of the node that sent it: those of its
+// own class, and by either form of the fetch.
+TEST(StoreControlFetch, AFetchedCopyTakesItsSendersClaims) {
+  Cluster cluster;
+  auto& asker = cluster.add("asker");
+  auto& holder = cluster.add("holder");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  dannan::identity::NodeId third;
+  third.bytes.fill(0x33);
+  for (const bool bounded : {false, true}) {
+    SCOPED_TRACE(bounded ? "asked of every peer at once" : "asked in turn");
+    const auto bytes = pattern(4096, bounded ? 18 : 19);
+    const auto id = object_id(bytes);
+    ASSERT_TRUE(holder.control().put(id, bytes));
+    holder.claims().retain_batch(contract::RetentionClass::control, {id}, {holder.id(), 7});
+    holder.claims().retain_batch(contract::RetentionClass::control, {id}, {third, 9});
+    holder.claims().retain_batch(contract::RetentionClass::data, {id}, {asker.id(), 11});
+    ASSERT_TRUE(bounded ? asker.store().ensure_control_local(id, 10s).held : asker.store().ensure_control_local(id));
+    EXPECT_EQ(asker.control().get(id), std::optional<Bytes>{bytes});
+    const std::map<dannan::identity::NodeId, uint64_t> claimed{{holder.id(), 7}, {third, 9}};
+    EXPECT_EQ(asker.claims().claims(contract::RetentionClass::control, id).adds, claimed);
+    EXPECT_FALSE(asker.claims().retained(contract::RetentionClass::data, id)) << "claimed as another class";
+  }
+}
+
+// The form before the reply said its claims, the object alone: kept, it would be a copy no claim speaks for.
+// Refused, saying what it lacks.
+TEST(StoreControlFetch, AReplyThatDoesNotSayItsClaimsIsRefusedByName) {
+  const auto bytes = pattern(4096, 20);
+  const auto id = object_id(bytes);
+  Cluster cluster;
+  auto& asker = cluster.add("asker");
+  auto& peer = cluster.add("peer");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  peer.interpose(answering([&] { return Handled::processed(Message{message::control_object_reply, message::encode_object(id, bytes), {}}); }));
+  EXPECT_FALSE(asker.store().ensure_control_local(id));
+  EXPECT_FALSE(asker.control().valid(id));
+  EXPECT_NE(unavailable_line(asker).find("claims"), std::string::npos) << unavailable_line(asker);
+  const auto local = asker.store().ensure_control_local(id, 5s);
+  EXPECT_FALSE(local.held);
+  EXPECT_NE(local.why.find("claims"), std::string::npos) << local.why;
+}
+
 // The stop ends a bounded pull at once too (law 4): a silent peer never holds the owner's stop for
 // the pull's bound.
 TEST(StoreControlFetch, AStopEndsABoundedPullWhosePeerNeverAnswers) {
