@@ -1802,6 +1802,50 @@ TEST(NodeDeclaredSpaces, ANodeAnswersForTheAuthorsItMade) {
   EXPECT_EQ(answered.authors.own.front(), pair.author);
 }
 
+// A CONTROL object repair brought to a node that was away goes there as it goes elsewhere, once no head
+// names it. The value alone names it, so no read fetches it and the copy is repair's own.
+TEST(NodeDeclaredSpaces, AControlObjectRepairBroughtGoesOnceNothingNamesIt) {
+  Bed bed;
+  auto options = bed.options(2);
+  options.store.write_copies = 1;
+  options.store.owed_copies = false;
+  options.maintenance.time = &bed.steady;
+  auto& a = bed.cluster.add("a", options);
+  auto& b = bed.cluster.add("b", options);
+  bed.cluster.start_all();
+  ASSERT_TRUE(bed.cluster.converged());
+  const auto space = open_space(a);
+  ASSERT_EQ(open_space(b), space);
+  ASSERT_TRUE(declare(a, space));
+  b.stop();
+  ASSERT_TRUE(bed.cluster.dead_to(a, b.id()));
+  const auto index = control_object(a, 90);
+  ASSERT_TRUE(put(a, space, "k", {ref_to(index, true)}));
+
+  b.start();
+  ASSERT_TRUE(bed.cluster.converged());
+  ASSERT_EQ(open_space(b), space);
+  ASSERT_FALSE(b.control().has(index)) << "there before any pass, so nothing is tested";
+  ASSERT_TRUE(test::wait_until(
+      [&] {
+        bed.advance(1s);
+        (void)b.run_maintenance_once();
+        return b.control().has(index);
+      },
+      30s))
+      << "repair never brought it";
+
+  ASSERT_TRUE(put(a, space, "k", {}));
+  ASSERT_TRUE(b.api().heads().read(space, HeadRead::converged, call_deadline).finished);
+  for (int step = 0; step < 5; ++step) {
+    if (step) bed.advance(24h * 11);
+    for (int round = 0; round < 2; ++round)
+      for (auto* node : {&a, &b}) ASSERT_NO_FATAL_FAILURE(sweep(*node, 1));
+  }
+  EXPECT_FALSE(a.control().has(index));
+  EXPECT_FALSE(b.control().has(index)) << "the copy repair brought is kept for good";
+}
+
 // The sooner removal: CONTROL alone, after the retry window and well inside the grace, and only once
 // every member has said that nothing there keeps the object.
 constexpr auto sooner_window = std::chrono::minutes(5);
