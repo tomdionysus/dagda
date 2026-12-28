@@ -5,6 +5,13 @@ shipped and the gate counts.
 
 
 
+## 28 December: the fourteen mended, their names run again (`73edb694`)
+
+build-host-2, arm64, release, three cores, pin `f84d4f5f`; compiled clean. Read 23:28Z: **103 listed, 103 ran, 96 passed, 7 failed, 0 skipped** (the 20 names with `NodeDeclaredSpaces.*` and `LedgerDeleteRecords.*`).
+
+- Green now: thirteen of the fourteen.
+- Red: the six due, named below, each at its own assertion; and `NodeDeclaredSpaces.TheClaimsMadeWithAPlacedCopyAreNotSentAgain` (id 137), traced in `ACTIVE.md`.
+
 ## 28 December: the late claimer's named cases, first run (`6166a458`)
 
 build-host-2, arm64, release, three cores, pin `f84d4f5f`; compiled clean. Read 23:07Z: **819 listed, 819 ran, 799 passed, 20 failed, 0 skipped** (its own cases 224, 12 failed; the touched ones 595, 8 failed).
