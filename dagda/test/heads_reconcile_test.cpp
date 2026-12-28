@@ -1102,6 +1102,7 @@ class TakesNodes final : public heads::ClaimBarrier {
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
   bool retain_control_here(const std::vector<ObjectId>& ids, const heads::Dot&) override {
+    if (control) ++asked;
     if (!claims) return true;
     --claims;
     for (const auto& id : ids) taken += control->remove(id) ? 1 : 0;
@@ -1110,10 +1111,12 @@ class TakesNodes final : public heads::ClaimBarrier {
   dagda::store::LocalStore* control = nullptr;
   std::atomic_int claims{0};
   std::atomic_uint64_t taken{0};
+  std::atomic_uint64_t asked{0};  // Claims asked for since `control` was given.
 };
 
 // Forced test 11f: a commit whose own node is gone by the time it is claimed is made again, and never
-// published naming a node this node does not hold.
+// published naming a node this node does not hold. The claims are counted because the end tells nothing:
+// storing a commit from its delta replays it, which writes a node that was gone back again.
 TEST(HeadsReconcile, ACommitWhoseOwnNodeIsGoneUnderItsClaimIsMadeAgain) {
   TakesNodes barrier;
   auto options = solo();
@@ -1127,6 +1130,7 @@ TEST(HeadsReconcile, ACommitWhoseOwnNodeIsGoneUnderItsClaimIsMadeAgain) {
   write_key(node, "after");
   EXPECT_EQ(barrier.claims, 0);
   EXPECT_GT(barrier.taken, 0u);
+  EXPECT_EQ(barrier.asked, 2u) << "the commit was published as it was, with its node gone";
   EXPECT_TRUE(node.control().has(*head_of(space_on(node).converged()).root));
   EXPECT_TRUE(holds(node, "after"));
 }
@@ -1149,6 +1153,7 @@ TEST(HeadsReconcile, AMergeWhoseOwnNodeIsGoneUnderItsClaimIsMadeAgain) {
   const auto merged = head_of(space_on(node).converged());
   EXPECT_EQ(barrier.claims, 0);
   EXPECT_GT(barrier.taken, 0u);
+  EXPECT_EQ(barrier.asked, 2u) << "the merge was published as it was, with its node gone";
   EXPECT_EQ(replica_on(node).accepted_heads().size(), 1u) << "a head was set aside for a node this node can make again";
   EXPECT_TRUE(node.control().has(*merged.root));
   EXPECT_TRUE(holds(node, "left"));
