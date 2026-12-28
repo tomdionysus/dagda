@@ -5,6 +5,13 @@ shipped and the gate counts.
 
 
 
+## 28 December: the late claimer's named cases, first run (`6166a458`)
+
+build-host-2, arm64, release, three cores, pin `f84d4f5f`; compiled clean. Read 23:07Z: **819 listed, 819 ran, 799 passed, 20 failed, 0 skipped** (its own cases 224, 12 failed; the touched ones 595, 8 failed).
+
+- Due, six: `NodeDeclaredSpaces.WhatAMergeBringsStaysWithThePeersHeadThePrimary`, `StoreLateWork` 2, `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt`, `ALateDeleteDoesNotRemoveACopyPutAgain`, `ADeleteThatAPutOvertookDoesNotRemoveItsCopy`.
+- Not due, fourteen: listed with their causes in `ACTIVE.md`. The 47 breaks have not run.
+
 ## The owed lanes' breaks (28 December, 20:54Z, build-host-2, `b75b9b42`, pin `f84d4f5f`)
 
 Each guard taken out by itself, its own cases run once, the sources then restored and built again (exit "done").
@@ -41,6 +48,7 @@ build-host-3, arm64, release, pin `f84d4f5f`: the test files of `4e6defb9` over 
 The whole suite, once, on the item's final commit: build-host-3, arm64, release, one core, pin `f84d4f5f`, read 19:23Z. **2367 listed, 2357 ran, 2309 passed, 48 failed, 0 skipped;** 10 are disabled in the source and did not run. The coordinator accepted it and the item is closed.
 
 - 45 due red, until their code is written: `LedgerShadowClaims` 17, `NodeDeclaredSpaces` 10, `StoreMemoryWait` 8, `StoreMendedCopy` 3, `StoreLateWork` 2, `StoreUnkept` 2, `NodeSpaceFacts` 1, `StoreLocalStore.APutRefusedForRoom...` (test 19) 1, `StoreRepair.AClaimMadeWhileASurplusCopy...` (test 18) 1.
+- **Corrected 28 December, 23:15Z:** two of the ten `NodeDeclaredSpaces` proved nothing. `TheWalkOfAMemberBehindMakesNoClaimItsHeadsArePast` and `ACopyRepairPlacesIsNotClaimedWhereTheHeadsArePastItsClaim` stopped at their own precondition ("not collected there"), so neither had shown its fault. They count as red only once their setup is mended and they fail by their own assertions.
 - 3 not due, the tests' own faults, mended after it in test files only: `NodeHeads.ACommitIsPublishedOnlyOnceItsObjectsAreClaimed` and `.ACommitNamingTheOnlyCopyMarkedForDeletionIsRefused` (`b1c8adc0`), `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (`336c99a7`).
 - The red maintenance case and the survey's cost: below, and in `2026-12-11-repair-unnamed.md`.
 
