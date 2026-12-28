@@ -380,6 +380,9 @@ class DAGDA_EXPORT Exchange {
   uint64_t remote_epoch() const noexcept { return _remote_epoch.load(std::memory_order_acquire); }
   /// How many times this node announced that its head set moved.
   uint64_t announcements() const noexcept { return _announcements.load(std::memory_order_relaxed); }
+  /// How many offers of an accepted head a present peer did not take, each peer of each offer
+  /// counted. It has the head from its own repair instead. Thread-safe; waits on nothing.
+  uint64_t offers_deferred() const noexcept { return _offers_deferred.load(std::memory_order_relaxed); }
   /// The heads, as the exchange's own survey asks of this node.
   std::vector<Acceptance> certificates() const;
 
@@ -594,6 +597,8 @@ class DAGDA_EXPORT Exchange {
   void observe_roster(const dannan::RosterChange& change) DANNAN_EXCLUDES(_roster_mutex);
   void replication_loop(std::stop_token stop) DANNAN_EXCLUDES(_owed_mutex);
   void offer_to_all(const Record& head, const std::stop_token& stop);
+  // Counts a peer that did not take the head offered, and warns of it, once a minute at most.
+  void note_offer_deferred(const NodeId& peer, uint64_t generation, std::string_view why, const std::stop_token& stop) DANNAN_EXCLUDES(_offer_warned_mutex);
   void claims_loop(std::stop_token stop) DANNAN_EXCLUDES(_owed_mutex);
   bool absorb_events();
   void note_retry_trigger(dannan::contract::TimePoint now);
@@ -616,6 +621,9 @@ class DAGDA_EXPORT Exchange {
   std::atomic_uint64_t _heard{0};
   std::atomic_uint64_t _announcements{0};
   std::atomic_uint64_t _advertised{0};
+  std::atomic_uint64_t _offers_deferred{0};
+  mutable dannan::contract::Mutex _offer_warned_mutex;
+  std::optional<dannan::contract::TimePoint> _offer_warned DANNAN_GUARDED_BY(_offer_warned_mutex);
 
   mutable dannan::contract::Mutex _stalled_mutex;
   mutable std::map<NodeId, dannan::contract::TimePoint> _stalled_until DANNAN_GUARDED_BY(_stalled_mutex);

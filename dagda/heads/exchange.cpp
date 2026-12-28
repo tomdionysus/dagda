@@ -2019,17 +2019,31 @@ void Exchange::offer_to_all(const Record& head, const std::stop_token& stop) {
   std::vector<std::jthread> offers;
   for (const auto& owner : _context.nodes().active()) {
     if (owner.id == self() || stop.stop_requested()) continue;
-    offers.emplace_back([this, owner, &head, &acceptance, &pause] {
+    offers.emplace_back([this, owner, &head, &acceptance, &pause, &stop] {
       try {
         if (!replicate_accepted_head(owner, head, *acceptance, FrameType::read_ahead, pause))
-          _logger.debug("metadata head offer deferred peer=" + owner.host + " generation=" + std::to_string(head.generation));
+          note_offer_deferred(owner.id, head.generation, "the peer did not take it", stop);
       } catch (const MaintenanceStopping&) {
         // The loop sees the stop itself.
       } catch (const std::exception& error) {
-        _logger.debug("metadata head offer deferred peer=" + owner.host + " generation=" + std::to_string(head.generation) + " error=" + error.what());
+        note_offer_deferred(owner.id, head.generation, error.what(), stop);
       }
     });
   }
+}
+
+void Exchange::note_offer_deferred(const NodeId& peer, uint64_t generation, std::string_view why, const std::stop_token& stop) {
+  // One our own stop cut short says nothing of the peer.
+  if (stop.stop_requested() || _stopping) return;
+  const auto deferred = _offers_deferred.fetch_add(1, std::memory_order_relaxed) + 1;
+  {
+    Lock lock(_offer_warned_mutex);
+    const auto now = _time.now();
+    if (_offer_warned && now - *_offer_warned < std::chrono::minutes(1)) return;
+    _offer_warned = now;
+  }
+  _logger.warn("a peer did not take this space's head, and has it from its own repair peer=" + dannan::identity::to_string(peer) +
+               " generation=" + std::to_string(generation) + " deferred_total=" + std::to_string(deferred) + " why=" + std::string(why));
 }
 
 void Exchange::claims_loop(std::stop_token stop) {
