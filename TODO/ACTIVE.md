@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 19:50Z).** Repair of what nothing names is closed (`d68ae862`, pin `f84d4f5f`; the whole suite in `COMPLETED.md`).
+**Now (28 December, 19:55Z).** Repair of what nothing names is closed (`d68ae862`, pin `f84d4f5f`; the whole suite in `COMPLETED.md`).
 
 Running:
 - build-host-2, three cores, claim `lanes`: a new tree there (`/srv/dagda-mends`, laid out as build-host-3's), the full build of `feature/space-references`' local tip, lanes and memory waits together (`full3.sh`, `full3.exit`). It replaces the one-core build on build-host-4, stopped.
@@ -32,7 +32,7 @@ Next, in order (the first two are done):
   - *d. Rotation of the domain key:* a design, not code, and whether 0.9.0 needs it once a is in.
 - *Read since:* `own_files` seals under the node-local key. *Not settled:* whether every read of a history frame computes the record's hash again.
 
-**The late claimer's message (shape chosen, not written; the coordinator was told on 28 December that it is two names, not one).** `dagda/repeat_claims` (control lane; CONTROL bytes allowed) and `dagda/repeat_object` (data lane; one DATA object's bytes with its claims), one encoding, and a reply. Carries: class, time left, claims of {optional space, dot, ids}, bytes only for exactly one object, the principal. The reply per claim and object: stands, over, absent, or unchecked (the debt stays). Two names so that the route table itself keeps the lanes.
+**The late claimer's message: written with its wire tests, on `feature/space-references`, not compiled.** `dagda/repeat_claims` (control lane; CONTROL bytes allowed), `dagda/repeat_object` (data lane; one DATA object's bytes with its claims) and `dagda/repeat_reply`, in `store/messages.{h,cpp}` (`RepeatRequest`, `RepeatedClaim`, `Repeated`); tests `StoreMessages.ARepeat*` 4 and `EachTypeIsItsNamesNumber` (34 types); two fuzz cases. A node from before 0.9.0 refuses both by name. Nothing sends or serves them yet. Next: the remaining red tests of the late claimer (the claims that name no space, a check that cannot run, a record past the grace counted apart), then the handler, which judges and writes under the object's claim stripe, and the senders.
 
 The suite's script on build-host-3: `/srv/dagda-mends/suite6.sh` (once, one core, as `nobody`; it refuses unless the tree is `d68ae862` by checksum and nothing is left to build; `suite6.exit`, `suite6-run.log`). The last one took about 53 minutes on one core.
 
