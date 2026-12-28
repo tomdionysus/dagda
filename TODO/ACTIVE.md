@@ -10,6 +10,8 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 Running: build-host-3, one core, claim `noclaim` to 20:08Z: the whole suite once on `d68ae862`, from 18:38Z. Release the claim when it ends.
 
+Read at 18:43Z, about half way: 19 red. 17 are the shadow claims, due. Two were not on the due list: `NodeHeads.ACommitIsPublishedOnlyOnceItsObjectsAreClaimed` and `.ACommitNamingTheOnlyCopyMarkedForDeletionIsRefused`. Both compared the refusal with its text before it named the objects (the agreed rule: both refusals name them). The product is right; the assertions now ask for the text and the exact id (on `feature/space-references`, not compiled or pushed).
+
 Next, in order:
 1. Read the suite (3).
 2. Done: the survey's cost.
@@ -26,6 +28,9 @@ The suite's script on build-host-3: `/srv/dagda-mends/suite6.sh` (once, one core
 - A debt is settled by the last lane to finish with it, under today's rules (every member heard, forgotten only on a yes from each). A closed number is recorded as owed plainly before the claimed debt goes, then a pass is made due.
 - A CONTROL claim sought on fewer than every node is made on every peer present, and settled at the count sought: the claims walk brings it to every member anyway, so more is no harm.
 - The bodies held at once are bounded over all lanes (four). `recover_lost_control` stays on the owed thread. A stop ends the calls and joins the lanes.
+- A pass is one shared object: the snapshot (`everyone()`, those present, whether all are present and heard) and its work items, each with the lanes not yet finished with it, whether any answered no, was closed, or holds it. One mutex guards it. The rules at settling: a DATA object nobody has any more is forgotten only when every member was heard and none holds it; a set shorter than the configured copies with a member unheard is never settled; CONTROL offers need every member present and a yes from each lane; a CONTROL claim is settled at the vote that reaches the count sought.
+- A debt recorded again while an older pass is open must not be paid by that pass's stale answers. `OwedCopies::owe` returns false for a debt already held and `paid` just removes, so nothing guards this today. Each open pass keeps the debts renewed since it began, marked before `owe`; `paid` is refused for those. Mark and owe, and check and paid, are each one step under one mutex. It needs its own red case.
+- By reading, `ClaimDebts` and `OwedCopies` are safe from several threads, and `ClaimDebts` walks are per member, so lanes can walk different members at once. `begin`, retirement and `_lost_cursor` stay with the owed thread.
 - Still serial after this, a second step with its own red case: `claim_placed`, which claims the copies just placed peer by peer on the owed thread.
 
 In hand on `feature/space-references`, pushed:
