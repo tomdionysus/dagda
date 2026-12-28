@@ -17,7 +17,7 @@ Next, in order:
 2. One report to the coordinator: the suite, the red maintenance case (break `noclaim`), the survey's cost. That closes the item.
 3. The owed lanes, on `feature/space-references` after `d68ae862`, **local only, not pushed until compiled**. Red run: the test files over `d68ae862` (the four `OwedPastASilent*` cases of `286b0b0e`). Then the green run on the tip, then the breaks: `build/scratch/lanes/breaks.sh` with `breaks.py` (since, renew, serial, cursor, quiet, back, firstyes), each to turn its own case red.
 4. `claim_placed`'s serial step: **written, not compiled.** Its case `OwedPastASilentClaim.ACopyReachesTheOtherWhileTheClaimsOfOneThatLandedGoUnanswered` (`4e6defb9`) is to be seen red on `941f706e`, green on `a3260d67`. The owed thread now only sorts the copies that landed and gives them to their peers' lanes (`claim_placed_on`); a lane keeps `placed_claims` at most, and past that the member is walked.
-5. The collection rule (below).
+5. The collection rule (below). **In hand first: a read's wait for memory**, for the eight `StoreMemoryWait.*` cases (design: "A read's wait for memory" in the Decisions). The store's half is written in `build/wt-spacerefs`, not compiled or committed; still to write: the node's ERROR at its opening and the status `store.memory_never_fits` (both from `store::memory_never_fits`), a deadline on each background read, the guide's words.
 
 The suite's script on build-host-3: `/srv/dagda-mends/suite6.sh` (once, one core, as `nobody`; it refuses unless the tree is `d68ae862` by checksum and nothing is left to build; `suite6.exit`, `suite6-run.log`). The last one took about 53 minutes on one core.
 
@@ -1189,6 +1189,11 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **A read's wait for memory** (28 December, Dagda's own, on the coordinator's order: refused at once when it can never fit, woken and not polled, a deadline on every background read).
+  - What a class may ever hold is worked out from the budget's stats: capacity, less control's reserve, then foreground's, then the loader's. Not from Dannan's `Budget::declare`, which takes the reassembly reserve off too and throws when the numbers cannot be told apart. The next Dannan pin adds floors for the loader and for speculative work: they go into this sum with the pin.
+  - One wait for each read, in place of 25 ms slices, so a read keeps its place in the queue. A caller only sets a flag to cancel and wakes nobody, so one thread looks at the flags of the reads that wait and wakes the budget; it sleeps when none waits.
+  - Memory is taken before the DATA credit, so a read that waits for memory holds no credit from work that needs none. One extent serves the local stage and the cache.
+  - A background read with no deadline of its own waits `control_call` at most, and its owner tries again; a foreground one waits `call_no_progress`.
 - **28 December, the coordinator accepted Dagda's change to who sends CONTROL:** the nearest holder sends first; an object still on a peer's list after five to ten minutes (the default `control_retry_ceiling`) may come from any holder, which asks the peer first. Reason: a nearest holder that cannot deliver left the object with nobody to send it.
 - **How a peer is sent CONTROL (28 December, Dagda's own):** repair keeps no queue of ids, only a cursor for each peer in its survey list and at most 1024 refused ids, so it adds no queue that grows with the store. (Since the any-holder change it also keeps, for each peer, the survey's list of one ceiling ago and the one before, so what a peer lacks may be held up to three times over; its cost is to be measured with the survey's.) A peer that does not answer the question is sent nothing and rests until its retry; the others go on. Objects short of copies go before DATA, the rest after it. The nearest holder sends an object; what the peer still lacks a retry ceiling later (five minutes) goes from any holder, or one that cannot deliver would leave the peer short for ever. The full list of choices is in `2026-12-11-repair-unnamed.md`.
 
