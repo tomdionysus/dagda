@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (28 December, 18:38Z).** Repair of what nothing names is written, its named cases read, and pushed (`feature/space-references` at `65da5a06`, pin `f84d4f5f`; counts and breaks in `COMPLETED.md`). The coordinator accepted it and says what closes the item (below).
+**Now (28 December, 18:37Z).** Repair of what nothing names is written, its named cases read, and pushed (`feature/space-references` at `65da5a06`, pin `f84d4f5f`; counts and breaks in `COMPLETED.md`). The coordinator accepted it and says what closes the item (below).
 
 The last break (a repaired copy with no claim) is read: both its cases red, `COMPLETED.md`.
 
