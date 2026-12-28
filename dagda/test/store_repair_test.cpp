@@ -1514,7 +1514,9 @@ TEST_P(SmallClaimedObjects, ComeBackForWhatTheyWeigh) {
     node.claims().retain(GetParam(), id, claim);
     ids.push_back(id);
   }
-  const auto back = [&] { return std::count_if(ids.begin(), ids.end(), [&](const ObjectId& id) { return data ? node.data().has(id) : node.control().has(id); }); };
+  const auto back = [&] {
+    return std::count_if(ids.begin(), ids.end(), [&](const ObjectId& id) { return data ? node.data().has(id) : node.control().has(id); });
+  };
   ASSERT_EQ(back(), 0);
   node.context().events().notify(node.context().events().kind("storage"));
 
@@ -5228,6 +5230,49 @@ TEST(StoreRepair, AReplacedNodeGetsBackTheDataAnInventoryNames) {
     for (auto& node : nodes.cluster.nodes()) node->publish_inventory(provider);
     EXPECT_TRUE(nodes.passes_until([&] { return nodes.lacks_data() == 0; }));
   }
+}
+
+// Two nodes that keep three copies hold all the copies there can be. A third that joins
+// later is owed its copy of everything, named by somebody or not: nobody was away when the
+// objects were written, so no write left a debt to it and only repair can bring them.
+TEST(StoreRepair, ANodeThatJoinsASmallClusterGetsWhatNothingNames) {
+  Cluster cluster;
+  auto& a = cluster.add("a", options(3, 2));
+  auto& b = cluster.add("b", options(3, 2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  WriteOptions write;
+  write.ack_level = Durability::durable;
+  std::vector<ObjectId> data;
+  std::vector<ObjectId> control;
+  for (int n = 0; n < 3; ++n) {
+    const auto object = test::numbered(300 + n);
+    const auto written = a.api().objects().write(std::span<const uint8_t>(object), write, 10s);
+    ASSERT_EQ(written.acknowledged(), 2u);
+    data.push_back(written.id);
+    const auto node = test::numbered(400 + n);
+    control.push_back(object_id(node));
+    ASSERT_TRUE(a.api().control().put(control.back(), std::span<const uint8_t>(node)));
+    ASSERT_EQ(a.api().control().offer({control.back()}).held_by, 2u);
+  }
+  for (int pass = 0; pass < 5; ++pass)
+    for (auto* node : {&a, &b}) (void)node->run_maintenance_once();
+
+  auto& c = cluster.add("c", options(3, 2));
+  c.start();
+  ASSERT_TRUE(cluster.converged());
+  const auto held = [](const std::vector<ObjectId>& ids, auto& store) {
+    return static_cast<size_t>(std::count_if(ids.begin(), ids.end(), [&](const ObjectId& id) { return store.has(id); }));
+  };
+  ASSERT_EQ(held(data, c.data()) + held(control, c.control()), 0u) << "there before any pass, so nothing is tested";
+  (void)wait_until(
+      [&] {
+        for (auto& node : cluster.nodes()) (void)node->run_maintenance_once();
+        return held(data, c.data()) == data.size() && held(control, c.control()) == control.size();
+      },
+      90s);
+  EXPECT_EQ(held(data, c.data()), data.size());
+  EXPECT_EQ(held(control, c.control()), control.size());
 }
 
 // With an owner that names what it keeps, an object it let go is no repair's to send: a
