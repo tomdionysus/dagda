@@ -1042,7 +1042,7 @@ class DistributedStore::OwedLanes {
       next.pass.reset();
     }
     lane.back = false;
-    lane.ended = !next;
+    lane.ended = !next.pass && next.placed.empty();
     return next;
   }
 
@@ -1255,8 +1255,8 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
       _offers(_time, options.object_transfer_call),
       _repair(std::make_unique<RepairState>()),
       _shared(std::make_shared<Shared>()),
-      _owed_lanes(std::make_unique<OwedLanes>()),
-      _memory_waits(std::make_unique<MemoryWaits>(context.budget())) {
+      _memory_waits(std::make_unique<MemoryWaits>(context.budget())),
+      _owed_lanes(std::make_unique<OwedLanes>()) {
   if (!_options.replication) throw std::invalid_argument("the store needs at least one replica");
   // Refused here, loudly: an extent past what the wire carries is written and never
   // copied, and a claim past what a peer takes is refused by every peer.

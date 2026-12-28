@@ -3692,7 +3692,7 @@ TEST_F(OwedPastASilentCheck, AnObjectNeverAnsweredForDoesNotHoldBackTheRest) {
   }
   ASSERT_EQ(stores->node(2).store().owed_count(), 3u);
   const auto first = *ids.begin();
-  silent.only(store::Bytes(first.begin(), first.end()));
+  silent.only(store::Bytes(first.bytes.begin(), first.bytes.end()));
   silent.arm();
   nodes.start(0);
   nodes.start(1);
