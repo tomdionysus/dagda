@@ -2951,9 +2951,9 @@ TEST(NodeDeclaredSpaces, AClaimAboveWhatTheMembersHeadsCoverIsWritten) {
   at.stop();
 }
 
-// Past the number, but with no listing since: what those heads name is not known yet, so the claim is neither made
-// nor called over, and is asked again. The next listing settles it.
-TEST(NodeDeclaredSpaces, AClaimTheMemberHasNotListedPastIsNeitherWrittenNorCalledOver) {
+// Past the number, but with no listing since: a sweep may have taken the copy, so none is brought, and it is asked
+// again. The next listing settles it.
+TEST(NodeDeclaredSpaces, AClaimTheMemberHasNotListedPastBringsNoCopy) {
   Judged at;
   ASSERT_NO_FATAL_FAILURE(at.start());
   const auto unlisted = put(at.a, at.space, "k", {});
@@ -2962,6 +2962,22 @@ TEST(NodeDeclaredSpaces, AClaimTheMemberHasNotListedPastIsNeitherWrittenNorCalle
   at.expect(store::message::Repeated::unchecked, 125, unlisted, at.space);
   ASSERT_NO_FATAL_FAILURE(sweep(at.b));
   at.expect(store::message::Repeated::over, 125, unlisted, at.space);
+  at.stop();
+}
+
+// The same claim where the copy is there already, as a commit's nearly always is: it is made at once, and leaves no
+// debt. The listing that comes to its number ends it, since nothing names the object.
+TEST(NodeDeclaredSpaces, AClaimTheMemberHasNotListedPastIsMadeOnACopyThere) {
+  Judged at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  const auto unlisted = put(at.a, at.space, "k", {});
+  ASSERT_TRUE(unlisted);
+  ASSERT_TRUE(at.b.api().heads().read(at.space, HeadRead::converged, call_deadline).finished);
+  const auto id = data_object(at.b, 134);
+  EXPECT_EQ(at.repeated(134, unlisted, at.space, true), std::optional(store::message::Repeated::stands));
+  EXPECT_TRUE(at.b.claims().claims(RetentionClass::data, id).adds.contains(unlisted.author));
+  ASSERT_NO_FATAL_FAILURE(sweep(at.b));
+  EXPECT_FALSE(at.b.claims().claims(RetentionClass::data, id).adds.contains(unlisted.author)) << "the listing did not end it";
   at.stop();
 }
 
@@ -2979,8 +2995,9 @@ TEST(NodeDeclaredSpaces, AClaimMadeThereAlreadyStandsBeforeAnyListingCoversIt) {
   ASSERT_TRUE(at.b.data().put(id, bytes));
   at.b.claims().retain(RetentionClass::data, id, {unlisted.author, unlisted.sequence});
   EXPECT_EQ(at.repeated(134, unlisted, at.space, true), std::optional(store::message::Repeated::stands));
-  // The next commit's claim is not the one made.
-  EXPECT_EQ(at.repeated(134, next, at.space, true), std::optional(store::message::Repeated::unchecked));
+  // The next commit's claim is not the one made: it is made now, on the copy there.
+  EXPECT_EQ(at.repeated(134, next, at.space, true), std::optional(store::message::Repeated::stands));
+  EXPECT_EQ(at.b.claims().claims(RetentionClass::data, id).adds.at(next.author), next.sequence);
   at.stop();
 }
 

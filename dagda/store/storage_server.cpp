@@ -611,7 +611,6 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
 }
 
 Handled StorageServer::handle_repeat(const dannan::membership::NodeRecord& peer, FrameType frame, const Message& request) {
-  using message::Repeated;
   const auto& source = _context.time().source();
   const auto asked = source.now();
   const auto repeat = message::decode_repeat(request.payload);
@@ -622,47 +621,8 @@ Handled StorageServer::handle_repeat(const dannan::membership::NodeRecord& peer,
   if (auto refused = scope_refusal(peer, repeat.principal)) return std::move(*refused);
   // Past this the sender may have done something else about them, and what it knew then is old.
   const auto late = [&, end = asked + repeat.time_left] { return source.now() >= end; };
-  const auto too_late = [] { return Handled::failed(408, "too_late", "the sender no longer waits for these claims"); };
-
-  // The heads, a space once, before any admission or stripe: they may be read from the device.
-  std::vector<RepeatedClaimCheck> checks;
-  {
-    const auto listing = _ledger ? _ledger->release() : nullptr;
-    struct Read {
-      std::optional<contract::SpaceHeads> heads;
-      bool failed = false;
-    };
-    std::map<contract::SpaceId, Read> read;
-    const ReadSpaceHeads heads = [&](const contract::SpaceId& space) {
-      const auto [found, fresh] = read.try_emplace(space);
-      auto& kept = found->second;
-      if (fresh && _space_heads) {
-        try {
-          kept.heads = _space_heads(space);
-        } catch (const std::exception& error) {
-          kept.failed = true;
-          _logger.debug("a repeated claim is not judged, the heads of its space cannot be read: " + std::string(error.what()));
-        }
-      }
-      if (kept.failed) throw std::runtime_error("the space's heads cannot be read");
-      return kept.heads;
-    };
-    checks.reserve(repeat.claims.size());
-    for (const auto& claim : repeat.claims) checks.emplace_back(_ledger, _deletes.records, listing, heads, claim.space, claim.dot);
-  }
-
-  // Each object's claims, by where their answers go.
-  struct Asked {
-    size_t claim;
-    size_t answer;
-  };
-  std::map<ObjectId, std::vector<Asked>> by_id;
-  size_t count = 0;
-  for (size_t i = 0; i < repeat.claims.size(); ++i)
-    for (const auto& id : repeat.claims[i].ids) by_id[id].push_back({i, count++});
-  std::vector<ObjectId> ids;
-  ids.reserve(by_id.size());
-  for (const auto& [id, claims] : by_id) ids.push_back(id);
+  // Before any admission: it reads the heads, perhaps from the device.
+  const RepeatHere here({_data, _control, _claims, _ledger, _deletes.records}, _space_heads, repeat, _logger);
 
   // Bytes for the DATA device are admitted as a put's; everything else is control work.
   std::optional<DataAdmission> admitted;
@@ -674,76 +634,22 @@ Handled StorageServer::handle_repeat(const dannan::membership::NodeRecord& peer,
     slot = admit_control();
     if (!slot) return busy();
   }
-
-  // Under the object's stripe.
-  const auto standing = [&](const ObjectId& id, const contract::RetentionDot& dot) {
-    if (_data.claim_locks().deleting(id) || !(is_data ? _data.has(id) : _control.has(id))) return false;
-    const auto adds = _claims.claims(repeat.object_class, id).adds;
-    const auto found = adds.find(dot.origin);
-    return found != adds.end() && found->second >= dot.sequence;
-  };
-  std::vector<Repeated> answers(count, Repeated::unchecked);
-  std::optional<Handled> refused;
-  bool stored = false;
-  const auto step = [&](std::span<const ObjectId> part) {
-    if (late()) {
-      refused = too_late();
-      return false;
-    }
-    std::map<ObjectId, std::vector<Asked>> wanted;
-    for (const auto& id : part)
-      for (const auto& one : by_id.at(id)) {
-        const auto judged = checks[one.claim].judge(repeat.object_class, id);
-        if (judged == ClaimJudgement::over) answers[one.answer] = Repeated::over;
-        // Made here already, it needs no judging: a commit no listing has covered yet would keep it owed.
-        if (judged == ClaimJudgement::unchecked && standing(id, repeat.claims[one.claim].dot)) answers[one.answer] = Repeated::stands;
-        if (judged != ClaimJudgement::write) continue;
-        // One a delete has marked is going: not present.
-        answers[one.answer] = Repeated::absent;
-        if (!_data.claim_locks().deleting(id)) wanted[id].push_back(one);
-      }
-    if (wanted.empty()) return true;
-    std::vector<ObjectId> held;
-    for (const auto& [id, claims] : wanted) held.push_back(id);
-    std::vector<ObjectId> missing;
-    try {
-      missing = is_data ? _data.renew(held) : _control.renew(held);
-    } catch (const std::exception& error) {
-      // Neither held nor known to be missing: still owed.
-      _logger.warn("claims not made, an object here could not be renewed: " + std::string(error.what()));
-      for (const auto& [id, claims] : wanted)
-        for (const auto& one : claims) answers[one.answer] = Repeated::unchecked;
-      return true;
-    }
-    for (const auto& id : missing) {
-      if (!repeat.data) {
-        wanted.erase(id);
-        continue;
-      }
-      // Under the stripe the claim is made under: no delete or sweep comes between them.
-      if (is_data ? !_data.put(id, *repeat.data, repeat.classes.value_or(ledger::PutClasses::written(""))) : !_control.put(id, *repeat.data)) {
-        refused = is_data ? put_refused(_data) : Handled::failed(507, "storage_full", "control storage limit reached");
-        return false;
-      }
-      stored = true;
-    }
-    std::map<contract::RetentionDot, std::vector<ObjectId>> by_dot;
-    for (const auto& [id, claims] : wanted)
-      for (const auto& one : claims) by_dot[repeat.claims[one.claim].dot].push_back(id);
-    if (!by_dot.empty()) _claims.retain_dots(repeat.object_class, by_dot);
-    for (const auto& [id, claims] : wanted)
-      for (const auto& one : claims) answers[one.answer] = Repeated::stands;
-    return true;
-  };
-  (void)_data.claim_locks().in_batches(ids, step);
-  if (stored && is_data) {
+  const auto made = here.make(late);
+  if (made.stored && is_data) {
     _activity.note(frame, repeat.data->size());
     _context.events().notify(_storage_event);
-    if (_offers) _offers->arrived(ids.front());
+    if (_offers) _offers->arrived(repeat.claims.front().ids.front());
     advertise();
   }
-  if (refused) return std::move(*refused);
-  return reply(message::repeat_reply, message::encode_repeated(answers));
+  switch (made.end) {
+    case RepeatHere::End::late:
+      return Handled::failed(408, "too_late", "the sender no longer waits for these claims");
+    case RepeatHere::End::no_room:
+      return is_data ? put_refused(_data) : Handled::failed(507, "storage_full", "control storage limit reached");
+    case RepeatHere::End::done:
+      break;
+  }
+  return reply(message::repeat_reply, message::encode_repeated(made.answers));
 }
 
 Handled StorageServer::handle_put(const dannan::membership::NodeRecord& peer, FrameType frame, const Message& request, std::span<uint8_t> writable) {

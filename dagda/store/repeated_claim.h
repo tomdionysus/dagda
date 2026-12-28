@@ -10,11 +10,16 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <vector>
 
 #include "dagda/contract/claim_store.h"
 #include "dagda/contract/horizon.h"
 #include "dagda/contract/object_ledger.h"
 #include "dagda/export.h"
+#include "dagda/store/local_store.h"
+#include "dagda/store/messages.h"
+#include "dagda/store/storage_pool.h"
+#include "dannan/status/log.h"
 
 // A claim made again at a member that may have missed it, or may have had it and let it go. Which of the
 // two it was decides whether it is written: one written again after its object stopped being named would
@@ -40,6 +45,9 @@ enum class ClaimJudgement : uint8_t {
   over = 2,
   /// It cannot be told now: make nothing, and let it be asked again.
   unchecked = 3,
+  /// The commit that made it is past and no listing here has come to it: make it on a copy that is here, which
+  /// the listing that comes to it ends if it is over, and bring no copy, since a sweep may have taken one.
+  held = 4,
 };
 
 /// One claim made again, with what was read of its space before any claim stripe was taken.
@@ -69,6 +77,46 @@ class DAGDA_EXPORT RepeatedClaimCheck {
   const std::optional<contract::SpaceId> _space;
   std::optional<contract::SpaceHeads> _heads;
   bool _unread = false;
+};
+
+/// What a node makes repeated claims on, and what it judges them by. All outlive their user.
+struct DAGDA_EXPORT RepeatReplica {
+  StoragePool& data;                               ///< This node's DATA pool.
+  LocalStore& control;                             ///< Its CONTROL store.
+  contract::ClaimStore& claims;                    ///< Its claims.
+  const contract::ObjectLedger* ledger = nullptr;  ///< Its published listings; none, and only a recorded delete ends a claim.
+  const ledger::DeleteRecords* deletes = nullptr;  ///< What its deletes named; none for no record.
+};
+
+/// One message of claims made again on this node, whoever asks: a peer, or this node of itself.
+class DAGDA_EXPORT RepeatHere {
+ public:
+  /// How it ended.
+  enum class End : uint8_t {
+    done,     ///< Every claim was answered.
+    late,     ///< The sender's time ran out part way: what was made stands.
+    no_room,  ///< The bytes could not be stored: what was made stands.
+  };
+  /// What was made.
+  struct Outcome {
+    /// An answer for each id of each claim, in the request's order. Whole only when done.
+    std::vector<message::Repeated> answers;
+    End end = End::done;  ///< How it ended.
+    bool stored = false;  ///< The bytes were put here, where the object was not.
+  };
+  /// Reads the heads of each claim's space once, through `heads`, so it is made before any admission or claim
+  /// stripe is taken. `request` and what `replica` names outlive this.
+  RepeatHere(const RepeatReplica& replica, const ReadSpaceHeads& heads, const message::RepeatRequest& request, const dannan::status::Logger& logger);
+  /// Judges each claim and makes the ones to be made, a batch of objects at a time under their claim stripes:
+  /// the bytes first where the object is missing, then its claims. `late` is asked before each batch. Waits on
+  /// the state device, and on the device of the object's class; the caller holds the device's admission.
+  Outcome make(const std::function<bool()>& late) const;
+
+ private:
+  const RepeatReplica _replica;
+  const message::RepeatRequest& _request;
+  const dannan::status::Logger& _logger;
+  std::vector<RepeatedClaimCheck> _checks;
 };
 
 }  // namespace dagda::store

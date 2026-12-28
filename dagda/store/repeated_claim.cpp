@@ -7,7 +7,12 @@
 
 #include "dagda/store/repeated_claim.h"
 
+#include <algorithm>
 #include <exception>
+#include <map>
+#include <span>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 #include "dagda/ledger/delete_records.h"
@@ -79,11 +84,121 @@ ClaimJudgement RepeatedClaimCheck::judge(contract::RetentionClass object_class, 
     // meanwhile, and a sweep with it perhaps.
     return listed && listing != _before ? ClaimJudgement::unchecked : ClaimJudgement::write;
   }
-  if (!listed) return ClaimJudgement::unchecked;
+  // No claim of that number has been released here on a listing's word: it ends as one the commit made does.
+  if (!listed) return ClaimJudgement::held;
   if (listing->referenced(object_class, id)) return ClaimJudgement::write;
   const auto inventory = _ledger->inventory();
   if (inventory && inventory->referenced(object_class, id)) return ClaimJudgement::write;
   return ClaimJudgement::over;
+}
+
+RepeatHere::RepeatHere(const RepeatReplica& replica, const ReadSpaceHeads& heads, const message::RepeatRequest& request, const dannan::status::Logger& logger)
+    : _replica(replica), _request(request), _logger(logger) {
+  const auto listing = _replica.ledger ? _replica.ledger->release() : nullptr;
+  struct Read {
+    std::optional<contract::SpaceHeads> heads;
+    bool failed = false;
+  };
+  std::map<SpaceId, Read> read;
+  const ReadSpaceHeads once = [&](const SpaceId& space) {
+    const auto [found, fresh] = read.try_emplace(space);
+    auto& kept = found->second;
+    if (fresh && heads) {
+      try {
+        kept.heads = heads(space);
+      } catch (const std::exception& error) {
+        kept.failed = true;
+        _logger.debug("a repeated claim is not judged, the heads of its space cannot be read: " + std::string(error.what()));
+      }
+    }
+    if (kept.failed) throw std::runtime_error("the space's heads cannot be read");
+    return kept.heads;
+  };
+  _checks.reserve(_request.claims.size());
+  for (const auto& claim : _request.claims) _checks.emplace_back(_replica.ledger, _replica.deletes, listing, once, claim.space, claim.dot);
+}
+
+RepeatHere::Outcome RepeatHere::make(const std::function<bool()>& late) const {
+  using message::Repeated;
+  const bool is_data = _request.object_class == contract::RetentionClass::data;
+  // Each object's claims, by where their answers go.
+  struct Asked {
+    size_t claim;
+    size_t answer;
+    bool may_bring;
+  };
+  std::map<ObjectId, std::vector<Asked>> by_id;
+  size_t count = 0;
+  for (size_t i = 0; i < _request.claims.size(); ++i)
+    for (const auto& id : _request.claims[i].ids) by_id[id].push_back({i, count++, true});
+  std::vector<ObjectId> ids;
+  ids.reserve(by_id.size());
+  for (const auto& [id, claims] : by_id) ids.push_back(id);
+
+  Outcome out;
+  auto& answers = out.answers;
+  answers.assign(count, Repeated::unchecked);
+  const auto step = [&](std::span<const ObjectId> part) {
+    if (late()) {
+      out.end = End::late;
+      return false;
+    }
+    std::map<ObjectId, std::vector<Asked>> wanted;
+    for (const auto& id : part)
+      for (auto one : by_id.at(id)) {
+        const auto judged = _checks[one.claim].judge(_request.object_class, id);
+        if (judged == ClaimJudgement::over) answers[one.answer] = Repeated::over;
+        if (judged != ClaimJudgement::write && judged != ClaimJudgement::held) continue;
+        // One a delete has marked is going: not present.
+        answers[one.answer] = Repeated::absent;
+        one.may_bring = judged == ClaimJudgement::write;
+        if (!_replica.data.claim_locks().deleting(id)) wanted[id].push_back(one);
+      }
+    if (wanted.empty()) return true;
+    std::vector<ObjectId> held;
+    for (const auto& [id, claims] : wanted) held.push_back(id);
+    std::vector<ObjectId> missing;
+    try {
+      missing = is_data ? _replica.data.renew(held) : _replica.control.renew(held);
+    } catch (const std::exception& error) {
+      // Neither held nor known to be missing: still owed.
+      _logger.warn("claims not made, an object here could not be renewed: " + std::string(error.what()));
+      for (const auto& [id, claims] : wanted)
+        for (const auto& one : claims) answers[one.answer] = Repeated::unchecked;
+      return true;
+    }
+    for (const auto& id : missing) {
+      if (!_request.data) {
+        wanted.erase(id);
+        continue;
+      }
+      auto& claims = wanted.at(id);
+      std::erase_if(claims, [&](const Asked& one) {
+        if (!one.may_bring) answers[one.answer] = Repeated::unchecked;
+        return !one.may_bring;
+      });
+      if (claims.empty()) {
+        wanted.erase(id);
+        continue;
+      }
+      // Under the stripe the claim is made under: no delete or sweep comes between them.
+      if (is_data ? !_replica.data.put(id, *_request.data, _request.classes.value_or(ledger::PutClasses::written("")))
+                  : !_replica.control.put(id, *_request.data)) {
+        out.end = End::no_room;
+        return false;
+      }
+      out.stored = true;
+    }
+    std::map<RetentionDot, std::vector<ObjectId>> by_dot;
+    for (const auto& [id, claims] : wanted)
+      for (const auto& one : claims) by_dot[_request.claims[one.claim].dot].push_back(id);
+    if (!by_dot.empty()) _replica.claims.retain_dots(_request.object_class, by_dot);
+    for (const auto& [id, claims] : wanted)
+      for (const auto& one : claims) answers[one.answer] = Repeated::stands;
+    return true;
+  };
+  (void)_replica.data.claim_locks().in_batches(ids, step);
+  return out;
 }
 
 }  // namespace dagda::store
