@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**HOLD (27 December, 23:45Z; the maintainer's order as the coordinator relays it).** The live forge is to be decommissioned. Work done only for it stops: the copy count's place in its upgrade steps, the head walk review, any refill of its CONTROL copies. The runs already started finish and are recorded; nothing new starts, `runcount.sh` and the CONTROL gap's product code included, until the coordinator says what 0.9.0 is to be without the forge. Pushes go to GitHub only, for good (the maintainer, directly, 27 December); this ends the forge mirror. The six branches held off GitHub are in a verified bundle, `build/held-six-2026-12-27.bundle` (whole history; sha256 `bfab4311...`), and are pushed nowhere. The memory answer is under Decisions; its red test is owed when the hold lifts.
+**0.9.0 goes ahead (28 December, 00:06Z; the maintainer through the coordinator: "Finish their releases").** Its scope is as planned: the collection rule's rethink, the CONTROL refill, the missing DATA folder, the copy count as a tool; without the forge's upgrade steps. **The hold on new work ends when the two runs in hand (build-host-2, build-host-3) are read.** First then: read the CONTROL gap's design again against the away member's pass, before any code. The live forge is deleted from all nodes; everything done only for it is void. Pushes go to GitHub only, fast-forward only; the rewrite of a host's name in pushed history stays held until the maintainer's word. The six branches held off GitHub are in `build/held-six-2026-12-27.bundle` (sha256 `bfab4311...`), pushed nowhere. **Ilmarinen plans its completion against 0.9.0 and 0.10.0** and was answered from this plan (28 December); its draft section on Dagda comes here for a check before it goes to the maintainer.
 
 State at 2026-12-27, 23:55Z. Dannan's ids here are those of its rewritten history (`f84d4f5f`, `130851d2`).
 
@@ -1963,6 +1963,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **28 December, the maintainer through the coordinator:** "Finish their releases": 0.9.0 is finished as planned, without the forge's upgrade steps. Reason: the forge is gone; Dagda's other hosted systems still need the release.
 - **27 December, the maintainer directly:** no more pushes to the forge, for good; GitHub only. Reason: the live forge is being decommissioned.
 - **27 December, the coordinator:** a node whose memory can never hold a class's largest extent opens and serves; it logs an ERROR naming the class, the extent and the room, publishes it to the operator, and refuses that class's reads at once by name. Reason: a node that can serve the rest is not refused its start.
 
