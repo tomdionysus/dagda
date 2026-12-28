@@ -3415,12 +3415,19 @@ TEST(SimStore, AnAuthorStoppedBeforeItDeliversLeavesNoPeerWithoutItsControlObjec
   ASSERT_NO_FATAL_FAILURE(c.commit(1));
   c.nodes.network().partition({{0, 1}, {2}});
   ASSERT_NO_FATAL_FAILURE(c.commit(8));
+  const auto written = c.generation(2);
   c.nodes.stop(2);
   c.nodes.network().heal();
   ASSERT_LT(c.held_on(0, c.values) + c.held_on(1, c.values), c.values.size()) << "delivered before the stop, so nothing is tested";
 
   c.nodes.start(2);
   ASSERT_NO_FATAL_FAILURE(c.open(2));
+  // Restarted, it decodes its head some time after the open.
+  ASSERT_TRUE(c.until([&] {
+    auto* opened = c.stores.node(2).spaces()->find(c.space);
+    return opened && opened->current().has_value();
+  })) << "node 2 never decoded its head";
+  ASSERT_GE(c.generation(2), written) << "node 2 lost its commits";
   c.reaches(0);
   c.reaches(1);
 }

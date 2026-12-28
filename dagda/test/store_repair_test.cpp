@@ -4616,7 +4616,15 @@ TEST(StoreRepair, APutToANodeWithNoDiskIsRefusedAsUnavailableNotFull) {
   auto& b = cluster.add("b", without);
   std::filesystem::create_directories(a.backend());
   cluster.start_all();
-  ASSERT_TRUE(cluster.converged());
+  // Not converged(): that wants a capacity from every node, and a node with no disk has none to say.
+  ASSERT_TRUE(wait_until(
+      [&] {
+        const auto active = a.context().nodes().active();
+        return std::any_of(active.begin(), active.end(),
+                           [&](const auto& record) { return record.id == b.id() && record.advert(store::extents_advert).has_value(); });
+      },
+      15s))
+      << "a never saw b's store";
   ASSERT_TRUE(b.data().degraded());
   const auto data = pattern(64 * 1024, 86);
   for (const auto type : {message::put_object, message::put_object_deferred}) {
