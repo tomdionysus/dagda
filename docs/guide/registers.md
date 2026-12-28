@@ -133,7 +133,8 @@ answers, the copy is not stored; repair tries again. A claim that the serving me
 The node's status names the members that may lack its claims, by id:
 
 - `dagda.store.claims_behind`: those that are walked now, or will be when they are back. Empty means that every member
-  has every claim this node made.
+  has every claim this node made, except on a node's first start: there it is empty too until the first pass over what
+  is owed, up to `StoreOptions::owed_retry` later, which marks every member and walks it.
 - `dagda.store.claims_no_store`: those that run no Dagda. They hold no objects, keep nothing in the record, and are
   walked should they run one later.
 - `dagda.store.claims_unknown`: those that are marked and that the node's roster does not name. A crash that lost a

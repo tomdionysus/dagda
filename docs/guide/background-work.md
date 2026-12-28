@@ -54,7 +54,9 @@ an owner says what is referenced:
   released since. A disk replaced, or a node that joins a cluster smaller than its copy count, gets that DATA back with
   no read and no write by the host.
 
-A copy brings its claims with it, so it goes from its new node when they are released. A node's own copy beyond the
+A copy brings its claims with it, so it goes from its new node when they are released. The node it is sent to judges
+them first: where every one is over there, the copy is not stored
+(@ref registers_claims_owed). A node's own copy beyond the
 copies the store keeps is dropped only of what the inventory names.
 
 CONTROL objects belong on every node. Of the nodes that hold one that a peer lacks, only the one whose id is nearest the
