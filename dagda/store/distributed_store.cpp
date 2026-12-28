@@ -3510,7 +3510,7 @@ DistributedStore::MemberClaims DistributedStore::claim_on_member(const NodeRecor
   const auto ask = [&](contract::RetentionClass object_class, const std::vector<ObjectId>& ids, std::vector<ObjectId>& lacking) {
     for (size_t at = 0; at < ids.size(); at += message::max_repeat_batch) {
       const auto from = ids.begin() + static_cast<std::ptrdiff_t>(at);
-      const auto count = std::min(ids.size() - at, message::max_repeat_batch);
+      const auto count = std::min<size_t>(ids.size() - at, message::max_repeat_batch);
       std::vector<message::RepeatedClaim> claims;
       claims.push_back({space, dot, {from, from + static_cast<std::ptrdiff_t>(count)}});
       const auto answers = repeat_on(target, object_class, std::move(claims), remaining);

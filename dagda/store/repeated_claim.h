@@ -107,7 +107,7 @@ class DAGDA_EXPORT RepeatHere {
   };
   /// Reads the heads of each claim's space once, through `heads`, so it is made before any admission or claim
   /// stripe is taken. `request` and what `replica` names outlive this.
-  RepeatHere(const RepeatReplica& replica, const ReadSpaceHeads& heads, const message::RepeatRequest& request, const dannan::status::Logger& logger);
+  RepeatHere(const RepeatReplica& replica, const ReadSpaceHeads& heads, const message::RepeatRequest& request, const dannan::status::ScopedLogger& logger);
   /// Judges each claim and makes the ones to be made, a batch of objects at a time under their claim stripes:
   /// the bytes first where the object is missing, then its claims. `late` is asked before each batch. Waits on
   /// the state device, and on the device of the object's class; the caller holds the device's admission.
@@ -116,7 +116,7 @@ class DAGDA_EXPORT RepeatHere {
  private:
   const RepeatReplica _replica;
   const message::RepeatRequest& _request;
-  const dannan::status::Logger& _logger;
+  const dannan::status::ScopedLogger& _logger;
   std::vector<RepeatedClaimCheck> _checks;
 };
 

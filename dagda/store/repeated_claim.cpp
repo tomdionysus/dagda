@@ -95,7 +95,8 @@ ClaimJudgement RepeatedClaimCheck::judge(contract::RetentionClass object_class, 
   return ClaimJudgement::over;
 }
 
-RepeatHere::RepeatHere(const RepeatReplica& replica, const ReadSpaceHeads& heads, const message::RepeatRequest& request, const dannan::status::Logger& logger)
+RepeatHere::RepeatHere(const RepeatReplica& replica, const ReadSpaceHeads& heads, const message::RepeatRequest& request,
+                       const dannan::status::ScopedLogger& logger)
     : _replica(replica), _request(request), _logger(logger) {
   const auto listing = _replica.ledger ? _replica.ledger->release() : nullptr;
   struct Read {
