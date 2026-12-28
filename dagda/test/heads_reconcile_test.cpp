@@ -1058,7 +1058,7 @@ class PeersRefuse final : public heads::ClaimBarrier {
   }
   uint64_t owe_peers(const heads::Dot&, const std::vector<ObjectId>&) override { return owed.fetch_add(1) + 1; }
   void leave_to_walk(uint64_t) noexcept override { left.fetch_add(1); }
-  void retain_on_peers(const heads::Dot&, const heads::CommitClaims&, uint64_t) override {
+  void retain_on_peers(const heads::SpaceId&, const heads::Dot&, const heads::CommitClaims&, uint64_t) override {
     peers.fetch_add(1);
     if (throwing) throw std::runtime_error("no peer took them");
     if (stopping) throw MaintenanceStopping{};
@@ -1167,7 +1167,7 @@ class PeersHang final : public heads::ClaimBarrier {
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
   heads::ControlClaimed retain_control_here(const std::vector<ObjectId>&, const heads::Dot&) override { return {true, {}}; }
-  void retain_on_peers(const heads::Dot&, const heads::CommitClaims&, uint64_t) override { _gate.enter_and_wait(); }
+  void retain_on_peers(const heads::SpaceId&, const heads::Dot&, const heads::CommitClaims&, uint64_t) override { _gate.enter_and_wait(); }
 
  private:
   dannan::test::Gate& _gate;

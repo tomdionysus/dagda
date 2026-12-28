@@ -45,6 +45,7 @@
 #include "dagda/store/offer_book.h"
 #include "dagda/store/persistent_cache.h"
 #include "dagda/store/remove.h"
+#include "dagda/store/repeated_claim.h"
 #include "dagda/store/replica_selector.h"
 #include "dagda/store/storage_pool.h"
 #include "dagda/store/unreferenced.h"
@@ -711,6 +712,9 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
     ledger::ClaimDebts* claim_debts = nullptr;
     /// Where this node's half of an instant delete is recorded. None: no record is kept.
     DeleteNotes deletes{};
+    /// How far a space's heads here have come, by which this node judges a claim it makes again on itself.
+    /// None: every such claim is taken as still needed unless a recorded delete says otherwise.
+    ReadSpaceHeads space_heads{};
   };
 
   /// How many copies of an object the nodes present hold (the copy count, Ilmarinen's ask; the
@@ -1036,10 +1040,13 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// owed or no record is kept. Throws ledger::ClaimDebtsFull, having kept nothing, past the
   /// record's bound. Waits on the state device.
   uint64_t owe_claims(const contract::RetentionDot& dot, const std::vector<ObjectId>& elsewhere);
-  /// The peers' share of a commit's claims, under the ticket owe_claims() gave: each present
-  /// member's own copies are claimed there. A member on which not every one was made is walked.
-  /// Bounded by claim_bound() for each class. Waits on the network.
-  void claim_on_members(const contract::RetentionDot& dot, const std::vector<ObjectId>& data, const std::vector<ObjectId>& control, uint64_t ticket);
+  /// The peers' share of a commit's claims, made in `space`, under the ticket owe_claims() gave. Each
+  /// present member judges each claim itself: it makes it, or says that it is over, or that it lacks the
+  /// object. A CONTROL object lacking is sent to it. A DATA object is placed again, on members that lack
+  /// it, only while fewer than write_copies hold it. A member that gave no answer for a claim, or could not
+  /// tell, is walked. Bounded by claim_bound(). Waits on the network.
+  void claim_on_members(const contract::SpaceId& space, const contract::RetentionDot& dot, const std::vector<ObjectId>& data,
+                        const std::vector<ObjectId>& control, uint64_t ticket);
   /// The attempt `ticket` names will not be made: each member owed is walked. Waits on nothing.
   void leave_claims_to_walk(uint64_t ticket) noexcept;
   /// The bound a claim given no deadline runs within: what one peer's claim could take
@@ -1360,9 +1367,6 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void send_copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(CopyCount)> done,
                    bool control);
 
-  // Which of `ids` the peer holds, or nothing when any part of the question had no answer.
-  std::optional<std::vector<ObjectId>> held_on(const dannan::membership::NodeRecord& target, contract::RetentionClass object_class,
-                                               const std::vector<ObjectId>& ids, const std::function<std::chrono::milliseconds()>& remaining);
   // Walks one member behind, a bounded step at a time, until it is done, a step fails or owed_retry has
   // passed. `apart`: the members that hold no claim by object back.
   void walk_claims(const std::stop_token& stop, const dannan::membership::NodeRecord& member, const std::set<dannan::identity::NodeId>& apart);
@@ -1372,6 +1376,21 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   // Makes again on `target` the claims of `by_dot`, on what it holds. False when any is still owed: the member
   // did not answer, or could not yet tell whether the claim is over.
   bool claim_step(const dannan::membership::NodeRecord& target, contract::RetentionClass object_class, const ClaimsByDot& by_dot);
+  // What a member answered for one commit's claims: whether every one is settled there, and which DATA objects
+  // stand there or are lacking.
+  struct MemberClaims;
+  // Makes the claims of `claim.ids` again on `target`, and sends it the CONTROL objects it lacks. An object
+  // whose claim is over there is in neither list.
+  MemberClaims claim_on_member(const dannan::membership::NodeRecord& target, const contract::SpaceId& space, const contract::RetentionDot& dot,
+                               const std::vector<ObjectId>& data, const std::vector<ObjectId>& control,
+                               const std::function<std::chrono::milliseconds()>& remaining);
+  // Sends `target` CONTROL objects it lacks, each with its claim. False when any is left without an answer
+  // that settles it, or is not here to send.
+  bool send_control_claimed(const dannan::membership::NodeRecord& target, const contract::SpaceId& space, const contract::RetentionDot& dot,
+                            const std::vector<ObjectId>& lacking, const std::function<std::chrono::milliseconds()>& remaining);
+  // The same as repeat_on() for one DATA object on this node itself.
+  std::optional<message::Repeated> repeat_here(const message::RepeatedClaim& claim, const std::function<std::chrono::milliseconds()>& remaining,
+                                               const ObjectData& object);
   // One message of claims made again on `target`, at most max_repeat_batch ids, with the bytes of the one object
   // they name when `object` is given. The member's answer for each id of each claim in order, or nothing when it
   // gave none within `remaining`.
@@ -1435,6 +1454,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   ledger::OwedCopies* const _owed;
   ledger::ClaimDebts* const _claim_debts;
   const DeleteNotes _deletes;
+  const ReadSpaceHeads _space_heads;
   const DistributedStoreOptions _options;
   const dannan::contract::TimeSource& _time;
   const dannan::identity::NodeId _self;

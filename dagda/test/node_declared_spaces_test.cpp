@@ -2534,6 +2534,11 @@ void keep_heads_from(ClusterNode& node, ClusterNode& source, std::function<bool(
 
 // A claim on `id`, or a copy of it, from whatever path: a commit's repeat, a copy placed earlier, the walk, repair.
 bool brings(const dannan::net::Message& message, const store::ObjectId& id) {
+  if (message.type == store::message::repeat_claims || message.type == store::message::repeat_object) {
+    const auto repeat = store::message::decode_repeat(message.payload);
+    return std::any_of(repeat.claims.begin(), repeat.claims.end(),
+                       [&](const auto& claim) { return std::find(claim.ids.begin(), claim.ids.end(), id) != claim.ids.end(); });
+  }
   if (message.type == store::message::retain_objects) {
     const auto ids = store::message::decode_retain(message.payload).ids;
     return std::find(ids.begin(), ids.end(), id) != ids.end();

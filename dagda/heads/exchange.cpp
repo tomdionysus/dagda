@@ -2062,7 +2062,7 @@ void Exchange::claims_loop(std::stop_token stop) {
       if (stop.stop_requested()) break;
       if (!_services.claims) continue;
       try {
-        _services.claims->retain_on_peers(claims.dot, claims.claims, claims.ticket.number());
+        _services.claims->retain_on_peers(_services.space, claims.dot, claims.claims, claims.ticket.number());
         claims.ticket.settled();
       } catch (const MaintenanceStopping&) {
         break;

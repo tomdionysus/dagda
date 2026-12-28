@@ -597,11 +597,11 @@ void Node::open() {
     _deletes = std::make_unique<ledger::DeleteRecords>(_options.state / "retention" / "ledger-deleted", _node_local, _context.logger("dagda.deletes"),
                                                        *_options.files);
   const store::DeleteNotes deletes{_deletes.get(), &pass_wall()};
-  _store =
-      std::make_unique<store::DistributedStore>(_context,
-                                                store::DistributedStore::Stores{*_data, *_control, *_cache, *_claims, _credit.get(), _io.get(), _ledger.get(),
-                                                                                _activity.get(), _owed.get(), &_currency, _claim_debts.get(), deletes},
-                                                store_options);
+  _store = std::make_unique<store::DistributedStore>(
+      _context,
+      store::DistributedStore::Stores{*_data, *_control, *_cache, *_claims, _credit.get(), _io.get(), _ledger.get(), _activity.get(), _owed.get(), &_currency,
+                                      _claim_debts.get(), deletes, [this](const contract::SpaceId& space) { return space_heads(space); }},
+      store_options);
   // Said and served: refusing to open would leave a node down that ran before its upgrade.
   if (const auto short_of = store::memory_never_fits(_context.budget().stats(), store_options.extent_size); !short_of.empty())
     _logger.error("reads of these classes are refused: the memory budget can never hold one extent for them: " + short_of);

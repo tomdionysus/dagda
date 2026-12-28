@@ -321,9 +321,11 @@ class DAGDA_EXPORT ClaimBarrier {
     return 0;
   }
   /// The peers' share of a commit or merge already accepted here, from the replicator, under the ticket
-  /// owe_peers() gave. A member on which not every claim was made stays owed. May throw, and then the
+  /// owe_peers() gave. `space` is the one the commit was made in, by which each member judges whether the
+  /// claims are still needed. A member on which not every claim was made stays owed. May throw, and then the
   /// caller leaves the ticket to the walk. Does nothing here.
-  virtual void retain_on_peers(const Dot& dot, const CommitClaims& claims, uint64_t ticket) {
+  virtual void retain_on_peers(const SpaceId& space, const Dot& dot, const CommitClaims& claims, uint64_t ticket) {
+    (void)space;
     (void)dot;
     (void)claims;
     (void)ticket;

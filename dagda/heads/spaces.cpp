@@ -70,8 +70,8 @@ std::vector<ObjectId> StoreClaimBarrier::renew_control_here(const std::vector<Ob
 
 std::vector<ObjectId> StoreClaimBarrier::renew_data_here(const std::vector<ObjectId>& ids) { return _store.renew_data_here(ids); }
 
-void StoreClaimBarrier::retain_on_peers(const Dot& dot, const CommitClaims& claims, uint64_t ticket) {
-  _store.claim_on_members(retention_dot(dot), claims.data, claims.control, ticket);
+void StoreClaimBarrier::retain_on_peers(const SpaceId& space, const Dot& dot, const CommitClaims& claims, uint64_t ticket) {
+  _store.claim_on_members(space, retention_dot(dot), claims.data, claims.control, ticket);
 }
 
 uint64_t StoreClaimBarrier::owe_peers(const Dot& dot, const std::vector<ObjectId>& elsewhere) {
