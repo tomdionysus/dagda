@@ -911,7 +911,8 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
       _storage_event(context.events().kind("storage")),
       _credit(stores.credit),
       _io(stores.io),
-      _control_fetch(context, stores.control, options.metadata_call, dannan::net::CallWatch{options.control_no_progress, std::nullopt}),
+      _control_fetch(context, stores.control, stores.claims, stores.data.claim_locks(), options.metadata_call,
+                     dannan::net::CallWatch{options.control_no_progress, std::nullopt}),
       _offers(_time, options.object_transfer_call),
       _repair(std::make_unique<RepairState>()),
       _shared(std::make_shared<Shared>()) {

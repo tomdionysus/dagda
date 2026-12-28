@@ -14,10 +14,13 @@
 #include <string>
 #include <vector>
 
+#include "dagda/contract/claim_store.h"
 #include "dagda/contract/in_flight.h"
 #include "dagda/export.h"
 #include "dagda/store/local_store.h"
+#include "dagda/store/messages.h"
 #include "dagda/store/object_id.h"
+#include "dagda/store/object_lock.h"
 #include "dannan/context.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/sched/work.h"
@@ -51,7 +54,10 @@ class DAGDA_EXPORT ControlObjectSource {
 /// active peer is asked over CONTROL at speculative priority, so the search
 /// never holds up health or a commit's own traffic and needs no DATA session,
 /// and it takes no DATA credit (the control store is not on the DATA device).
-/// What a peer sends is checked against the id before it is kept.
+/// What a peer sends is checked against the id before it is kept. It comes with the
+/// sender's CONTROL claims, which are made this node's before the bytes are stored: a
+/// node frees only what was claimed there and released, so a copy kept with no claim
+/// would stay for good. A copy whose claims cannot be recorded is not kept.
 ///
 /// Thread-safe. pull() waits on the peers, each for at most `per_peer` and less
 /// when the call moves nothing for `watch`; never from one of the io context's
@@ -61,9 +67,10 @@ class DAGDA_EXPORT ControlObjectFetch final : public ControlObjectSource {
   /// Told the bytes and duration of each object received.
   using Observer = std::function<void(uint64_t bytes, std::chrono::steady_clock::duration)>;
 
-  /// Keeps what it pulls in `control`, which must outlive this.
-  ControlObjectFetch(dannan::Context& context, LocalStore& control, std::chrono::milliseconds per_peer = std::chrono::seconds(30),
-                     dannan::net::CallWatch watch = {});
+  /// Keeps what it pulls in `control` and its claims in `claims`, under `locks`, the node's claim
+  /// stripes. All must outlive this.
+  ControlObjectFetch(dannan::Context& context, LocalStore& control, contract::ClaimStore& claims, ClaimLocks& locks,
+                     std::chrono::milliseconds per_peer = std::chrono::seconds(30), dannan::net::CallWatch watch = {});
 
   /// pull() with no observer.
   bool ensure_control_local(const ObjectId& id) override { return pull(id, {}); }
@@ -88,8 +95,13 @@ class DAGDA_EXPORT ControlObjectFetch final : public ControlObjectSource {
   }
 
  private:
+  /// Records the claims, then stores the bytes. Why it could not, or empty when the copy is held.
+  std::string keep(const message::ControlObject& object);
+
   dannan::Context& _context;
   LocalStore& _control;
+  contract::ClaimStore& _claims;
+  ClaimLocks& _claim_locks;
   const std::chrono::milliseconds _per_peer;
   const dannan::net::CallWatch _watch;
   const dannan::status::ScopedLogger _logger;

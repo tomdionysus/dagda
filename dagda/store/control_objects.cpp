@@ -9,9 +9,11 @@
 
 #include <algorithm>
 #include <condition_variable>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -21,8 +23,29 @@
 
 namespace dagda::store {
 
-ControlObjectFetch::ControlObjectFetch(dannan::Context& context, LocalStore& control, std::chrono::milliseconds per_peer, dannan::net::CallWatch watch)
-    : _context(context), _control(control), _per_peer(per_peer), _watch(watch), _logger(context.logger("dagda.control")) {}
+ControlObjectFetch::ControlObjectFetch(dannan::Context& context, LocalStore& control, contract::ClaimStore& claims, ClaimLocks& locks,
+                                       std::chrono::milliseconds per_peer, dannan::net::CallWatch watch)
+    : _context(context),
+      _control(control),
+      _claims(claims),
+      _claim_locks(locks),
+      _per_peer(per_peer),
+      _watch(watch),
+      _logger(context.logger("dagda.control")) {}
+
+std::string ControlObjectFetch::keep(const message::ControlObject& object) {
+  if (!object.claims.empty()) {
+    std::map<contract::RetentionDot, std::vector<ObjectId>> by_dot;
+    for (const auto& dot : object.claims) by_dot[dot] = {object.id};
+    try {
+      const auto guard = _claim_locks.lock(std::span<const ObjectId>(&object.id, 1));
+      _claims.retain_dots(contract::RetentionClass::control, by_dot);
+    } catch (const std::exception& error) {
+      return std::string("its claims could not be recorded: ") + error.what();
+    }
+  }
+  return _control.put(object.id, object.data) ? std::string{} : "local control store put failed";
+}
 
 bool ControlObjectFetch::pull(const ObjectId& id, const Observer& observe) {
   if (_control.valid(id)) return true;
@@ -52,15 +75,15 @@ bool ControlObjectFetch::pull(const ObjectId& id, const Observer& observe) {
       continue;
     }
     try {
-      const auto object = message::decode_object(outcome.reply->payload);
+      const auto object = message::decode_control_object(outcome.reply->payload);
       if (object.id != id || object_id(object.data) != id) {
         _logger.debug("control object read " + target.host + ": integrity failure");
         last_failure = target.host + ": integrity failure";
         continue;
       }
       if (observe) observe(object.data.size(), _context.time().now() - started);
-      if (_control.put(id, object.data)) return true;
-      last_failure = "local control store put failed";
+      last_failure = keep(object);
+      if (last_failure.empty()) return true;
     } catch (const std::exception& error) {
       _logger.debug("control object read " + target.host + ": " + error.what());
       last_failure = target.host + ": " + error.what();
@@ -76,7 +99,7 @@ namespace {
 struct Gathered {
   std::mutex mutex;
   std::condition_variable_any changed;
-  std::optional<Bytes> object;
+  std::optional<message::ControlObject> object;
   std::chrono::steady_clock::duration elapsed{};
   size_t ended = 0;
   std::vector<bool> answered;  ///< By call: a reply came. One ended by its own deadline had none.
@@ -115,7 +138,7 @@ ControlLocal ControlObjectFetch::fetch_within(const ObjectId& id, std::chrono::m
     calls.push_back(_context.routes().call(target, message::get_control_object, payload, frame, bound, _context.time().executor(),
                                            [gathered, index, id, host = target.host, clock, sampled_from](dannan::net::CallOutcome outcome) {
                                              std::string failure;
-                                             std::optional<Bytes> object;
+                                             std::optional<message::ControlObject> object;
                                              bool lacking = false;
                                              if (!outcome.reply) {
                                                failure = host + ": " + outcome.failure;
@@ -125,9 +148,9 @@ ControlLocal ControlObjectFetch::fetch_within(const ObjectId& id, std::chrono::m
                                                failure = host + ": " + (refusal ? std::string("error") : "reply type");
                                              } else {
                                                try {
-                                                 auto decoded = message::decode_object(outcome.reply->payload);
+                                                 auto decoded = message::decode_control_object(outcome.reply->payload);
                                                  if (decoded.id == id && object_id(decoded.data) == id)
-                                                   object = std::move(decoded.data);
+                                                   object = std::move(decoded);
                                                  else
                                                    failure = host + ": integrity failure";
                                                } catch (const std::exception& error) {
@@ -154,7 +177,7 @@ ControlLocal ControlObjectFetch::fetch_within(const ObjectId& id, std::chrono::m
     out.why = "no active peer";
     return out;
   }
-  std::optional<Bytes> object;
+  std::optional<message::ControlObject> object;
   std::chrono::steady_clock::duration elapsed{};
   std::string last_failure;
   std::vector<bool> answered;
@@ -176,12 +199,12 @@ ControlLocal ControlObjectFetch::fetch_within(const ObjectId& id, std::chrono::m
   out.asked = targets;
   std::sort(out.asked.begin(), out.asked.end());
   if (object) {
-    if (observe) observe(object->size(), elapsed);
-    if (_control.put(id, *object)) {
+    if (observe) observe(object->data.size(), elapsed);
+    last_failure = keep(*object);
+    if (last_failure.empty()) {
       out.held = true;
       return out;
     }
-    last_failure = "local control store put failed";
   }
   // Not held: whoever had not answered when the wait ended was given up on.
   for (size_t index = 0; index < targets.size(); ++index) {

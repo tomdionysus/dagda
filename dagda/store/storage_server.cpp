@@ -424,16 +424,20 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
     if (type == message::get_control_object) {
       const auto id = message::decode_id(request.payload);
       std::optional<Bytes> data;
+      std::vector<contract::RetentionDot> claims;
       {
         const auto slot = admit_control();
         if (!slot) return busy();
+        // Before the bytes: a release that lands between leaves the asker a claim the same clock ends
+        // there, where the other order would leave it a copy with none.
+        for (const auto& [origin, sequence] : _claims.claims(contract::RetentionClass::control, id).adds) claims.push_back({origin, sequence});
         data = _control.get(id);
       }
       // A copy here that cannot be read is not a copy not held: the asker may forget a debt on the
       // word of a peer that says it has none (DistributedStore::settle_control_owed).
       if (!data && _control.has(id)) return Handled::failed(503, "storage_unavailable", "the control object here cannot be read");
       if (!data) return Handled::failed(404, "not_found", "control object not found");
-      return reply(message::control_object_reply, message::encode_object(id, *data));
+      return reply(message::control_object_reply, message::encode_control_object(id, *data, claims));
     }
     if (type == message::put_object || type == message::put_object_deferred) return handle_put(peer, frame, request, {});
     if (type == message::put_control_object) {

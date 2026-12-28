@@ -13,17 +13,22 @@
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
 #include <chrono>
 #include <future>
 #include <string>
 #include <vector>
 
+#include "dagda/ledger/retention.h"
 #include "dagda/store/control_objects.h"
 #include "dagda/store/messages.h"
 #include "dagda/test/fixtures/cluster.h"
+#include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/contract/names.h"
 #include "dannan/test/fixtures/gate.h"
+#include "dannan/test/fixtures/temp_dir.h"
 
 namespace dagda::store {
 namespace {
@@ -51,7 +56,7 @@ std::string unavailable_line(ClusterNode& node) {
 }
 
 Handled control_reply(const ObjectId& id, std::span<const uint8_t> bytes) {
-  return Handled::processed(Message{message::control_object_reply, message::encode_object(id, bytes), {}});
+  return Handled::processed(Message{message::control_object_reply, message::encode_control_object(id, bytes, {}), {}});
 }
 
 // Answers every get_control_object with `answer`.
@@ -75,7 +80,7 @@ TEST(StoreControlFetch, StoresOnlyTheObjectItAskedFor) {
     Cluster cluster;
     auto& alone = cluster.add("alone");
     alone.start();
-    ControlObjectFetch fetch(alone.context(), alone.control());
+    ControlObjectFetch fetch(alone.context(), alone.control(), alone.claims(), alone.data().claim_locks());
     EXPECT_FALSE(fetch.pull(id, {}));
     EXPECT_NE(unavailable_line(alone).find("peers_asked=0 last_failure=no active peer"), std::string::npos) << unavailable_line(alone);
   }
@@ -99,7 +104,7 @@ TEST(StoreControlFetch, StoresOnlyTheObjectItAskedFor) {
     cluster.start_all();
     ASSERT_TRUE(cluster.converged());
     peer.interpose(answering(one.answer));
-    ControlObjectFetch fetch(asker.context(), asker.control());
+    ControlObjectFetch fetch(asker.context(), asker.control(), asker.claims(), asker.data().claim_locks());
     size_t observed = 0;
     EXPECT_FALSE(fetch.pull(id, [&](uint64_t, std::chrono::steady_clock::duration) { ++observed; }));
     EXPECT_EQ(observed, 0u);
@@ -126,7 +131,7 @@ TEST(StoreControlFetch, PassesOverAFailingPeer) {
     cluster.start_all();
     ASSERT_TRUE(cluster.converged());
     dead.stop();
-    ControlObjectFetch fetch(asker.context(), asker.control());
+    ControlObjectFetch fetch(asker.context(), asker.control(), asker.claims(), asker.data().claim_locks());
     ControlObjectSource& source = fetch;
     EXPECT_FALSE(source.ensure_control_local(id));
     const auto line = unavailable_line(asker);
@@ -148,7 +153,7 @@ TEST(StoreControlFetch, PassesOverAFailingPeer) {
   refusing.interpose(answering([] { return Handled::failed(404, "not_found", "control object not found"); }));
   dead.stop();
 
-  ControlObjectFetch fetch(asker.context(), asker.control());
+  ControlObjectFetch fetch(asker.context(), asker.control(), asker.claims(), asker.data().claim_locks());
   ControlObjectSource& source = fetch;
   std::vector<uint64_t> observed;
   ASSERT_TRUE(fetch.pull(id, [&](uint64_t size, std::chrono::steady_clock::duration) { observed.push_back(size); }));
@@ -188,7 +193,7 @@ TEST(StoreControlFetch, AFailingPeerAheadOfTheHolderIsAskedOnceAndPassed) {
   ASSERT_TRUE(holder.control().put(id, bytes));
   failing.interpose(answering([] { return Handled::failed(503, "busy", "try later"); }));
 
-  ControlObjectFetch fetch(asker.context(), asker.control());
+  ControlObjectFetch fetch(asker.context(), asker.control(), asker.claims(), asker.data().claim_locks());
   EXPECT_TRUE(fetch.pull(id, {}));
   EXPECT_EQ(failing.calls_of(message::get_control_object), 1u);
   EXPECT_EQ(holder.calls_of(message::get_control_object), 1u);
@@ -209,7 +214,7 @@ TEST(StoreControlFetch, FailsWhenTheStoreCannotTakeTheObject) {
   ASSERT_TRUE(cluster.converged());
   ASSERT_TRUE(holder.control().put(id, bytes));
 
-  ControlObjectFetch fetch(asker.context(), asker.control());
+  ControlObjectFetch fetch(asker.context(), asker.control(), asker.claims(), asker.data().claim_locks());
   size_t observed = 0;
   EXPECT_FALSE(fetch.pull(id, [&](uint64_t, std::chrono::steady_clock::duration) { ++observed; }));
   EXPECT_EQ(observed, 1u);
@@ -253,7 +258,7 @@ TEST(StoreControlFetch, ABoundedPullTakesTheHoldersCopyWhileAnotherPeerNeverAnsw
     return std::nullopt;
   });
 
-  ControlObjectFetch fetch(asker.context(), asker.control());
+  ControlObjectFetch fetch(asker.context(), asker.control(), asker.claims(), asker.data().claim_locks());
   std::vector<uint64_t> observed;
   const auto started = std::chrono::steady_clock::now();
   ASSERT_TRUE(fetch.pull_within(id, 2500ms, FrameType::control, [&](uint64_t size, std::chrono::steady_clock::duration) { observed.push_back(size); }));
@@ -280,7 +285,7 @@ TEST(StoreControlFetch, ABoundedPullFailsAtItsBoundWhenNoPeerAnswers) {
   never_answers(one, gate);
   never_answers(two, gate);
 
-  ControlObjectFetch fetch(asker.context(), asker.control());
+  ControlObjectFetch fetch(asker.context(), asker.control(), asker.claims(), asker.data().claim_locks());
   const auto started = std::chrono::steady_clock::now();
   EXPECT_FALSE(fetch.pull_within(id, 500ms, FrameType::control, {}));
   const auto took = std::chrono::steady_clock::now() - started;
@@ -311,7 +316,7 @@ TEST(StoreControlFetch, ABoundedPullNamesOnlyThePeersThatSaidTheyDoNotHoldIt) {
   ASSERT_TRUE(unreadable.control().put(id, bytes));
   test::corrupt_object(unreadable.state() / "metadata-objects", id);
 
-  ControlObjectFetch fetch(asker.context(), asker.control());
+  ControlObjectFetch fetch(asker.context(), asker.control(), asker.claims(), asker.data().claim_locks());
   const auto local = fetch.fetch_within(id, 5s, FrameType::control, {});
   EXPECT_FALSE(local.held);
   EXPECT_EQ(local.asked.size(), 4u);
@@ -365,6 +370,34 @@ TEST(StoreControlFetch, AReplyThatDoesNotSayItsClaimsIsRefusedByName) {
   EXPECT_NE(local.why.find("claims"), std::string::npos) << local.why;
 }
 
+// Bytes kept with their claims unrecorded would be a copy nothing here may ever free. Not kept, and why is said.
+TEST(StoreControlFetch, ACopyWhoseClaimsCannotBeRecordedIsNotKept) {
+  const auto bytes = pattern(4096, 21);
+  const auto id = object_id(bytes);
+  Cluster cluster;
+  auto& asker = cluster.add("asker");
+  auto& holder = cluster.add("holder");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(holder.control().put(id, bytes));
+  holder.claims().retain_batch(contract::RetentionClass::control, {id}, {holder.id(), 7});
+
+  dannan::test::TempDir dir;
+  test::TestPorts ports;
+  constexpr size_t cache_bytes = 8ULL * 1024 * 1024;
+  ledger::RetentionStore failing(dir.path(), test::known_answer_key(), test::quiet_logger(), ports.files(), cache_bytes, ledger::read_journal_file, [](int) {
+    errno = EIO;
+    return -1;
+  });
+  ControlObjectFetch fetch(asker.context(), asker.control(), failing, asker.data().claim_locks());
+  EXPECT_FALSE(fetch.pull(id, {}));
+  EXPECT_NE(unavailable_line(asker).find("claims could not be recorded"), std::string::npos) << unavailable_line(asker);
+  const auto local = fetch.fetch_within(id, 5s, FrameType::control, {});
+  EXPECT_FALSE(local.held);
+  EXPECT_NE(local.why.find("claims could not be recorded"), std::string::npos) << local.why;
+  EXPECT_FALSE(asker.control().valid(id));
+}
+
 // The stop ends a bounded pull at once too (law 4): a silent peer never holds the owner's stop for
 // the pull's bound.
 TEST(StoreControlFetch, AStopEndsABoundedPullWhosePeerNeverAnswers) {
@@ -378,7 +411,7 @@ TEST(StoreControlFetch, AStopEndsABoundedPullWhosePeerNeverAnswers) {
   dannan::test::GateOpener opener(gate);
   never_answers(silent, gate);
 
-  ControlObjectFetch fetch(asker.context(), asker.control());
+  ControlObjectFetch fetch(asker.context(), asker.control(), asker.claims(), asker.data().claim_locks());
   auto pulled = std::async(std::launch::async, [&] { return fetch.fetch_within(id, 20s, FrameType::control, {}); });
   EXPECT_TRUE(wait_until([&] { return gate.entered() >= 1; }, 10s)) << "the silent peer was never asked";
   const auto stopped = std::chrono::steady_clock::now();

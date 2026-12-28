@@ -82,6 +82,20 @@ const Registration object(
                                 message::encode_object(sample_id(4), bytes, std::nullopt, {}, ledger::PutClasses::written("packs"), claim)};
     });
 
+const Registration control_object(
+    "store_control_object",
+    [](std::span<const uint8_t> data) {
+      try {
+        (void)message::decode_control_object(data);
+      } catch (const DecodeError&) {
+      }
+    },
+    [] {
+      const Bytes bytes{1, 2, 3};
+      return std::vector<Bytes>{message::encode_control_object(sample_id(1), bytes, {}),
+                                message::encode_control_object(sample_id(2), bytes, {{sample_node(1), 7}, {sample_node(2), 9}})};
+    });
+
 const Registration principal(
     "store_principal",
     [](std::span<const uint8_t> data) {

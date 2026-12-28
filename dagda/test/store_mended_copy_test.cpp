@@ -104,7 +104,7 @@ TEST(StoreMendedCopy, AControlCopyFetchedAgainBecauseItWasBadSaysSo) {
   ASSERT_TRUE(holder.control().put(id, bytes));
   test::corrupt_object(asker.state() / "metadata-objects", id);
 
-  ControlObjectFetch fetch(asker.context(), asker.control());
+  ControlObjectFetch fetch(asker.context(), asker.control(), asker.claims(), asker.data().claim_locks());
   ASSERT_TRUE(fetch.pull(id, {}));
   EXPECT_EQ(asker.control().get(id), std::optional<Bytes>{bytes});
   EXPECT_TRUE(test::saw(asker.log(), LogLevel::warn, mended(id)));

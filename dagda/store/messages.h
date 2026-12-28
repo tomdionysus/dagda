@@ -153,8 +153,8 @@ DAGDA_EXPORT bool says_classes(const ledger::PutClasses& classes);
 /// std::invalid_argument, appending nothing, for more or longer names than a record keeps.
 DAGDA_EXPORT void append_classes(Bytes& payload, const ledger::PutClasses& classes);
 
-/// put_object, put_object_deferred, put_control_object, object_reply,
-/// control_object_reply: the id, then the bytes as a blob; for the two puts,
+/// put_object, put_object_deferred, put_control_object, object_reply:
+/// the id, then the bytes as a blob; for the two puts,
 /// the principal when given; for the two puts and object_reply, the classes when said; for the three
 /// puts, the claim when there is one: the byte 0xfe (no principal's kind), the space, the author, and
 /// the number as a u64, none of them zero.
@@ -416,5 +416,20 @@ DAGDA_EXPORT Bytes encode_claims(const std::vector<std::vector<contract::Retenti
 /// Throws dannan::net::DecodeError for a reply that answers none, or more than `asked`, or whose claims do
 /// not match their counts.
 DAGDA_EXPORT std::vector<std::vector<contract::RetentionDot>> decode_claims(std::span<const uint8_t> payload, size_t asked);
+
+/// control_object_reply: the id, the bytes as a blob, then u32 n and the CONTROL claims the sender holds on
+/// it (origin 16, u64 sequence) x n, none when it holds none. The node that keeps the copy makes them its own.
+struct DAGDA_EXPORT ControlObject {
+  /// The object.
+  ObjectId id{};
+  /// Its bytes.
+  Bytes data;
+  /// The sender's claims on it, every one.
+  std::vector<contract::RetentionDot> claims;
+};
+DAGDA_EXPORT Bytes encode_control_object(const ObjectId& id, std::span<const uint8_t> data, const std::vector<contract::RetentionDot>& claims);
+/// Throws dannan::net::DecodeError past max_object_bytes, for a reply that does not say its claims (the form
+/// before 0.9.0, the object alone), and for claims that do not match their count or name no origin or sequence.
+DAGDA_EXPORT ControlObject decode_control_object(std::span<const uint8_t> payload);
 
 }  // namespace dagda::store::message

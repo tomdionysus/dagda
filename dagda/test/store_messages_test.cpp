@@ -62,8 +62,7 @@ TEST(StoreMessages, AnIdRequestIsTheIdsBytes) {
   EXPECT_THROW(decode_id(Bytes(33, 0)), dannan::net::DecodeError);
 }
 
-// put_object, put_object_deferred, put_control_object, object_reply,
-// control_object_reply: id, u32 length, bytes.
+// put_object, put_object_deferred, put_control_object, object_reply: id, u32 length, bytes.
 TEST(StoreMessages, AnObjectIsItsIdThenItsBytesAsABlob) {
   const auto expected = "f110686f239efc75e4b3d14dbfd31600eaa4de19089d633bbea49bfec8740ac7000000056461676461";
   EXPECT_EQ(hex(encode_object(id_a, dagda_bytes)), expected);
@@ -846,6 +845,37 @@ TEST(StoreMessages, AFetchOfManySaysEachObjectsClasses) {
   auto unknown = reply;
   unknown.back() = 5;
   EXPECT_THROW(decode_fetched(unknown, 3), dannan::net::DecodeError);
+}
+
+// control_object_reply: the object, then the sender's claims on it. The object alone is the form before
+// 0.9.0, and is refused for what it does not say, never read as an object with no claims.
+TEST(StoreMessages, AControlObjectSaysItsSendersClaims) {
+  contract::RetentionDot one;
+  one.origin.bytes.fill(0x11);
+  one.sequence = 7;
+  const auto object = hex(encode_object(id_a, dagda_bytes));
+  const auto none = encode_control_object(id_a, dagda_bytes, {});
+  EXPECT_EQ(hex(none), object + "00000000");
+  EXPECT_TRUE(decode_control_object(none).claims.empty());
+  const auto claimed = encode_control_object(id_a, dagda_bytes, {one});
+  EXPECT_EQ(hex(claimed), object + "00000001" + "11111111111111111111111111111111" + "0000000000000007");
+  const auto decoded = decode_control_object(claimed);
+  EXPECT_EQ(decoded.id, id_a);
+  EXPECT_EQ(decoded.data, dagda_bytes);
+  EXPECT_EQ(decoded.claims, std::vector<contract::RetentionDot>{one});
+  try {
+    (void)decode_control_object(unhex(object));
+    ADD_FAILURE() << "the object alone was taken";
+  } catch (const dannan::net::DecodeError& error) {
+    EXPECT_NE(std::string(error.what()).find("claims"), std::string::npos) << error.what();
+  }
+  auto truncated = claimed;
+  truncated.pop_back();
+  EXPECT_THROW(decode_control_object(truncated), dannan::net::DecodeError);
+  auto longer = claimed;
+  longer.push_back(0);
+  EXPECT_THROW(decode_control_object(longer), dannan::net::DecodeError);
+  EXPECT_THROW(decode_control_object(unhex(object + "ffffffff")), dannan::net::DecodeError) << "a count past what is there";
 }
 
 // The claims a node holds on the objects it has sent: asked by ids, answered with the dots of as many of
