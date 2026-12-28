@@ -273,6 +273,40 @@ const Registration retain(
       return std::vector<Bytes>{message::encode_retain(plain), message::encode_retain(written)};
     });
 
+const Registration repeat(
+    "store_repeat",
+    [](std::span<const uint8_t> data) {
+      try {
+        (void)message::decode_repeat(data);
+      } catch (const DecodeError&) {
+      }
+    },
+    [] {
+      const Bytes bytes{1, 2, 3};
+      message::RepeatRequest claims;
+      claims.object_class = contract::RetentionClass::control;
+      claims.time_left = std::chrono::milliseconds(30000);
+      claims.claims = {{std::nullopt, {sample_node(2), 9}, {sample_id(1), sample_id(2)}}, {std::nullopt, {sample_node(3), 4}, {sample_id(1)}}};
+      claims.claims[1].space.emplace().bytes.fill(0x51);
+      message::RepeatRequest object;
+      object.time_left = std::chrono::milliseconds(1);
+      object.claims = {claims.claims[1]};
+      object.data = std::span<const uint8_t>(bytes);
+      object.principal = sample_principal(dannan::contract::Principal::Kind::directory);
+      object.classes = ledger::PutClasses::written("packs");
+      return std::vector<Bytes>{message::encode_repeat(claims), message::encode_repeat(object)};
+    });
+
+const Registration repeated(
+    "store_repeated",
+    [](std::span<const uint8_t> data) {
+      try {
+        (void)message::decode_repeated(data, 2);
+      } catch (const DecodeError&) {
+      }
+    },
+    [] { return std::vector<Bytes>{message::encode_repeated({message::Repeated::stands, message::Repeated::unchecked})}; });
+
 const Registration remove_request(
     "store_remove",
     [](std::span<const uint8_t> data) {

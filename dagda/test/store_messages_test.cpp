@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -271,6 +272,125 @@ TEST(StoreMessages, AClaimIsClassDotThenIds) {
   EXPECT_THROW(decode_retain(bad_class), dannan::net::DecodeError);
 }
 
+// repeat_claims, repeat_object: class, the time left, the claims with the space each is for, the bytes
+// when it carries them, then the principal and the classes.
+TEST(StoreMessages, ARepeatIsItsTimeLeftItsClaimsAndTheirSpaces) {
+  RepeatRequest request;
+  request.object_class = contract::RetentionClass::control;
+  request.time_left = std::chrono::milliseconds(30000);
+  RepeatedClaim with_space;
+  with_space.space.emplace().bytes.fill(0xbb);
+  with_space.dot.origin.bytes.fill(0xaa);
+  with_space.dot.sequence = 42;
+  with_space.ids = {id_a, id_b};
+  RepeatedClaim without;
+  without.dot.origin.bytes.fill(0xcc);
+  without.dot.sequence = 7;
+  without.ids = {id_a};
+  request.claims = {with_space, without};
+  const std::string space(64, 'b');
+  const std::string expected = "02000075300000000201" + space + std::string(32, 'a') + "000000000000002a00000002" + to_string(id_a) + to_string(id_b) + "00" +
+                               std::string(32, 'c') + "000000000000000700000001" + to_string(id_a) + "00";
+  EXPECT_EQ(hex(encode_repeat(request)), expected);
+  const auto payload = unhex(expected);
+  const auto back = decode_repeat(payload);
+  EXPECT_EQ(back.object_class, contract::RetentionClass::control);
+  EXPECT_EQ(back.time_left, std::chrono::milliseconds(30000));
+  EXPECT_EQ(back.claims, request.claims);
+  EXPECT_FALSE(back.data || back.principal || back.classes);
+}
+
+TEST(StoreMessages, ARepeatCarriesTheBytesOfOneObjectWithAllItsClaims) {
+  RepeatRequest request;
+  request.time_left = std::chrono::milliseconds(1);
+  RepeatedClaim claim;
+  claim.dot.origin.bytes.fill(0xaa);
+  claim.dot.sequence = 1;
+  claim.ids = {id_a};
+  auto second = claim;
+  second.dot.sequence = 2;
+  request.claims = {claim, second};
+  request.data = std::span<const uint8_t>(dagda_bytes);
+  request.principal = WritePrincipal{{dannan::contract::Principal::Kind::directory, "someone"}, "prefix/"};
+  auto& classes = request.classes.emplace();
+  classes.said = ledger::PutClasses::Said::holder;
+  classes.classes.names = {"one", "two"};
+  const auto payload = encode_repeat(request);
+  const auto back = decode_repeat(payload);
+  ASSERT_TRUE(back.data && back.principal && back.classes);
+  EXPECT_EQ(Bytes(back.data->begin(), back.data->end()), dagda_bytes);
+  EXPECT_EQ(back.principal, request.principal);
+  EXPECT_EQ(back.classes->said, classes.said);
+  EXPECT_EQ(back.classes->classes.names, classes.classes.names);
+  EXPECT_EQ(back.claims, request.claims);
+
+  // Nothing says which object the bytes are when the claims are on two.
+  request.claims[1].ids = {id_b};
+  EXPECT_THROW(encode_repeat(request), std::invalid_argument);
+  request.claims[1].ids = {id_a, id_b};
+  EXPECT_THROW(encode_repeat(request), std::invalid_argument);
+}
+
+// A repeat that does not say all it must is refused, never judged on what is there.
+TEST(StoreMessages, ARepeatThatDoesNotSayAllItMustIsRefused) {
+  RepeatRequest good;
+  good.time_left = std::chrono::milliseconds(1);
+  RepeatedClaim claim;
+  claim.dot.origin.bytes.fill(0xaa);
+  claim.dot.sequence = 1;
+  claim.ids = {id_a};
+  good.claims = {claim};
+  const auto bytes = encode_repeat(good);
+  EXPECT_NO_THROW(decode_repeat(bytes));
+  const auto refused = [](auto change, RepeatRequest request) {
+    change(request);
+    EXPECT_THROW(encode_repeat(request), std::invalid_argument);
+  };
+  refused([](RepeatRequest& r) { r.time_left = std::chrono::milliseconds(0); }, good);
+  refused([](RepeatRequest& r) { r.claims.clear(); }, good);
+  refused([](RepeatRequest& r) { r.claims[0].ids.clear(); }, good);
+  refused([](RepeatRequest& r) { r.claims[0].dot.sequence = 0; }, good);
+  refused([](RepeatRequest& r) { r.claims[0].dot.origin = {}; }, good);
+  refused([](RepeatRequest& r) { r.claims[0].space.emplace(); }, good);
+  refused([](RepeatRequest& r) { r.claims[0].ids.assign(max_repeat_batch + 1, id_a); }, good);
+  // The same, read: class (1), time left (4), claims (4), space mark (1), origin (16), sequence (8), ids (4), id, bytes mark.
+  const auto damaged = [&](size_t from, size_t count, uint8_t to) {
+    auto payload = bytes;
+    std::fill_n(payload.begin() + static_cast<std::ptrdiff_t>(from), count, to);
+    EXPECT_THROW(decode_repeat(payload), dannan::net::DecodeError) << "at " << from;
+  };
+  damaged(0, 1, 3);
+  damaged(1, 4, 0);
+  damaged(5, 4, 0);
+  damaged(5, 4, 0xff);
+  damaged(9, 1, 2);
+  damaged(10, 16, 0);
+  damaged(26, 8, 0);
+  damaged(34, 4, 0);
+  damaged(34, 4, 0xff);
+  damaged(70, 1, 2);
+  auto cut = bytes;
+  cut.pop_back();
+  EXPECT_THROW(decode_repeat(cut), dannan::net::DecodeError);
+  // The form a claim had before: a frame of it sent here is refused, not read as a repeat.
+  RetainRequest old;
+  old.object_class = contract::RetentionClass::data;
+  old.dot = claim.dot;
+  old.ids = {id_a};
+  EXPECT_THROW(decode_repeat(encode_retain(old)), dannan::net::DecodeError);
+}
+
+TEST(StoreMessages, ARepeatsReplyAnswersEachClaimOnEachObject) {
+  const std::vector<Repeated> answers{Repeated::stands, Repeated::over, Repeated::absent, Repeated::unchecked};
+  EXPECT_EQ(hex(encode_repeated(answers)), "0000000401020304");
+  EXPECT_EQ(decode_repeated(unhex("0000000401020304"), 4), answers);
+  EXPECT_THROW(decode_repeated(unhex("0000000401020304"), 3), dannan::net::DecodeError);
+  EXPECT_THROW(decode_repeated(unhex("00000004010203"), 4), dannan::net::DecodeError);
+  // An answer this node does not know is not taken for any of them.
+  EXPECT_THROW(decode_repeated(unhex("0000000100"), 1), dannan::net::DecodeError);
+  EXPECT_THROW(decode_repeated(unhex("0000000105"), 1), dannan::net::DecodeError);
+}
+
 // Repair's messages (step 3b). have_valid_objects: the presence request's
 // bytes, at most 16 ids; its reply a count then a byte each, 1 intact, 0
 // absent, 2 cannot say (and any other byte read as cannot say, as Macha's
@@ -362,8 +482,11 @@ TEST(StoreMessages, EachTypeIsItsNamesNumber) {
       {"dagda/object_claims_reply", object_claims_reply},
       {"dagda/unkept_objects", unkept_objects},
       {"dagda/unkept_objects_reply", unkept_objects_reply},
+      {"dagda/repeat_claims", repeat_claims},
+      {"dagda/repeat_object", repeat_object},
+      {"dagda/repeat_reply", repeat_reply},
   };
-  EXPECT_EQ(named.size(), 31u);
+  EXPECT_EQ(named.size(), 34u);
   std::set<dannan::net::MessageType> seen;
   for (const auto& [name, type] : named) {
     EXPECT_EQ(type, dannan::net::message_type(name)) << name;
@@ -382,12 +505,12 @@ TEST(StoreMessages, EachTypeIsItsNamesNumber) {
   }
   using dannan::net::Lane;
   using dannan::sched::FrameType;
-  for (const auto type : {get_object, put_object, put_object_deferred, object_durability_barrier}) {
+  for (const auto type : {get_object, put_object, put_object_deferred, object_durability_barrier, repeat_object}) {
     EXPECT_TRUE(table.allowed(type, Lane::data, FrameType::loader)) << table.name(type);
     EXPECT_FALSE(table.allowed(type, Lane::control, FrameType::loader)) << table.name(type);
     EXPECT_FALSE(table.allowed(type, Lane::data, FrameType::control)) << table.name(type);
   }
-  for (const auto type : {have_object, get_control_object, put_control_object, retain_objects, have_objects}) {
+  for (const auto type : {have_object, get_control_object, put_control_object, retain_objects, have_objects, repeat_claims}) {
     EXPECT_TRUE(table.allowed(type, Lane::control, FrameType::speculative)) << table.name(type);
     EXPECT_FALSE(table.allowed(type, Lane::data, FrameType::speculative)) << table.name(type);
   }
@@ -404,6 +527,8 @@ TEST(StoreMessages, EachTypeIsItsNamesNumber) {
   EXPECT_TRUE(table.allowed(have_control_objects, Lane::control, FrameType::control));
   EXPECT_FALSE(table.allowed(have_control_objects, Lane::control, FrameType::speculative));
   EXPECT_TRUE(table.allowed(object_reply, Lane::data, FrameType::foreground));
+  // One reply for a claim made again, whichever lane it was asked on.
+  for (const auto lane : {Lane::data, Lane::control}) EXPECT_TRUE(table.allowed(repeat_reply, lane, FrameType::speculative));
   // Registering twice is a clash, refused.
   EXPECT_THROW(register_types(routes), std::invalid_argument);
 }

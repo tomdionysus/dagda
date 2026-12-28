@@ -72,6 +72,11 @@ void register_types(dannan::Routes& routes) {
   // Answered from the claims and the inventory, reading no object.
   add(routes, unkept_objects, "dagda/unkept_objects", Lanes::control, Frames::any);
   add(routes, unkept_objects_reply, "dagda/unkept_objects_reply", Lanes::control, Frames::any);
+  // A claim made again: with a DATA object's bytes on DATA, as a put is; else on the control lane, a
+  // CONTROL object's bytes too. One reply serves both.
+  add(routes, repeat_claims, "dagda/repeat_claims", Lanes::control, Frames::any);
+  add(routes, repeat_object, "dagda/repeat_object", Lanes::data, Frames::not_control);
+  add(routes, repeat_reply, "dagda/repeat_reply", Lanes::both, Frames::any);
   add(routes, bool_reply, "dagda/bool_reply", Lanes::both, Frames::any);
   add(routes, object_reply, "dagda/object_reply", Lanes::data, Frames::any);
   add(routes, control_object_reply, "dagda/control_object_reply", Lanes::control, Frames::any);
@@ -746,6 +751,121 @@ ControlObject decode_control_object(std::span<const uint8_t> payload) {
   out.data = reader.bytes(max_object_bytes);
   if (!reader.remaining()) throw DecodeError("the reply does not say the sender's claims: its form is older than this node's");
   out.claims = read_dots(reader);
+  reader.finish();
+  return out;
+}
+
+namespace {
+
+// Why a repeat is not one, or nothing: the same rules for the node that sends it and the one that reads it.
+const char* repeat_fault(const RepeatRequest& request) {
+  if (request.object_class != contract::RetentionClass::data && request.object_class != contract::RetentionClass::control)
+    return "invalid object class in a repeated claim";
+  if (request.time_left.count() <= 0 || request.time_left.count() > 0xffffffffll) return "a repeated claim with no time left, or more than it can say";
+  if (request.claims.empty()) return "a repeat of no claims";
+  size_t ids = 0;
+  bool one_object = true;
+  for (const auto& claim : request.claims) {
+    if (claim.space && *claim.space == contract::SpaceId{}) return "a repeated claim that names the zero space";
+    if (claim.dot.origin == contract::NodeId{} || !claim.dot.sequence) return "a repeated claim with no origin or sequence";
+    if (claim.ids.empty()) return "a repeated claim on no object";
+    ids += claim.ids.size();
+    if (ids > max_repeat_batch) return "too many objects in one repeat";
+    if (claim.ids.size() != 1 || claim.ids.front() != request.claims.front().ids.front()) one_object = false;
+  }
+  if (request.data && !one_object) return "bytes with claims that are not all on one object";
+  if (request.data && request.data->size() > max_object_bytes) return "a repeated object larger than an object may be";
+  if (request.classes && !request.data) return "object classes with no object";
+  return nullptr;
+}
+
+}  // namespace
+
+Bytes encode_repeat(const RepeatRequest& request) {
+  if (const auto* fault = repeat_fault(request)) throw std::invalid_argument(fault);
+  Writer head;
+  head.u8(static_cast<uint8_t>(request.object_class));
+  head.u32(static_cast<uint32_t>(request.time_left.count()));
+  head.u32(static_cast<uint32_t>(request.claims.size()));
+  for (const auto& claim : request.claims) {
+    head.u8(claim.space ? 1 : 0);
+    if (claim.space) head.fixed(claim.space->bytes);
+    head.fixed(claim.dot.origin.bytes);
+    head.u64(claim.dot.sequence);
+    head.u32(static_cast<uint32_t>(claim.ids.size()));
+    for (const auto& id : claim.ids) head.fixed(id.bytes);
+  }
+  head.u8(request.data ? 1 : 0);
+  Writer tail;
+  if (request.principal) encode_principal(tail, *request.principal);
+  if (request.classes) encode_classes(tail, *request.classes);
+  // Laid out in one allocation, as encode_object is.
+  Bytes out;
+  out.reserve(head.data().size() + (request.data ? 4 + request.data->size() : 0) + tail.data().size());
+  out.insert(out.end(), head.data().begin(), head.data().end());
+  if (request.data) {
+    put_length(out, request.data->size());
+    out.insert(out.end(), request.data->begin(), request.data->end());
+  }
+  out.insert(out.end(), tail.data().begin(), tail.data().end());
+  return out;
+}
+
+RepeatRequest decode_repeat(std::span<const uint8_t> payload) {
+  // The least a claim takes: no space, its dot, a count and one id.
+  constexpr size_t least_claim = 1 + 16 + 8 + 4 + 32;
+  Reader reader(payload);
+  RepeatRequest out;
+  out.object_class = static_cast<contract::RetentionClass>(reader.u8());
+  out.time_left = std::chrono::milliseconds(reader.u32());
+  const size_t count = reader.u32();
+  if (count > max_repeat_batch || count > reader.remaining() / least_claim) throw DecodeError("a repeat shorter than its count of claims");
+  out.claims.resize(count);
+  size_t ids = 0;
+  for (auto& claim : out.claims) {
+    const auto named = reader.u8();
+    if (named > 1) throw DecodeError("invalid space mark in a repeated claim");
+    if (named) claim.space.emplace().bytes = reader.fixed<32>();
+    claim.dot.origin.bytes = reader.fixed<16>();
+    claim.dot.sequence = reader.u64();
+    const size_t claimed = reader.u32();
+    ids += claimed;
+    if (ids > max_repeat_batch || claimed > reader.remaining() / 32) throw DecodeError("a repeated claim shorter than its count of objects");
+    claim.ids.reserve(claimed);
+    for (size_t i = 0; i < claimed; ++i) claim.ids.push_back(read_id(reader));
+  }
+  const auto carries = reader.u8();
+  if (carries > 1) throw DecodeError("invalid object mark in a repeat");
+  if (carries) out.data = reader.view_bytes(max_object_bytes);
+  const auto next = [&] { return payload[payload.size() - reader.remaining()]; };
+  if (reader.remaining() && next() != classes_mark) out.principal = decode_principal(reader);
+  if (reader.remaining()) {
+    if (reader.u8() != classes_mark) throw DecodeError("more after a repeat than it may carry");
+    out.classes = decode_classes(reader);
+  }
+  reader.finish();
+  if (const auto* fault = repeat_fault(out)) throw DecodeError(fault);
+  return out;
+}
+
+Bytes encode_repeated(const std::vector<Repeated>& answers) {
+  Writer writer;
+  writer.u32(static_cast<uint32_t>(answers.size()));
+  for (const auto answer : answers) writer.u8(static_cast<uint8_t>(answer));
+  return writer.take();
+}
+
+std::vector<Repeated> decode_repeated(std::span<const uint8_t> payload, size_t expected) {
+  Reader reader(payload);
+  if (reader.u32() != expected || reader.remaining() != expected) throw DecodeError("a repeat's reply does not match what was asked");
+  std::vector<Repeated> out;
+  out.reserve(expected);
+  for (size_t i = 0; i < expected; ++i) {
+    const auto answer = reader.u8();
+    if (answer < static_cast<uint8_t>(Repeated::stands) || answer > static_cast<uint8_t>(Repeated::unchecked))
+      throw DecodeError("a repeat's reply says nothing this node knows");
+    out.push_back(static_cast<Repeated>(answer));
+  }
   reader.finish();
   return out;
 }

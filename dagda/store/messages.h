@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -85,6 +86,12 @@ inline constexpr MessageType object_claims_reply = dannan::net::message_type("da
 // goes sooner than the grace (unkept.h).
 inline constexpr MessageType unkept_objects = dannan::net::message_type("dagda/unkept_objects");
 inline constexpr MessageType unkept_objects_reply = dannan::net::message_type("dagda/unkept_objects_reply");
+// A claim made before, made again on a member that may not have it: judged there, under the object's own
+// lock, against what that member knows has ended. Two types with one form, since an object's bytes go
+// by its class's lane: repeat_object carries one DATA object with its claims, repeat_claims the rest.
+inline constexpr MessageType repeat_claims = dannan::net::message_type("dagda/repeat_claims");
+inline constexpr MessageType repeat_object = dannan::net::message_type("dagda/repeat_object");
+inline constexpr MessageType repeat_reply = dannan::net::message_type("dagda/repeat_reply");
 
 // Replies.
 inline constexpr MessageType bool_reply = dannan::net::message_type("dagda/bool_reply");
@@ -115,6 +122,8 @@ inline constexpr uint32_t max_fetch_batch = max_offer_batch;
 inline constexpr size_t max_claims_reply = 65536;
 // The ids one unkept_objects carries.
 inline constexpr uint32_t max_unkept_batch = 256;
+// The ids one repeat_claims carries, counted over all its claims.
+inline constexpr uint32_t max_repeat_batch = 65536;
 
 /// Registers every store type's wire rules (not their handlers) on `routes`,
 /// each by its name. Before the node starts: Dannan refuses registration after.
@@ -431,5 +440,55 @@ DAGDA_EXPORT Bytes encode_control_object(const ObjectId& id, std::span<const uin
 /// Throws dannan::net::DecodeError past max_object_bytes, for a reply that does not say its claims (the form
 /// before 0.9.0, the object alone), and for claims that do not match their count or name no origin or sequence.
 DAGDA_EXPORT ControlObject decode_control_object(std::span<const uint8_t> payload);
+
+/// One claim made again: by whom, under what number, on what, and for which space.
+struct DAGDA_EXPORT RepeatedClaim {
+  /// The space whose commit made it; nothing when the sender cannot tell.
+  std::optional<contract::SpaceId> space;
+  /// The claim.
+  contract::RetentionDot dot;
+  /// The objects claimed.
+  std::vector<ObjectId> ids;
+  /// Equal when all three are.
+  bool operator==(const RepeatedClaim&) const = default;
+};
+/// repeat_claims, repeat_object: u8 class; u32 the milliseconds the sender still waits; u32 count, then each
+/// claim as u8 whether it names a space, the space (32) when it does, origin (16), u64 sequence, u32 n and the
+/// ids; u8 whether bytes come, and they as a blob; then the principal and the classes, as a put carries them.
+struct DAGDA_EXPORT RepeatRequest {
+  /// DATA or CONTROL.
+  contract::RetentionClass object_class = contract::RetentionClass::data;
+  /// What is left of the sender's wait when it sent this. The receiver does nothing once it has run out.
+  std::chrono::milliseconds time_left{0};
+  /// The claims.
+  std::vector<RepeatedClaim> claims;
+  /// The object's bytes, when every claim is on one object and no other. Decoded, they are in the payload.
+  std::optional<std::span<const uint8_t>> data = std::nullopt;
+  /// Who they are claimed for, when the sender named one.
+  std::optional<WritePrincipal> principal = std::nullopt;
+  /// The object's classes; only with its bytes.
+  std::optional<ledger::PutClasses> classes = std::nullopt;
+};
+/// Throws std::invalid_argument for what decode_repeat would refuse.
+DAGDA_EXPORT Bytes encode_repeat(const RepeatRequest& request);
+/// Throws dannan::net::DecodeError for a class out of range, no time left, no claims, a claim with no origin,
+/// sequence or ids or that names a zero space, more than max_repeat_batch ids, and bytes or classes on
+/// claims that are not all on one object.
+DAGDA_EXPORT RepeatRequest decode_repeat(std::span<const uint8_t> payload);
+/// What a member did with one claim on one object.
+enum class Repeated : uint8_t {
+  /// It stands there, the object with it.
+  stands = 1,
+  /// It has ended, as that member knows: nothing was written, and that member is owed it no more.
+  over = 2,
+  /// It would stand, but the member has no copy and none came.
+  absent = 3,
+  /// The member could not judge it. Nothing was written, and it is still owed.
+  unchecked = 4,
+};
+/// repeat_reply: u32 count, then a byte for each id of each claim, in the request's order.
+DAGDA_EXPORT Bytes encode_repeated(const std::vector<Repeated>& answers);
+/// Throws dannan::net::DecodeError for other than `expected` answers, or one that is none of the four.
+DAGDA_EXPORT std::vector<Repeated> decode_repeated(std::span<const uint8_t> payload, size_t expected);
 
 }  // namespace dagda::store::message
