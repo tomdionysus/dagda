@@ -2865,7 +2865,8 @@ TEST(NodeDeclaredSpaces, AControlCopyWhoseClaimsAreOverThereIsNotCountedRefused)
   at.b.stop();
 }
 
-// The claims that went with a copy are made: the member is not sent them again once it has landed.
+// The claims that went with a copy are made: the member is not sent them again once it has landed. One made here while
+// the copy was on its way is sent, and it alone: it shows that the copy was settled, which no figure of what is owed does.
 TEST(NodeDeclaredSpaces, TheClaimsMadeWithAPlacedCopyAreNotSentAgain) {
   RepeatPair at;
   at.a.options().store.owed_retry = 1s;
@@ -2881,17 +2882,35 @@ TEST(NodeDeclaredSpaces, TheClaimsMadeWithAPlacedCopyAreNotSentAgain) {
   ASSERT_TRUE(nobody_behind());
   ASSERT_TRUE(at.b.data().remove(id));
   const auto copies = at.b.calls_of(store::message::repeat_object);
-  // Only a claim on this object: repair sends CONTROL copies by the same message.
-  const auto again = std::make_shared<std::atomic<int>>(0);
-  at.b.interpose([again, id](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
-                             const dannan::net::Message& message) -> std::optional<dannan::net::Handled> {
-    if (type != store::message::repeat_object && brings(message, id)) ++*again;
+  contract::RetentionDot meanwhile{{}, 1};
+  meanwhile.origin.bytes[0] = 0x89;
+  // Only claims on this object: repair sends CONTROL copies by the same message.
+  struct After {
+    std::atomic<bool> claimed{false}, sent{false}, again{false};
+  };
+  const auto after = std::make_shared<After>();
+  at.b.interpose([after, id, meanwhile, &a = at.a](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+                                                   const dannan::net::Message& message) -> std::optional<dannan::net::Handled> {
+    if (!brings(message, id)) return std::nullopt;
+    if (type == store::message::repeat_object) {
+      if (!after->claimed.exchange(true)) a.claims().retain(RetentionClass::data, id, meanwhile);
+    } else if (type == store::message::repeat_claims) {
+      bool sent = false;
+      for (const auto& claim : store::message::decode_repeat(message.payload).claims) {
+        if (std::find(claim.ids.begin(), claim.ids.end(), id) == claim.ids.end()) continue;
+        if (claim.dot == meanwhile)
+          sent = true;
+        else
+          after->again = true;
+      }
+      if (sent) after->sent = true;
+    }
     return std::nullopt;
   });
   ASSERT_TRUE(at.repairs_until([&] { return at.b.data().has(id); })) << "repair sent the member nothing, so nothing is tested";
-  ASSERT_TRUE(nobody_behind()) << "the claim of the placed copy was never settled";
+  ASSERT_TRUE(test::wait_until([&] { return after->sent.load(); })) << "the claim made meanwhile never followed the copy";
   EXPECT_EQ(at.b.calls_of(store::message::repeat_object), copies + 1);
-  EXPECT_EQ(again->load(), 0) << "claims the copy brought were sent a second time";
+  EXPECT_FALSE(after->again.load()) << "claims the copy brought were sent a second time";
   EXPECT_TRUE(at.b.claims().claims(RetentionClass::data, id).adds.contains(named.author));
   at.a.stop();
   at.b.stop();

@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -14,6 +15,7 @@
 
 #include "dagda/ledger/delete_records.h"
 #include "dagda/store/repeated_claim.h"
+#include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dagda/test/fixtures/root.h"
 #include "dannan/test/fixtures/temp_dir.h"
@@ -187,6 +189,54 @@ TEST_F(StoreRepeatedClaim, ADeleteHereHadSeenIsOverWhateverTheHeadsSay) {
   EXPECT_EQ(with(nullptr, {}, {author, 6}).judge(RetentionClass::data, object), ClaimJudgement::write);
   EXPECT_EQ(with(&ledger, at(4), fifth).judge(RetentionClass::data, numbered<contract::ObjectId>(5)), ClaimJudgement::write);
   EXPECT_EQ(with(&ledger, at(4), fifth).judge(RetentionClass::control, object), ClaimJudgement::write) << "a delete names DATA";
+}
+
+// One claim, with the object's bytes, made on a node that has nothing to say it is over.
+struct StoreRepeatHere : ::testing::Test {
+  void SetUp() override {
+    node.start();
+    request.object_class = RetentionClass::data;
+    request.time_left = std::chrono::seconds(10);
+    request.claims = {{std::nullopt, fifth, {id}}};
+    request.data = bytes;
+  }
+  RepeatHere::Outcome made(bool late) {
+    return RepeatHere({node.data(), node.control(), node.claims()}, {}, request, logger).make([late] { return late; });
+  }
+  bool claimed() { return node.claims().retained(RetentionClass::data, id); }
+
+  test::Cluster cluster;
+  test::ClusterNode& node = cluster.add("member");
+  const dannan::status::ScopedLogger logger = test::quiet_logger();
+  const std::vector<uint8_t> bytes = std::vector<uint8_t>(4096, 0x5a);
+  const contract::ObjectId id = object_id(bytes);
+  message::RepeatRequest request;
+};
+
+// A copy that a delete has marked is still on disk and about to go: a claim on it would keep nothing.
+TEST_F(StoreRepeatHere, MakesNoClaimOnACopyMarkedForDeletion) {
+  ASSERT_TRUE(node.data().put(id, bytes));
+  {
+    const auto deletion = node.data().claim_locks().begin_deleting(id);
+    const auto outcome = made(false);
+    EXPECT_EQ(outcome.end, RepeatHere::End::done);
+    EXPECT_EQ(outcome.answers, std::vector{message::Repeated::absent});
+    EXPECT_FALSE(outcome.stored);
+    EXPECT_FALSE(claimed()) << "a claim on a copy that is going";
+  }
+  EXPECT_EQ(made(false).answers, std::vector{message::Repeated::stands}) << "the delete is over and the copy is here";
+  EXPECT_TRUE(claimed());
+}
+
+// The sender may have done something else about the claim by now, so nothing is made of it.
+TEST_F(StoreRepeatHere, MakesNothingOnceItsSenderHasGivenUp) {
+  const auto outcome = made(true);
+  EXPECT_EQ(outcome.end, RepeatHere::End::late);
+  EXPECT_FALSE(outcome.stored);
+  EXPECT_FALSE(node.data().has(id)) << "bytes stored for a sender that has gone";
+  EXPECT_FALSE(claimed());
+  EXPECT_EQ(made(false).answers, std::vector{message::Repeated::stands});
+  EXPECT_TRUE(node.data().has(id) && claimed());
 }
 
 }  // namespace
