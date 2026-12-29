@@ -1963,6 +1963,250 @@ TEST(NodeSpaceFacts, FactsOfALaterHeadAreNotTakenForAnEarlierOne) {
   }
 }
 
+// The collection rule, one space at a time: what one space cannot say holds back its own objects and no other's, and
+// what a standing head names, held here, is claimed here before anything goes.
+
+// A value with a list too long for its leaf, so that it has tree nodes of its own.
+std::vector<test::NeutralRef> with_a_list(std::vector<test::NeutralRef> refs) {
+  for (size_t n = 0; n < 600; ++n) {
+    test::NeutralRef gap;
+    gap.start = refs.size() + 1;
+    gap.gap = true;
+    gap.id = test::fake_object(n);
+    refs.push_back(gap);
+  }
+  return refs;
+}
+
+// Takes from this node the tree nodes in `ids` that `kept` does not list; what they held.
+std::vector<std::pair<store::ObjectId, store::Bytes>> take_nodes(ClusterNode& node, const std::vector<store::ObjectId>& ids,
+                                                                 const std::set<store::ObjectId>& kept) {
+  std::vector<std::pair<store::ObjectId, store::Bytes>> out;
+  for (const auto& id : ids) {
+    if (kept.contains(id)) continue;
+    auto bytes = node.control().get(id);
+    if (!bytes) continue;
+    EXPECT_TRUE(node.control().remove(id));
+    out.emplace_back(id, std::move(*bytes));
+  }
+  return out;
+}
+
+bool claimed_by_a_commit(ClusterNode& node, const heads::SpaceId& space, const store::ObjectId& id) {
+  const auto claims = node.claims().named_claims(RetentionClass::data, id);
+  return std::any_of(claims.begin(), claims.end(),
+                     [&](const auto& claim) { return claim.space == space && claim.kind == contract::ClaimKind::commit && claim.claimed != 0; });
+}
+
+// Test 5: one space cannot be read here. Nothing of its own goes, what it let go before included, and another space's
+// garbage goes all the same. Read again, its own goes too.
+TEST(NodeSpaceCollection, ASpaceThatCannotBeReadHoldsBackItsOwnObjectsAndNoOthers) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto one = open_space(a);
+  const auto two = open_space(a, test::founded_spec("test/another"));
+  ASSERT_TRUE(declare(a, one));
+  ASSERT_TRUE(declare(a, two));
+  const auto kept = data_object(a, 330);
+  const auto let_go = data_object(a, 331);
+  const auto others = data_object(a, 332);
+  ASSERT_TRUE(put(a, one, "k", with_a_list({ref_to(kept)})));
+  ASSERT_TRUE(put(a, one, "gone", {ref_to(let_go)}));
+  ASSERT_TRUE(put(a, one, "gone", {}));
+  ASSERT_TRUE(put(a, two, "gone", {ref_to(others)}));
+  ASSERT_TRUE(put(a, two, "gone", {}));
+  auto* opened = a.dagda_node().spaces()->find(one);
+  const auto away = take_nodes(a, tree_nodes(a, one), {*opened->fields(*opened->current()).root});
+  ASSERT_FALSE(away.empty()) << "the space can be read, so nothing is tested";
+
+  collect_beside_a_commit(a, bed.wall);
+  EXPECT_TRUE(a.data().has(kept)) << "deleted under a head that names it and cannot be read";
+  EXPECT_TRUE(a.data().has(let_go)) << "released by a space that cannot be read";
+  EXPECT_FALSE(a.data().has(others)) << "held back by another space that cannot be read";
+
+  for (const auto& [id, bytes] : away) ASSERT_TRUE(a.control().put(id, bytes));
+  collect_beside_a_commit(a, bed.wall);
+  EXPECT_FALSE(a.data().has(let_go));
+  EXPECT_TRUE(a.data().has(kept));
+  a.stop();
+}
+
+// Test 6: two spaces of one node name the same object. Each has its own claim on it, one's release takes its own
+// alone, and the object goes with the last.
+TEST(NodeSpaceCollection, WhatTwoSpacesNameIsClaimedForEachAndGoesWithTheLast) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto one = open_space(a);
+  const auto two = open_space(a, test::founded_spec("test/another"));
+  ASSERT_TRUE(declare(a, one));
+  ASSERT_TRUE(declare(a, two));
+  const auto shared = data_object(a, 333);
+  ASSERT_TRUE(put(a, one, "k", {ref_to(shared)}));
+  ASSERT_TRUE(put(a, two, "k", {ref_to(shared)}));
+  EXPECT_TRUE(claimed_by_a_commit(a, one, shared)) << "the commit's claim does not name its space";
+  EXPECT_TRUE(claimed_by_a_commit(a, two, shared)) << "the commit's claim does not name its space";
+
+  ASSERT_TRUE(put(a, one, "k", {}));
+  collect(a, bed.wall);
+  EXPECT_FALSE(claimed_by_a_commit(a, one, shared));
+  EXPECT_TRUE(claimed_by_a_commit(a, two, shared)) << "one space's release took the other's claim";
+  EXPECT_TRUE(a.data().has(shared));
+
+  ASSERT_TRUE(put(a, two, "k", {}));
+  collect(a, bed.wall);
+  EXPECT_FALSE(a.data().has(shared));
+  a.stop();
+}
+
+// Test 8: a peer's head comes that names again what this node had let go and still holds, and part of its tree is not
+// here, so that nobody here can say what it names. What the space once claimed here stays; another space's garbage
+// goes. Once the tree is whole the head's objects are claimed here, and stay.
+TEST(NodeSpaceCollection, AHeadWhoseTreeIsNotAllHereHoldsBackWhatItsSpaceOnceClaimed) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto one = open_space(a);
+  const auto two = open_space(a, test::founded_spec("test/another"));
+  ASSERT_TRUE(declare(a, one));
+  ASSERT_TRUE(declare(a, two));
+  const auto named_again = data_object(a, 334);
+  ASSERT_TRUE(put(a, one, "k", {ref_to(named_again)}));
+  ASSERT_TRUE(put(a, one, "k", {}));
+  ASSERT_NO_FATAL_FAILURE(sweep(a));
+  ASSERT_TRUE(a.claims().released(RetentionClass::data, named_again)) << "not let go here, so nothing is tested";
+  ASSERT_TRUE(a.data().has(named_again));
+  const auto others = data_object(a, 335);
+  ASSERT_TRUE(put(a, two, "gone", {ref_to(others)}));
+  ASSERT_TRUE(put(a, two, "gone", {}));
+
+  auto* opened = a.dagda_node().spaces()->find(one);
+  const auto before = opened->replica().committed();
+  const auto here = tree_nodes(a, one);
+  auto nodes = heads::ControlTreeNodeStore::for_commit(a.control(), a.store());
+  auto item = test::make_group(1);
+  item.refs = with_a_list({ref_to(named_again)});
+  const auto theirs =
+      test::neutral_branch(before, test::neutral_head_from(before.payload), heads::Dot{dannan::identity::NodeId::random(), 1}, {{"k", item}}, {}, nodes);
+  std::vector<store::ObjectId> brought;
+  opened->spec().tree->collect_nodes(*theirs.head.root, *opened->reader(), brought);
+  std::set<store::ObjectId> kept(here.begin(), here.end());
+  kept.insert(*theirs.head.root);
+  const auto away = take_nodes(a, brought, kept);
+  ASSERT_FALSE(away.empty()) << "the head's tree is all here, so nothing is tested";
+  ASSERT_TRUE(opened->replica().store_commit(theirs.record));
+  ASSERT_TRUE(opened->accept(heads::Acceptance{theirs.record.generation, theirs.record.hash, 1, {a.id()}}));
+
+  collect_beside_a_commit(a, bed.wall);
+  EXPECT_TRUE(a.data().has(named_again)) << "deleted under a head that names it and is not all here";
+  EXPECT_FALSE(a.data().has(others)) << "held back by another space's head";
+
+  for (const auto& [id, bytes] : away) ASSERT_TRUE(a.control().put(id, bytes));
+  collect_beside_a_commit(a, bed.wall);
+  EXPECT_TRUE(a.data().has(named_again));
+  EXPECT_TRUE(a.claims().retained(RetentionClass::data, named_again)) << "named by a head that stands here, held here, and not claimed";
+  a.stop();
+}
+
+// An object `key` of `space` names, held here with its claim gone. The commit after it gives the head a claim to make
+// that no release has seen.
+store::ObjectId named_and_not_claimed(ClusterNode& node, const heads::SpaceId& space, const std::string& key, uint64_t n) {
+  const auto id = data_object(node, n);
+  const auto dot = put(node, space, key, {ref_to(id)});
+  EXPECT_TRUE(dot);
+  (void)node.claims().release_observed(RetentionClass::data, {id}, {{dot.author, dot.sequence}});
+  (void)node.claims().release_named(RetentionClass::data, {id}, {space, {{dot.author, dot.sequence}}, {}});
+  EXPECT_TRUE(put(node, space, key + "/after", {}));
+  EXPECT_FALSE(node.claims().retained(RetentionClass::data, id)) << "still claimed, so nothing is tested";
+  EXPECT_TRUE(node.data().has(id));
+  return id;
+}
+
+uint64_t gc_figure(ClusterNode& node, const std::string& name) {
+  node.dagda_node().publish_status();
+  const auto snapshot = node.context().status().snapshot();
+  const auto found = snapshot.values.find("dagda.gc." + name);
+  if (found == snapshot.values.end()) {
+    ADD_FAILURE() << name << " not published";
+    return 0;
+  }
+  return std::get<uint64_t>(found->second);
+}
+
+// Test 12, the audit: what a standing head names, held here and claimed by nothing, is claimed by the pass that finds
+// it, kept, and counted where the operator sees it. It is counted once.
+TEST(NodeSpaceCollection, WhatIsNamedAndNotClaimedIsClaimedByThePassAndCounted) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  ASSERT_NO_FATAL_FAILURE(sweep(a));
+  EXPECT_EQ(gc_figure(a, "named_unclaimed"), 0u);
+  const auto lost = named_and_not_claimed(a, space, "k", 336);
+  collect(a, bed.wall);
+  EXPECT_TRUE(a.data().has(lost)) << "deleted under a head that names it";
+  EXPECT_TRUE(a.claims().retained(RetentionClass::data, lost)) << "the pass left it unclaimed";
+  EXPECT_EQ(gc_figure(a, "named_unclaimed"), 1u);
+  a.stop();
+}
+
+// Tests 14 and 15: 0.9.0 opens a state whose last head a released build wrote, with no act. The space has no fact that
+// it is caught up, or one of an earlier head. An object that head names has no claim here, and every wait runs out
+// before the space is opened: it stays, and the space's first complete list claims it.
+//
+// Another space's garbage waits meanwhile: the space not opened yet may name the same object, its claim never made here.
+// It goes once every space here has done its list, with no operator act.
+void a_released_builds_head(bool with_an_earlier_fact) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto one = open_space(a);
+  const auto two = open_space(a, test::founded_spec("test/another"));
+  ASSERT_TRUE(declare(a, one));
+  ASSERT_TRUE(declare(a, two));
+  ASSERT_NO_FATAL_FAILURE(sweep(a));
+  a.stop();
+  dannan::test::TempDir saved;
+  for (const auto& [space, name] : {std::pair{one, "one"}, std::pair{two, "two"}}) {
+    const auto facts = facts_of(a, space);
+    if (with_an_earlier_fact) {
+      ASSERT_TRUE(std::filesystem::exists(facts)) << "no facts are kept, so nothing is tested";
+      std::filesystem::copy_file(facts, saved.path() / name);
+    }
+  }
+
+  a.start();
+  ASSERT_EQ(open_space(a), one);
+  ASSERT_EQ(open_space(a, test::founded_spec("test/another")), two);
+  const auto lost = named_and_not_claimed(a, one, "k", 337);
+  const auto others = data_object(a, 338);
+  ASSERT_TRUE(put(a, two, "gone", {ref_to(others)}));
+  ASSERT_TRUE(put(a, two, "gone", {}));
+  a.stop();
+  for (const auto& [space, name] : {std::pair{one, "one"}, std::pair{two, "two"}}) {
+    std::filesystem::remove(facts_of(a, space));
+    if (with_an_earlier_fact) std::filesystem::copy_file(saved.path() / name, facts_of(a, space));
+  }
+
+  a.start();
+  ASSERT_EQ(open_space(a, test::founded_spec("test/another")), two);
+  ASSERT_EQ(a.dagda_node().spaces()->find(one), nullptr) << "open already, so the sweep does not come before its list";
+  collect_beside_a_commit(a, bed.wall);
+  EXPECT_TRUE(a.data().has(lost)) << "deleted before its space was opened";
+  EXPECT_TRUE(a.data().has(others)) << "gone while a space not opened yet may name it";
+
+  ASSERT_EQ(open_space(a), one);
+  collect(a, bed.wall);
+  EXPECT_TRUE(a.data().has(lost));
+  EXPECT_TRUE(a.claims().retained(RetentionClass::data, lost)) << "the first complete list did not claim it";
+  EXPECT_FALSE(a.data().has(others)) << "held once every space has done its list";
+  a.stop();
+}
+TEST(NodeSpaceCollection, WhatAReleasedBuildsHeadNamesStaysUntilItsSpaceHasBeenListed) { a_released_builds_head(false); }
+TEST(NodeSpaceCollection, AFactOfAnEarlierHeadDoesNotCallASpaceListed) { a_released_builds_head(true); }
+
 // A value names no writer, so a peer's author is proven by that peer's own answer: what the peer
 // replaced goes here too, and what it still names stays.
 TEST(NodeDeclaredSpaces, WhatAPeerReplacedGoesHereToo) {
