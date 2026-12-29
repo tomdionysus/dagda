@@ -20,6 +20,7 @@
 #include <string>
 #include <utility>
 
+#include "dagda/context.h"
 #include "dagda/heads/control_node_store.h"
 #include "dagda/heads/exchange.h"
 #include "dagda/heads/space.h"
@@ -251,8 +252,22 @@ TEST(HeadsDeclaration, AMergeKeepsWhatEitherSideDeclared) {
     ASSERT_TRUE(space.accept(Acceptance{branch.record.generation, branch.record.hash, 1, {node.id()}}));
     ASSERT_EQ(space.replica().accepted_heads().size(), 2U);
 
-    // A read whose merge cannot be made serves this node's own head; the repair run says why.
+    // A read whose merge cannot be made serves this node's own head, and its answer says so, through the space
+    // and through the API (the maintainer, 2026-12-29: "Answer says so"); one whose merge stands says nothing.
     EXPECT_EQ(refusal([&] { return space.converged(); }), "");
+    const auto view = space.converged();
+    const auto read = node.api().heads().read(node.api().heads().id_of(space_name), HeadRead::converged, 10s);
+    ASSERT_TRUE(read.finished) << read.why;
+    ASSERT_TRUE(read.view.has_value());
+    if (forget) {
+      EXPECT_TRUE(names(view.short_why, "own head")) << "the space's answer: " << view.short_why;
+      EXPECT_TRUE(names(view.short_why, "declared")) << "the space's answer: " << view.short_why;
+      EXPECT_TRUE(names(read.view->short_why, "own head")) << "the API's answer: " << read.view->short_why;
+      EXPECT_TRUE(names(read.view->short_why, "declared")) << "the API's answer: " << read.view->short_why;
+    } else {
+      EXPECT_EQ(view.short_why, "");
+      EXPECT_EQ(read.view->short_why, "");
+    }
     const auto why = refusal([&] {
       exchange_on(node).repair_once();
       return true;
