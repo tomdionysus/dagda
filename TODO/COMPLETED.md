@@ -16,14 +16,17 @@ build-host-2, arm64, release, three cores, pin `f84d4f5f`; 23:39Z to 01:46Z. Eac
 | `migrate` | 3 | 199 ran, 0 failed | 3 |
 | `memory` | 9 | 9 ran, 0 failed | 9 |
 
-**44 of 47 caught.** Not caught: `m-deleting`, `m-late`, `p-made`; their guards are strengthened in `2842705e` and run again (`ACTIVE.md`).
+**44 of 47 caught** by the tests as they were. The other three, strengthened in `2842705e` and run again on it (read 01:55Z): the unbroken tree 4 ran, 1 failed (the repair re-send case, stopped in its own setup, so not a red that counts); each break 4 ran, its own new case red. **All 47 are now caught.**
+
+- `m-deleting`, `m-late`: no case drove `RepeatHere::make` there. New: `StoreRepeatHere.MakesNoClaimOnACopyMarkedForDeletion`, `.MakesNothingOnceItsSenderHasGivenUp`.
+- `p-made`: `NodeDeclaredSpaces.TheClaimsMadeWithAPlacedCopyAreNotSentAgain` could pass before the copy was settled, since `claims_owed().behind` never names a member whose claim is still on its way. It now waits for a claim made here while the copy was on the wire, which must follow alone.
 
 ## 28 December: the fourteen mended, their names run again (`73edb694`)
 
 build-host-2, arm64, release, three cores, pin `f84d4f5f`; compiled clean. Read 23:28Z: **103 listed, 103 ran, 96 passed, 7 failed, 0 skipped** (the 20 names with `NodeDeclaredSpaces.*` and `LedgerDeleteRecords.*`).
 
 - Green now: thirteen of the fourteen.
-- Red: the six due, named below, each at its own assertion; and `NodeDeclaredSpaces.TheClaimsMadeWithAPlacedCopyAreNotSentAgain` (id 137), traced in `ACTIVE.md`.
+- Red: the six due, named below, each at its own assertion; and `NodeDeclaredSpaces.TheClaimsMadeWithAPlacedCopyAreNotSentAgain` (id 137), its cause under the first run below.
 - Id 137 mended in the test (`6dfa7c90`), `NodeDeclaredSpaces.*` run again with a trace in that case, read 23:39Z: **82 ran, 79 passed, 3 failed**, the three due ones of that suite. The trace showed the founding walk's two messages after the old check had passed.
 
 ## 28 December: the late claimer's named cases, first run (`6166a458`)
@@ -31,7 +34,16 @@ build-host-2, arm64, release, three cores, pin `f84d4f5f`; compiled clean. Read 
 build-host-2, arm64, release, three cores, pin `f84d4f5f`; compiled clean. Read 23:07Z: **819 listed, 819 ran, 799 passed, 20 failed, 0 skipped** (its own cases 224, 12 failed; the touched ones 595, 8 failed).
 
 - Due, six: `NodeDeclaredSpaces.WhatAMergeBringsStaysWithThePeersHeadThePrimary`, `StoreLateWork` 2, `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt`, `ALateDeleteDoesNotRemoveACopyPutAgain`, `ADeleteThatAPutOvertookDoesNotRemoveItsCopy`.
-- Not due, fourteen: listed with their causes in `ACTIVE.md`. The 47 breaks have not run.
+- Not due, fourteen, below.
+
+The fourteen, cause and mend:
+- *A fault in the product, one:* `LedgerDeleteRecords.AClockOfEveryAuthorADeleteMayNameIsKeptWhole`. The numbered keys differed only in their last byte, so the trie built leaves at depth 32, which `decode` refuses (ledger/object_trie.cpp:250). The number and the page now go lowest byte first (`clock_key`). The format was never released.
+- *The tests' gate, four:* `HeadsExchange.*`: the reader is meant to take no push, and now refuses `repeat_claims` too, since a commit's CONTROL comes with its claims.
+- *The tests' setup, five (ids 97, 103, 104, 136, 138):* the member never claimed its copy, and a node with no owner collects only what was claimed there and released. A first commit's claim now lands before the gate (`claim_on_b`), as in id 96.
+- *The wrong message counted, one (id 140):* a CONTROL push goes by `repeat_claims`.
+- *Id 100:* the test refused the notice and every head read, but the member still learned of the newer generation from the roster's advert, so it rightly kept the copy (`kept_referenced`). Its twin 102 passed by a race. The writer now adverts under a name the member does not read (`generation_advert`), and the failure text gives the removal's `why`.
+- *Id 137 (and 104):* one repair pass was run where the working case loops until its survey has found the member short. Now looped. 137 had a second fault: "nobody is behind" is also true before the owed lanes' first pass has founded its record, so the founding walk came after the count was taken, two messages, one naming the object. Seen by a trace (old check passed, walk not ended, then the two). The case, and `MemberPastTheClaim`, now wait for that walk's end (`6dfa7c90`).
+- *`SimStore.ACopyPlacedByANodeStoppedBeforeItsClaimIsClaimedAfterTheRestart`:* a copy the node sends itself now carries its claim, so the gap is gone there. The case now uses a durable write's own copy, which goes plainly and is claimed after. To name to the coordinator as a changed setup, not a changed assertion.
 
 ## The owed lanes' breaks (28 December, 20:54Z, build-host-2, `b75b9b42`, pin `f84d4f5f`)
 
