@@ -5,6 +5,1227 @@ shipped and the gate counts.
 
 
 
+
+## 29 December: later work and open items, archived for triage
+
+The plan's "Later work, in order" and "Open items" as they stood at the rationalisation of 29 December, late, kept word for word, headings demoted.
+
+### Later work, in order
+
+- **DurableStore last sync time (Mimir's ask, 2026-12-24, accepted for 0.10.0, behind keep-both):** `DurableStore::Figures::last_sync_ms`, `std::optional<int64_t>`, Unix ms from the injected wall clock at each completed sync (an open that syncs counts), empty until one completes. Serves the maintainer's "Answer as Valkey" LASTSAVE ruling for Mimir; general as a figure. Red first; tell Mimir the commit when on develop.
+
+Nothing here starts before 0.8.5 is tagged, unless "Resume here" names it.
+
+**0. First: state that only grows (the maintainer, 2026-12-10).** "unbounded growth with a hard limit is just, stupid ... I
+expect you to not make mistakes like this, identify them if you have, and fix them", and never make another project change
+its code for a fault of ours. The case: a lease record is never dropped and the table holds 65,536 for the whole cluster
+(`lease/lease_table.h:56`). The audit of 2026-11-29 (A2) had it and only proposed a higher limit: wrong, a higher limit
+still fills. Lir is told not to design round it.
+Steps: (a) a failing test of a full table, and of release then re-acquire never reusing an epoch; (b) the design and fix,
+with no change to the lease calls; (c) the same two questions (what removes a record, what happens when it is full) asked of
+everything Dagda stores or merges, each fault fixed here.
+The audit is finished: `agree/`, `store/`, `node.cpp` and the rest bound one message, one value or the disk, or are swept.
+`lease::EpochFence` is in memory and forgets the least recent name at its bound. Two faults, in this order:
+1. **Lease records: urgent.** They grow with every name ever used. Proven on build-host-3 (2026-12-10, Release, Dannan 0.14.1; 6 of
+   the 8 lease tests pass, the two new ones fail as designed): a released lease stays for good and comes back on a fold, and
+   folding two tables each under the limit throws `too many claimed collection records`. Lugh's plan has a lease per user
+   for TOTP (no code yet): the fix must serve names without end, with no change asked of Lugh. Only Ilmarinen and Manannan
+   call leases today. **The coordinator's review of the design (2026-12-10):** the approach is accepted; the fold, the commit rules and the
+tests may be written; the stored form is not merged until these are settled. (1) A node that is behind reuses an epoch.
+**Answered, second form (2026-12-10):** the coordinator
+refused a wall clock in the epoch (not exact, unbounded, past 2^53). An epoch with its holder names one grant exactly, with no
+clock and no agreement, and the fence takes the holder; a fold marks a kept lease that the other side knows to have gone as
+far, and its holder's next acquire goes past the mark. Epochs stay small, so no project's test changes. Written on the branch
+with tests, syntax checked, not built. (2) Folds in different orders can end with
+equal clocks and different leases, and a pair that compares clocks never meets: test it through the real exchange, and
+show it settles without endless commits. (3) One change of stored form: the head clock's fix is designed, and sent,
+before this form is fixed, with a version number (not a patch). (4) Show that a fold of several full sides fits the
+message limit, or what happens when it does not. The two old-rule tests may be rewritten, reported by name.
+**The epoch rule is accepted (the coordinator, 2026-12-10)**, with the mark's test to be seen failing with the mark taken
+out. **Its three further points are settled (2026-12-10; the lease note, "A node that lost its store"):** (a) the fence takes the
+grant's author in place of the holder, and a node takes a fresh author at its first commit in a space after every start, which
+**adds an author for ever**, so it is
+replaced below. The restore guide is to say that a virtual machine put back with its memory is not covered.
+**`feature/clock-growth` ships with DurableStore**, the release after 0.8.4 (the coordinator: released code may not open its
+store again, so it waits for no lease work). (b) and (c) are done in the guide and the header.
+**The author design is accepted (the coordinator, 2026-12-10), in place of retirement and of a fresh author a start:**
+`TODO/2026-12-10-authors.md` on `feature/lease-records`. One author a store, and a start (an ordinal and a random tag) drawn at its
+first commit after it opens, so restarts add no clock entry; the clock is kept in pieces past 1,024 entries, so no count fails a
+commit; the release walk replaces a live object's covered claims by one of the node's own; the fence is (epoch, author, tag).
+Its conditions are in the note, and modelled exact (`build/author-model/`: `model.py`, `claims.py`, `steps.py`): an earlier start's last number
+comes from the head held, never the number reserved. That a head is kept before a peer is sent it is checked in the code. The pure clock
+(`dagda/heads/clock.{h,cpp}`) is written with its tests, and the fence takes (epoch, `GrantId`: author and start's tag) since 2026-12-11 (c2e4a491). Left for later: tests
+through the real exchange of a wiped store and of a chain that cannot be fetched. It ships in the leases' change of stored form.
+**Gaps found for Ath (2026-12-10):** no range erase on a tree; `Space::changed` works the whole difference out again each
+page; a register space's collector pass walks its whole tree. Ath is told. The fourth, a delta past the 128 MiB message
+limit lost to peers, was wrong and is withdrawn with Ath and the coordinator: a delta is kept only when smaller than the
+full record (`heads/space.cpp:450`, `heads/exchange.cpp:1121`), which in a register space is the head alone. The lease space's
+record holds all its entries and could pass it: bounded on `feature/lease-records` (below).
+**For the maintainer's next round of questions, range erase (Ath's decision 41: a large erase is atomic):** one change
+whatever its span, in the tree update and the delta, composing with upserts in one commit. The fold shows the caller's
+merge the erase as a change, with its range and side; a key is otherwise judged on its own, as today. The commit and
+delta cost log n and two edges; the fold and the collector still grow with the span, outside the commit, which Ath
+accepts. Ath needs no special rule for a write beside a range erase: judged per key is right for it. Not promised until
+answered; Ath builds on a fake meanwhile and deploys large truncates only on its release.
+**Extent sizes that differ between nodes:** a node is to take a peer's larger object instead of refusing it (Open items), before
+Ath deploys. Agreed with the coordinator, not in 0.8.4. Written on `feature/extent-sizes`; its three tests seen failing without the
+code, and with it the store's tests pass (live-a, release, 22:43Z: 183 passed, 1 skipped as root). Left: the whole suite.
+**Branches, part of every merge:** the forge holds every commit GitHub does; a branch merged on both servers, squashed ones
+after a check, is recorded by name and tip in COMPLETED.md, then deleted on both. The squash-merged ones were done on
+2026-12-10; `feature/repair-bound` and `feature/replicator-rounds` are kept, not proved landed.
+**The design is:** `TODO/2026-12-10-lease-records.md` on
+   `feature/lease-records` (worktree `build/wt-lease`, pushed). Each record carries the dot of its commit and the head's clock
+   judges a deletion, so a release leaves the table at once; one epoch floor for the table keeps any epoch from being reused;
+   an epoch for a name with no record is set at commit; the bound refuses a new name, never a fold.
+   **State (the branch's tip b5a17f76, pushed; 93 of 93 lease, clock and claimed-collection cases pass at a70393dd, live-a, Clang Release, 11:02Z; since then formatting only):** the fold, the commit rules,
+   the codec, the tests (the two through the contract and the real exchange among them), the fuzz corpus, the fence, the changelog and the guide are written; so is `heads/clock.{h,cpp}`, used by nothing yet.
+   Two faults of our own found on 2026-12-10 and closed there: 65,536 of the longest names come to 270 MB, past the 128 MiB a message may be, so a new name is also
+   refused past 16 MiB of entries (`LeaseSpace::has_room`); and the list of unconfirmed claims kept a lost claim's name for ever.
+   **Each of the 18 rules taken out once fails a test** (`build/lease-broken.py`, live-a, 11:05Z). Next: the clock's users, a holder handed its `GrantId` (`Acquisition` and `read` carry it, the guide's
+   "Fencing" says to send it) and the ledger's rule, best after
+   DurableStore has brought `feature/clock-growth` in. Then Lir is sent the design: it builds nothing on leases for wills until then.
+2. **The clock every head carries, slow.** It gains about one author per new, wiped or replaced node and loses none; a host's
+   `ExternalIdentity` origins would make it fast, and no hosted system checked passes one. Branch `feature/clock-growth`
+   (worktree `build/wt-clock`, off develop): two of three parts are written with tests, **the new tests seen passing, the suite not yet run**
+   (build-host-3's `/root/clock-run/`: without the fix 4 of the new tests fail, with it they pass; the whole suite, 2026-12-10: 1320 ran,
+   1315 passed, 3 skipped, 2 failed, the two `LeaseSpace` tests written to fail until the lease records are done):
+   - The ledger. A release copied the whole clock into the record of each object it named, 24 bytes an author; the trie
+     refuses a record over 16 KiB, 682 authors; and the frame was journalled before that refusal, so the node would not open
+     its store again. Now a record names only origins whose claim a release took, and every change is worked out before its
+     frame is journalled. One assertion changed: `AClaimFromAnUnseenBranchSurvivesAPartition` no longer expects a remove entry
+     for an origin nothing was taken from.
+   - `remove_objects` refused a clock of more than 4,096 authors, the bound meant for its object ids. Now 65,536, a head's own
+     bound (`message::max_remove_clock`).
+   - **Not written, needs a design: retiring authors.** A head holds 65,536 authors (`heads/record.cpp:210`, `:222`), past
+     which every commit of that space fails, and an object claimed by 682 different authors takes no more claims. The clock
+     serves only whether a mutation is already held (`heads/space.cpp:403`), which claims a release may take, `own_head` and
+     `heads/caught_up.cpp:353`; soon the lease records' dots too. A fold joins clocks, so an author dropped on one side comes
+     back unless both agree it is retired; a retired author's claims must still be releasable, and its dots respected.
+
+- **0.8.5, before DurableStore (the coordinator, 2026-12-10):** branched from the 0.8.4 tag, two things only: repair's credit fix
+  (`feature/repair-credit`) and the collector's fix. Gate once on the final commit: check, release, clang, TSan. Lir's heal test only if head
+  convergence changes. DurableStore then goes on top. The coordinator has the answers on repair (below); it waits for the runs' figures.
+  **The 8 of 9 was the case's fault (2026-12-11):** it left `store.extent_size` at 1 MiB, and a store refuses a pushed object past its extent: 26
+  pushes to one node, none landed (`/root/gate-084/credit-diag`). With the stores' extent right the fix reaches 9 of 9 (`credit-diag-extent`). Folded
+  into the branch (c4193c24) and told to the coordinator. **The old code with the right extent (`credit-red-extent`, build-host-1,
+  2026-12-11): 6 of 9 in both cases, and stuck:** no pass ran at all, 307 of 307 s at 1 MiB and 100 KiB/s, 160 of 160 s at 16 MiB and 3 MiB/s,
+  each refused for credit of one extent. To work out for the notes: what would free it, and from which speed and window it starts. A cluster of nodes with different extents does this on real nodes: `feature/extent-sizes`.
+  Read, not traced: pushes and pulls share one queue, a push past the bank stops the whole step, pulls included, and the survey is not asked again when
+  a peer pulls the object itself, so the holder keeps a stale list until an inventory or membership change, or a restart. Told the coordinator
+  (2026-12-11), with: 8 of 9 is one lacking node, so "never sticks at one extent" is not to be relied on until the runs are read.
+  **A second repair fault, ours (read, 2026-12-11; test written, not run):** a pass ended complete with objects still waiting on a retry (a pull a
+  peer promised to send, a deferred push, a failed pull), so `Repair` rested and no pass looked at them until an event or a new list. Live nodes run the
+  same `pass()`. Fixed on `feature/repair-credit` (local): `RepairResult::retry_in`, and a resting repair wakes then. Test:
+  `StoreRepair.ARetryLeftWaitingWakesRepairWithNoEvent`; it must be seen failing without the `repair.cpp` and `distributed_store.cpp` change.
+  Not the cause of 8 of 9.
+- **Answered (2026-12-13, Decisions):** holders per commit (Lir's and Aonbharr's, below) and range erase (above) are both accepted as general features.
+- Waiting on it: Mimir, Ath, Lir, Ilmarinen 0.1.1. **Install hold:** neither 0.8.3 nor 0.8.4 on a Pi itself until the coordinator lifts it.
+- Open, not the cause: a peer that missed an ask stays set aside for `dead_after` (30 s) after the heal (`_stalled_until`), so the first
+  push after it is refused here. Should an answer clear it?
+
+**GitHub CI** (the maintainer, 2026-12-10: "There absolutely should be Github CI. But it should work properly"; the order is
+the coordinator's `github-ci-order.md`). The latest runs on develop and main passed; the old failures were the heal test
+(above), a test race fixed in 0.7.1 and a compile error fixed in 0.8.2.
+Written, not run or pushed: `build/wt-ci`, branch `feature/ci-packages` (a745a8c): `ci.sh` and `ci.yml` install Dannan's
+package at the exact pin, for every job but `sanitizers`, which stays on a source build until a sanitized Dannan is
+packaged (0.16.0). After the 0.8.4 tag: run the jobs' commands in a trixie container on a claimed Pi (docker is on
+build-host-3), merge to develop, and report develop's and main's runs to the coordinator.
+
+**2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
+Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed, tip 4a247983: the gate commit
+5fc3567e, `feature/clock-growth` and `feature/owed-counts` are merged into it, 0.8.5's work still to come. **Its first build since those merges,
+and the suites they touched, pass:** 226 of 226, none skipped (build-host-2, Clang Release, 4a247983, 2026-12-11 10:27Z, fixtures set; agreement, context, retention,
+SimStore, DistributedStore, messages, owed copies, clocks, registers). Four rules taken out in turn, each
+failing its one test and no other of the five run (10:29 to 10:31Z, `/root/collect/durable-broken/`): the old CONTROL claim's answer (`Context.EachNounCompletesOnTheCallersStrandOnATwoNodeCluster`), `whole_cluster()` answering
+false, `founder` ignored, the rosters ignored (the three lone-node cases). The whole suite waits until it stands on 0.9.0 part 1. The code is written and its 21 tests (`AgreeDurableStore.*`) pass on build-host-2 (release build, 2026-12-10), the three for the
+damaged last write seen failing without the note. The whole suite with them: 1340 ran, 1337 passed, the 3 permission cases
+skipped (rerun them as nobody). Dannan has the results of the note and the listing
+test, and Ilmarinen the restore test's. Dagda 0.8.x does not use `dannan::agree`; Dannan's `recover()` fix is in 0.15.0. **It merges after 0.9.0 part 1** (the coordinator). What is left is its suite and squashing it onto develop. Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
+`dagda-agree-bench --large 536870912` (written on the branch, 450e75d, not run) keeps one of exactly that, checks one a
+byte over is refused, reopens and reads it back, with times and peak memory. A keep holds about two copies of its value in
+memory and compaction one more; a small keep queued behind a large one waits for it, though the design says otherwise.
+Over about 120 MiB Dannan's session limits refuse the accept: Mimir and Dannan settle that. Mimir 0.3.0 ships with a lower, measured limit and 512 MiB follows later (Mimir, 2026-12-10): on three
+real nodes over loopback 8 MiB committed in 0.6 s and 64 MiB and up missed the deadline; it will send the figure, which says
+whether the 16 MiB default of `max_value_bytes` will do. Small keeps waiting behind a large one matters to it, and does not hold the merge. Dannan suggests large values as
+Dagda objects named by a small record: nothing tells the collector that an acceptor's record names them, so Mimir is told
+not to build on it until that is designed and tested. Owed to the coordinator after this release and before 0.9.0
+resumes: one page on how a committed record names its pieces so the collector keeps them (pieces never committed, and
+for how long; a record replaced or deleted under a reader; a replica with the record and not its pieces; API only or a
+format change). Mimir marks and sweeps nothing. **Its crash and fault rules, each taken out
+once** (build-host-2, Clang Release, 4a247983, 10:33-10:46Z; 30 rules, `build/agree-broken.py`): about half had no test that failed without them, the whole full-disk path among them. Tests written
+(`feature/durable-store` 34242a42, local): `AFullDiskRefusesTheKeepAndNothingElse`, `OneFailedSyncAmongGoodOnesStopsItAndWhatTheNextOpenReadsIsDurable`, `ABatchWithAHoleInItIsCutWhole`,
+`AFrameAfterOnesWrittenLaterIsLostState`, `AnOlderMarkerIsLostState`, and three made stricter; 26 of 26 pass (build-host-2, 10:46Z). Then the rest of the missing tests and
+the two faults below: **30 of 30 pass at c7747f26 (build-host-2, Clang Release, 10:59Z), and every rule taken out fails a test but the three below.** Claim `agree` is released.
+Rules that stay without a test, and why: the directory sync after a new segment (the marker's own directory sync follows; only a disk that keeps a rename and not the earlier create needs it, which
+the simulated disk cannot do), the sync after a cut batch (needs a disk that writes back unasked), and a name whose value is gone (any missing frame is a gap first; a guard against our own compaction).
+One rule was dropped as dead: a gap before the newest segment, which the marker's synced number always catches.
+**Two faults at open, found by reading (2026-12-11), mended on the branch, green, and each seen red without its mend (10:57Z):**
+1. After a failed sync Linux may mark the pages clean and keep them cached, so the next open's sync succeeds and writes nothing; a vote read from the cache is answered from and lost at a power cut.
+   Open now writes again the frames after the last sequence vouched for, then syncs, and refuses to open if that sync fails (`WhatAnOpenReadsAfterAFailedSyncOutlivesAPowerCut`, over a cache of
+   the test's own, by the byte). Dannan (10:50Z) agrees, has no such log, and proposes a `sim::Disk` mode for 0.16.0.
+2. A process that died between the marker's rename and the directory's sync left a name nothing made durable: a power cut then brought the older marker back beside a segment it does not know, and the
+   store refused to vote over nothing lost. Open now syncs the directory (`AMarkerReadAtOpenOutlivesAPowerCut`). Read through and sound as they are: the marker's own bytes (always written whole),
+   the floor (an old segment goes only after the marker's directory sync), the note (claims less when lost).
+Then the same bench for keeps a second, one space and eight, beside
+the device's own sync rate (its directory on the disk to measure, nothing else running there), to Dannan, Kvasir and Ath
+(Kvasir asks that no shared log be built before the figures). The changelog entry is written. Squash the WIP commits
+before the merge.
+
+- Status does not publish the two owed-copies counts, so an operator cannot see when the next node may be taken. Add
+  `dagda.store.owed` and `owed_control`: written with their tests on `feature/owed-counts`, built and passed in the run above. For
+  DurableStore's release, with the page.
+- **Docs gate, found 2026-12-10:** 0.8.4's docs step failed on two undocumented options in `store/availability.h`; fixed in
+  1d9ab558 (comments only) and the step passes. The gate reads only the headers listed in `docs/CMakeLists.txt`, so a branch can
+  pass with a new header unread. The headers each branch changes are now listed (durable: `agree/durable_store.h`,
+  `ledger/retention.h`, `store/messages.h`; credit: `store/repair.h`; extent: four; lease: four), and their public declarations
+  need comments before those releases: durable's, repair.h's (on feature/repair-credit) and the lease headers' are
+  written, each checked against the code, and those three branches pass docs-check.py; extent's other four are written too, and it passes
+  once repair.h's comments reach it with the credit branch. Check from `build/` with `python3 docs-check.py wt-<name>` (the Mac's Doxygen, a second).
+**Found answering Aonbharr (2026-12-10; answered from the code):** a commit refused because no node holds an object it
+names says so only in `MutationEvidence::why`. Give it a typed reason. No test writes an object again after its claims
+were released and commits it beside the sweep: write one (a repeated write resets each copy's age, which is what keeps it).
+
+**Found answering Lir on wills (2026-12-10; answered from the code, no test), two gaps, neither in 0.8.4:**
+
+- The lease table's limit: item 0.
+- **Lir's need, after 0.8.4, for the maintainer to agree first:** a register commit that answers once another present node
+  holds it, naming that node in `RegisterEvidence`, by the deadline and without a majority, the object it names held there
+  too. Today `RegisterEvidence` names no peer and `RegisterOptions` offers no majority (`SpaceSpec::majority` does). It is a
+  hole by the project's own rule (a call returns evidence for what happened on more than one node), not Lir's alone. Wills
+  wait for it. Recommended: ask for a number of holders on the commit, the majority being one choice of it.
+  **Aonbharr asks the same (its G9, 2026-12-10):** an upload answered as durable can lose its register entry with the one node that took
+  it. It wants the choice per commit, the count in the evidence, and "stands here, short of the holders" apart from "refused". It is told
+  the recommendation and no release. A confirming node holds the head and the tree's nodes, not the DATA named (placement answers for that), and only
+  nodes that keep stored copies count, so an edge member does not. With it, a fault in SimStore that leaves a commit unfinished: there is none.
+
+**Ath's finding on 0.8.2 (2026-12-10, via the coordinator), a defect: written** on `feature/durable-store`, as its own
+commit so it can ship alone: in a cluster of one, a read of an object the node does not hold ended unavailable, never
+not_found. Dannan 0.14.1 has the roster the fix needed (`Nodes::members()`: persisted, only a retire shortens it). With no
+peer asked, not_found now needs that roster and the known nodes to be this node alone, and the host's word
+(`DistributedStoreOptions::founder`, Decisions). Three tests (`DistributedStore.ANodeThatIsTheWholeCluster...`,
+`...ThatMayHavePeersItHasNotMet...`, `...WhosePeersAreDown...`), passed in build-host-2's suite, and each seen failing
+with its rule out (2026-12-11). Ath is told (10:32Z) that it must set `founder`, and that it is in no release yet. The same branch
+has the guide to restoring a node and the lease guide's word on splits.
+
+**3. Then Manannan's pair (asked 2026-12-10):** Manannan's feature/dannan-0.15-tip (now 90b8193; its history was rewritten 2026-12-10) needs a Dagda commit that
+builds and passes the suite on Dannan crypto-ports 5a52e08 (ba71d8a, b4f9240, b0be855): wrap2 with 0.8.3 and the
+seven headers taking a clock instead of `steady_time_source()` (the 0.9.0 port onto the tip, below). Send it the
+Dagda hash, the Dannan hash and the suite count.
+Manannan found (2026-12-10) that wrap2 installs the fixture `cluster.h` without the `crypto.h` it includes; it must be
+right in 0.9.0. `test/package` would have caught it, but wrap2's gate did not run it. Fixed in `build/wt-wrap2`
+(`crypto.h` in `DAGDA_INSTALLED_FIXTURES`; `test/package` compiles each installed fixture header alone): committed
+there, not pushed, not built. First run `test/package` against the prefix, seeing it fail without `crypto.h`, then push
+and tell Manannan. The pair's gate and 0.9.0's run `test/package` too.
+
+**wrap2 gated (2026-12-08), pushed, not merged:** feature/wrap2 8f429dd (0.8.1 and 0.8.2 merged in; the collector's
+register-space classes exported for the hidden-visibility build) against Dannan ea4a465 by commit, built into a
+prefix by `build/pi-wrap2-d015.sh <rev> <host> ea4a465` and passed as `DANNAN_PREFIX`: 1328 ran, 1325 passed, the 3
+permission cases passed as nobody. Manannan pins the pair (its root changes were already in); Dannan told.
+7ee4201's sanitizer steps stay reverted (0b16b81) until Dannan 0.16.0's sanitized debs.
+
+**Next, in order:**
+1. Any live fault from Ilmarinen.
+2. After 0.8.1 and wrap2:
+   settle whether a claim taken before its commit survives a later commit's clock. Then one shape
+   for a **staged hold** (write to commit: durable, released on commit or drop, a per-session bound, expiring with a
+   dead writer's lease, never freeing on a timeout of the owner's census; Ath's terms, its design 4.10; Ath's
+   port, `ath/fs/ports.h` StagePins: `stage(session, object, deadline, executor, done)` idempotent per pair, refused at
+   the bound; `unstage` once the naming commit is durable, unknown pairs succeed; keyed by Ath's per-mount session,
+   or by a Dagda lease or writer if the shape says so; Ath's flush: put, stage, commit, unstage), which Ath (stage pins, its decision 24), Aonbharr, Ilmarinen and Louhi (register-named objects: task definitions over 64 KiB, images; the coordinator, 2026-12-07) all need, to those four, then the
+   maintainer. Then the shape of moving Macha's owner pass (`Node::collector()`, automatic maintenance off) into Dagda's
+   maintenance goes to Macha; Macha changes nothing until then.
+   Two gaps to settle after it lands: with no owner, CONTROL is never swept (released register tree nodes pile up);
+   one behind or stalled space shuts every destructive gate on its node, the owner's included.
+4. The rest of 0.9.0 (no 0.9.0 gate step before Dannan 0.15.0 is tagged, the coordinator 2026-12-07): the v20 prepare phase (the old-to-new map, its exchange, v20-ready in health; design detail
+   first); the WrapSigner on the node's ML-DSA-65 identity (Dannan's identity work landed on crypto-ports; waits
+   only on the 0.15.0 tag; the advert itself is unsigned, `wrap2.md`); the consumer registration
+   (`register_migration_consumer(name)`, `migration_done(name)`, `2026-12-06-layout-v20.md`). Then the v20 cut (forced: a release after the prepare), on
+   Dannan 0.15.x, contract 9: formats and wire, `dagda-migrate --to-v20` re-keying the store and re-sealing the
+   ledgers and heads under the new node-local key as it re-ids, the root's v1 load ending at `migration_done()`, a
+   post-cut node with no v1 key. Also in 0.9.0: the follower-lag fix
+   (Lugh's P8.5, slice 2's first step; `COMPLETED.md` "The follower's lag"): claims batched per round, a history push
+   told what the peer holds, accept as soon as the peer's history lands; after the prepare code, before the gate;
+   Lugh's bench runs once, at the 0.9.0 gate (the coordinator, 2026-12-07).
+**Paused by the maintainer's order of 2026-12-07** (nothing below starts until the 0.9.0 line is done):
+5. Node retirement (`2026-12-07-retire-and-edge.md`, the maintainer's answers 1 to 6): first the contract shape to
+   the maintainer (the report's types, the `check_retire` route, the step's API, the contract version); it can go
+   while 4 waits on Dannan. Built on his approval: the survey-fed signal, the remote check, the whole-node report
+   (extents, heads' quorum without the node, registers, claims, leases), demotion into the cache, the collector's
+   priority hint, the retire step.
+6. The lease-bound secret for Manannan (`2026-12-01-lease-secret.md`); it takes IoC items 2-6, 8 and 9.
+7. Aonbharr's asks (after 0.9.0, once called 0.11.0, the coordinator 2026-12-07; the release set when cut, then Tir ML, Ath and
+   Aonbharr told; `../aonbharr/TODO/2026-12-06-requests.md`, "Dagda"): G6 (merge concurrent remote reads of one id: **already built**, `SharedFetch`,
+   `distributed_store.cpp:511` and `:2924-2972`, found 2026-12-23; tell Aonbharr with the design); G1+G2 (large objects as extent manifests, streamed writer, ranged reads; Tir ML's needs fit inside Aonbharr's: whole
+   writes, reads whole or by tensor range, no resumable uploads; design to the maintainer first; Ilmarinen's two requirements: refusal after the last byte, nothing claimed on refusal or
+   abandonment, never buffering the whole object; whether Macha's extents come through Ath to settle with Ath); G5
+   (measure a million-entry register space, state a bound); G3 (cluster-decided `RegisterExpect`, options to the
+   maintainer).
+8. Ath's collection point: the reachability provider's head and claim clock as a point Ath can trust for
+   collection. The port shape goes to Ath before building. Item 5's collector hint uses the same collector: settle
+   the two together. Ath is told (2026-12-07) that providers are unioned and register-map refs keep a piece.
+9. Ath's space reservation per domain (Ath, 2026-12-07; Ath decision 17, `../ath/docs/operations.md` D.9): reserve
+   bytes across the full replication set, all or nothing (ENOSPC otherwise); durable across restarts. Owned by the
+   session until the fallocate commits, then by the file: a reservation id in the committed metadata, shrinking as
+   pieces land, released on truncate, punch-hole or unlink; an uncommitted one dies with its session. Collected like
+   a piece, through the reachability provider (item 8). One hosted system's ask: find whether another needs it
+   (Aonbharr's streamed writer, Macha's extents, Lugh), then the port shape to the maintainer before it goes to Ath.
+
+**Known dependants (Ath's audit, 2026-12-08, via the coordinator):** nothing unbuilt in 0.8.2 blocks Ath's three-node
+merged-engine mount. Ath is the first client to run a filesystem namespace on `Context::heads()` (its own SpaceSpec,
+codec and merge; `Mutation::introduced`, watch, changed): expect API questions. Ath runs one domain per node with no
+reachability provider for now and accepts that the pieces it writes leak (not lost) until the domain-per-filesystem
+work lands.
+Mimir 0.3.0 (feature/checkpoints) links 0.8.2: shard checkpoints as Objects at `replicated`, the head in register
+space `mimir.checkpoints`; documented API only, and it tells Dagda before relying on more (the coordinator,
+2026-12-10). Told of 0.8.3 when staged, as are Lir, Ath and the coordinator.
+
+**Waiting on others:**
+- Dannan: 0.15.0's tag. Step 4's Ports commit landed on crypto-ports as b0be855 (untagged, Dannan's 1550 passed):
+  `Ports{time, wall, environment, files, log, crypto}`, `Node(io, const Ports&, NodeConfig)` (NodeConfig loses time,
+  wall and log), `storage::PosixFileSystem` built by the root with every `FileSystem&` default and
+  `posix_file_system()` gone, `storage::FaultingFileSystem(FileSystem& inner)` faulting per path prefix (give the
+  errno explicitly), `storage::Location(files, path)`. Dagda ports onto it in 0.9.0, the 3 permission cases onto
+  FaultingFileSystem, run as root unskipped. Then
+  b4f9240 on crypto-ports (Dannan's gate 1552/1552) removing `contract::steady_time_source()` and
+  `system_wall_clock()`: a constructor clock is required and moves after the last required parameter; an options clock
+  defaults to nullptr and throws std::invalid_argument naming it; the root builds a `contract::SteadyTimeSource` and
+  `SystemWallClock` and hands them in. Changed: agree/{agreement,registers}, dns/resolver, http/{client,server},
+  listen/{connector,limits,listener}, membership (self, dead_after, time, wall, known, forget_after, limits),
+  net/{channel,client,fanout,scheduler,server,session} (ServerOptions::time, SessionOptions::time required),
+  reach/{connectivity,dial_back,inbound}, sched/{class_gate,class_waits,retained_memory (time last),worker_pool},
+  status/{activity,observation,readiness (wall first),telemetry}, supervise/{startup,subsystem,supervised,supervisor}.
+  It removes the `steady_time_source()` overloads, which Dagda's own default arguments use: `register_map.h:255`,
+  `replica.h:109`, `collector.h:68`, `retention_ledger.h:25`, `data_work.h:141,284`, `durability_domain.h:62`,
+  `local_store.h:209`, and fixtures); libdannan-asan-dev and libdannan-tsan-dev (`/opt/dannan/{asan,tsan}`) and
+  libsha1dc-dev in Dannan 0.16.0, arm64 only (Dannan, 2026-12-07). When they are on apt: cherry-pick 7ee4201.
+  OpenSSL 3.5 is Dannan's floor from 5f3ee35 on crypto-ports (find_package, find_dependency, Depends); Dagda
+  inherits it and names none of its own.
+- The maintainer: deleting the stray `HEAD` branch on forge (the coordinator does it); the retirement contract shape,
+  G1's design and G3's options when sent.
+- Lugh's D9 (P8.7) comes after Next's items.
+
+### Open items
+
+- **A new store is founded at v20 with no migration (asked by Hearth, 2026-12-24; for the v20 work in 0.10.0).** Today `Node::open` always uses `SealingScheme::v19` and always logs the bridge-key WARN, on an empty state directory as on an old one (node.cpp:251-258); nothing founds v20. Hearth has no stored data and wants to begin at v20 under the v2 keys. Told: no option exists now; 0.10.0 is designed to found a state directory that holds no store at v20 directly, the root handing a `StorageKey` derived over the v2 cluster master under a v2 label (default "dagda/storage/2", or the system's own); nothing to pin on until it is on `feature/dannan-0160`, and Hearth is told the commit. The v20 work must carry a forced test for it, and the WARN must not name a tool on a store that needs none.
+
+- **Nodes that differ in `replication` are untested** (found answering Aonbharr, 2026-12-24; read in distributed_store.cpp, not run). The value is read at construction, so a raise is taken node by node at each restart. While they differ, a node at the lower value ranked just outside its own set can drop the copy a raised node sent it (`finish_push`: not among its first `target` owners, that many known to hold it, no local claim retaining it; counted as `repair.local_drops`) and be sent it again: churn, no loss seen in the reading, since it drops only when its own target of owners is known to hold the object. Tested today: 1 to 2 with both nodes restarted together (`NodeReconfigure.AReplicationPolicyChangesOnRestartAndRepairConverges`). Owed: a forced case of a raise taken one node at a time (no copy lost, and it converges once all are raised), and a sentence in the guide on how the value is changed.
+
+- DurableStore, from Dannan (2026-12-15): Dannan 0.16.0 adds a u64 stamp floor to `agree::SlotState`, beside `promised`: it only rises
+  and survives a restart as a promise does. A record from before reads as 0, and a store says by a new `AcceptorStore` call (default no)
+  that it keeps the field. Names to come when it is on Dannan's develop. **For 0.9.0, not written:** DurableStore writes the record field
+  by field, so it reserves the u64 beside `promised` now, writes 0, and refuses a value that is not 0, naming the file (a step back to
+  0.9.0 must not drop a floor silently); a test for each. Agreed by Dannan, with one rule more: a lost floor is lost
+  state, as a lost promise is, so a store that dropped one answers neither yes nor ready() over the old record; a wiped store starts not ready(). The first Dagda on Dannan 0.16.0 keeps the real value and answers yes.
+  **Ruled by the coordinator (2026-12-15, through Dannan): a second field, a Ballot, the slot's "forget floor"**, as durable as a promise. Our format is
+  not frozen (v1 only on feature/durable-store, untagged; v2 not written). v2 reserves a Ballot beside the u64 as well: zero, refused when not zero.
+  A purge raises it to the erased name's `changed_at`; clearing a transaction's record does not; it only rises. Names and who raises it: Dannan sends them once on its
+  develop, and nothing is built on it before. Asked of Dannan: the raise and the erase in one store call and one durable record, so no crash falls between them.
+  Also ruled: an intent records the `changed_at` it was laid over; Dannan says if a store must do anything for it. It is `agree::Ballot`, zero for none, under the same lost-state rule, and in 0.16.0
+  with the stamp floor, so one `keeps_stamp_floor()` answers for both.
+  **On Dannan's develop, df8e2ae1, unreleased, for 0.16.0 (2026-12-16):** `SlotState` (agree/caspaxos.h, after `promised`) has `uint64_t stamp_floor = 0; Ballot forget_floor{};`;
+  `AcceptorStore::keeps_stamp_floor() const` is false by default, one answer for both floors and the same for the store's life. Before we answer true: both are kept with the slot's
+  record as durably as a promise and come back from load() and records(); a purge erases names and raises forget_floor in one keep(), both or neither; a store that lost a floor has
+  lost state and is not ready() until recover() has caught it up. The store never computes or raises a floor, it stores what `Held::slot` carries. While any replica answers false,
+  guarded transactions are refused there. No store reads an intent; its record is format 2, 40 bytes longer.
+- DurableStore, from Dannan (2026-12-10, its 0.15.0, 975ce49, not tagged): names that hold only a promise are listed and loaded
+  too; `recover()` waits 11 s and refuses a deadline within that; a store that forgot an answer must recover, from a majority of
+  ready peers; the `agree.names` answer has a new field. Our promise-only test
+  (`AgreeDurableStore.ListsEveryNameWithAnyStateThoughItHoldsNoValue`) passes, and Dannan is told (2026-12-10). 201eabc fixes `Agreement::forget()` purging a name written
+  after its tombstone: no interface change, but an answer may be committed and not forgotten, with the newer value and why.
+- **Dannan 0.15.0's atomic commit, for DurableStore at 0.9.0** (Dannan, 2026-12-11; feature/crypto-ports ebdc4da, not tagged). The store keeps
+  `AcceptorState::set_version` with the state; one stored before 0.15.0 has none and is given its slot's `served` version (DurableStore ships first on 0.14.x, so such stores
+  will exist). **Given once, durably, and to every name of the slot before that slot's record can change** (settled with Dannan, 2026-12-11; not at a name's first load: a
+  name nobody loads before the slot moves would get the later set's version, and a forgotten name could come back). So at the first open on 0.15.0, before the store
+  answers anything, the `served` version is written down once per slot, and a state without a version reads as having that one. Test first: a store the 0.14.x release
+  wrote, a name never loaded since, the slot moved to a newer set, then the name loaded: it has the old set's version. A state older than the serving set's is answered as never accepted. `AcceptorState::replaces`:
+  where it comes with a value, the value replaces what the store holds, is not merged into it, and the flag is never stored; a test for each.
+  Also: wire version 3 only, so a cluster restarts together (for 0.9.0's notes); an own HlcClock supplies `out_of_bounds()` and `now()` can refuse more than 5 s ahead of
+  the machine's clock (with the hybrid clock answer); every component's logger needs a sink (`status::NullSink` for none); a failed `advance_counter` moves nothing.
+  Being built: libdannan exports only what is marked `DANNAN_API`, and Boost.JSON; `dannan/listen/detail.h` and `dannan/http/head.h` go. Dagda names nothing in a
+  `detail` namespace of Dannan's (searched, 2026-12-11); a link of all targets, tests and fuzzers against that build is the real check
+  ("Resume here", item 7). Also in its changelog: custody v2 with `dannan-custody upgrade`, cluster key v2 (`cluster_key_v1` for 0.15.0 only), `Nodes::stand_down`, the library package libdannan0.15.
+
+Owner Dagda unless named; each waits on nothing but its turn unless stated.
+
+- **What the library still names itself (2026-12-15):** listed by file in `known()` of `contract_ioc_check_test.cpp` (on develop), which fails on
+  any other and on an entry no longer needed. Clocks: none left on feature/stage-clocks. Threads: item 13. State: `exchange.cpp:52`'s thread_local offer, the
+  migration's temporary-name counter. Temporary and quarantine file names take the first free number now, no clock. The defaults item 14 names are gone.
+- **IoC fixes** (audit with the coordinator, 12 items): after the mission, but items 2-6, 8, 9 with the lease secret.
+  Item 13: Dagda's own threads and timers run on real time, so `test::run_paced` (`test/fixtures/sim_nodes.h:39-64`)
+  holds simulated worlds to real time in every consumer's suite; fix with injected executor and clock ports stepped
+  by the test, which also puts Dagda's threads and disk on the SimNodes schedule. Item 14 (found 2026-12-13): five library
+  headers default a parameter to a process clock, a process-global default the rule forbids: `heads/space.h:392` (`SpaceServices::wall`),
+  `heads/register_map.h:260` (`steady_time_source()`), `ledger/collector.h:70`, `node.h:337`, `store/local_store.h:212`. Mend: no default,
+  the root passes the clock; the check test below must fail on each. Then an IoC check test (port
+  Lugh's), the 3 permission cases onto the file-system port's fake, and `CLAUDE.md`'s "only process global" line.
+- **Nanny audit item 11** (`2026-11-29-nanny-audit.md`): `heads/replica.cpp:1549-1551` stores orphan records from a
+  scoped, authenticated peer with no bound before truncation. Low risk; a bound, test first.
+- **The pool's `seals`**: `store/storage_pool.cpp:1401-1419` sums every field but `seals`.
+- **Sanitized Dagda packages** (Macha; the maintainer's "Sanitized debs only", 2026-12-07; after the mission):
+  libdagda-asan-dev and libdagda-tsan-dev under `/opt/dagda/{asan,tsan}`, with the first Dagda on Dannan's sanitized
+  debs: Dagda's first release on Dannan 0.16.0, not 0.9.0 (Dannan, 2026-12-07; consumers told), in the deb workflow. No backport (Macha). Send Macha, Ath, Aonbharr and Lugh the names when on apt.
+- **SimStore majority-split case** (`build/sim_store_majority_split.cpp.txt`): rerun before Ilmarinen relies on it.
+- **Extent size** (small; before Ath deploys; not in 0.8.4). Nothing makes nodes agree on `extent_size`, and a peer refuses (413) an object
+  larger than its own. Design, what assumes one size, and the tests to write: `TODO/2026-12-10-extent-sizes.md` on `feature/extent-sizes`
+  (pushed, worktree `build/wt-extent`). Three tests written at 1cba1021: repair's push past the bank, an object past its
+  class's budget, two nodes of different extents. All three were seen failing, each for its own
+  reason (2026-12-10). All the code is written after them, the pulls included (the largest object each node may answer with is kept in its state and advertised), syntax checked. Every test, the guide and the changelog are written too. Left: its first build and the store's tests (running on live-a, `/root/extent-red`), then the suite.
+  - **Decision (2026-12-10):** the arbiter keeps its refusal of what a class can never hold, because a test moved from Macha pins it. The
+    store's one way in, `store::admit_data`, charges such an object the class's whole budget instead.
+  - **Decision (2026-12-10):** repair owes only for an object started past a full bank. What pulls in flight cost past the credit stays
+    forgiven, as today: charging it would slow a rejoin, and needs its own measurement.
+  - **A fault of the releases, proved by a red test (2026-12-10): repair never pushes an object that costs more than its credit can
+    bank**, and pushes nothing queued behind it. The cost is the size times the owners lacking it, the bank the larger of an extent and five
+    seconds of the link, capped by the window and the transfer pool. **Narrower than first said (read from the code):** it needs two or more
+    lacking owners and a small bank (16 MiB extents, two owners: a link under 6.4 MiB/s or a window under 32 MiB). Every node queues in one
+    order (fewest copies, then id), so owners that repair pull the object themselves and it clears; it lasts only where the lacking owners
+    cannot or do not pull (maintenance off, no device, the reference not known there), as in the red test, where only the writer repairs.
+    **Decision (the coordinator, 2026-12-10, replacing the release of its own): it ships with DurableStore**, if a test of three nodes that all
+    repair over slow links sticks on the released code, so 0.8.5 is back on. The release notes
+    say how a node shows it: `repair.gate.last` is credit and `repair.gate.credit` rises while the copies stand still and
+    `repair.last_credit_bytes` stays at the full bank.
+    Branch `feature/repair-credit`, 3c99e501 on the candidate, worktree `build/wt-credit`: the fix, and tests for its four
+    conditions, the three nodes, and owners that do not pull (the red test).
+    **On the released code all five fail (build-host-1, release, 2026-12-10), the three nodes too: 6 copies of 9 after 307 s of repair's time.** By
+    the code it is for good while the cluster is quiet, which corrects the above: a node asks its peers again when they shrink, when membership
+    or its inventory changes, not when they gain (`AvailabilityService::refresh`), so one whose owners have pulled the object still counts it owed twice
+    and waits. An ordinary commit changes the inventory, so a cluster being written to gets past it by steps: slow when busy, stuck when idle.
+    **On the fix (8622b18a, build-host-1, release) all five pass, and `StoreRepair.*` with them: 96 passed, 1 skipped (a permission case, root).**
+    Added since, 4374009f: the three nodes at 16 MiB extents over 3 MiB/s (Ilmarinen's links), run on the fix and the old code on build-host-1:
+    `/root/gate-084/credit-live-{green,red}`. **It fails on the fix (8 of 9); see 0.8.5 under "Resume here".**
+    It starts where size x lacking owners passes the bank: the larger of an extent and five seconds of the link, under `max_window_bytes` and the
+    buffer pool less four extents. Two lacking owners and 16 MiB: below 6.4 MiB/s, or any speed with a pool under 96 MiB.
+    A new object's first spread does not go this way: prompt replication sends the second copy, and from 0.6.0 the owed-copies thread the rest.
+    Repair's push is left with copies lost later, objects from before 0.6.0, and debts whose record was lost. Say so in the release notes.
+  - Also there at equal extents: the arbiter refuses for ever what is larger than a class's whole budget (`data_work.cpp:155`).
+  - The maintainer set the largest piece of Ath's first volume at 1 MiB, to be measured. Ath is told: supported, every node set the same,
+    not gated, and G1's cut undecided.
+- **Docs backfill**, most-used first: `Context` and the contract versions, heads, durability and AckLevel, repair.
+- **Later work, unscheduled:** the notifying TimeSource for the TSan stalls and `dagda.spaces` readiness; D9 logs
+  (Lir, Lugh, AthenaSIP), D1/D2 placement per space, contract v2 (Mimir); FetchContent beside a FetchContent'd
+  Dannan; config from YAML with `dannan::config` overrides; D-5 parallel head replication; D-2's interim; Dagda's
+  public results as `Outcome<T>` in a minor of their own (the mapping is in `COMPLETED.md`, 2026-12-02); Space
+  following Macha's short-file rules (b0b037c), test first; power-cut cases for `dagda-migrate`; the stack plan's
+  items (`2026-11-20-cluster-stack-placement.md`, "Dagda"); Dannan reuse not yet checked (durable directory
+  syncs, `test::RecordingSink`, fuzz targets, `test::SteppedTime`), each verified
+  against the code first; coverage gaps toward about 100% (0.6.0: 94.0% lines, 96.2% functions).
+- **Known, no mechanism found:** the heap abort in the opt-in delete stress case (no stress runs); one macOS TSan
+  `mutex lock failed`; two clusters in four-reader local read throughput.
+- **Kept as Macha's, to change later in Macha first** (the maintainer, 2026-11-05): a mutation that changes nothing
+  still commits its clock; a policy commit carries no dot. Also Macha's: the pool's `get` stops at the first
+  backend's empty answer; the trie pins age on the node's time source.
+- **Cleanup, once wrap/2 lands** (live-a left the build cluster for good on 2026-12-19, reinstalled as a live Macha node: nothing of ours is left there to clean, and it is never touched): build-host-1
+  `/root/dagda-wrap2`; build-host-2 `/root/dagda-wrap2`, `/root/bridge-tests.tar`, `/root/vis.tar`, `/root/vis2.tar`,
+  `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
+
+## 29 December: the plan's resume notes, archived
+
+The body of `ACTIVE.md`'s "Resume here" as it stood before the rationalisation of 29 December, late, kept word for word. The plan now carries only the current state.
+
+**Now (29 December, after the audit).** The audit's stop is lifted: the maintainer's "Resume, fixes first" (through the coordinator). Each fix goes to the coordinator for review. Fixes, in order:
+  1. *Done, pushed:* main returned to 0.8.6 (`2885f0c1`, a revert of the version and the caught-up tracker's TSan red and mend; its tree is tag 0.8.6's). candidate/0.8.7 is kept.
+  2. *Done, pushed:* the suite records that left out skips (`43441bc3`).
+  **Hold (the maintainer, directly, 2026-12-29): a full verified review of all of Dagda** (develop, the unmerged branches, the plan), by a multi-agent workflow with each finding checked by a second agent. It hunts false capability claims, hollow or rigged tests, fake distribution, and broken rules (CLAUDE.md and the maintainer's). Runs already going finish (fix 4's suite, fix 5's stall, the gate survey); nothing new lands on develop until the review reports. Findings are reported before any fix.
+    - *Round one (29 December):* 9 reviewers, 9 verifiers. 52 findings: 39 confirmed, 3 plausible, 10 refuted, none critical. Text untracked in `build/scratch/review-2026-12-29.md`; sent to the coordinator. Majors: a replicated write's `met` counts copies outside the set (distributed_store.cpp:1711); `not_found` answered while every holder is away, and the owed pass drops its debt on it (:4576, :3224); repair-after-loss claimed in docs with no test; fix 4's relabel (space.cpp:251) and catch-up stop (exchange.cpp:1918), both to mend before fix 4 commits; LocalStore, StoragePool and the ledger files build their own collaborators and call the file system directly; CHANGELOG.md:197's IoC claim is false and the IoC check misses file I/O, sockets, statics and factories; deadline-free waits against README.md:31. Coverage was partial: reviewers had too much each and did not state what they read.
+    - *Round two (29 December, done), the maintainer's order "finish the review whatever way it needs to happen":* every tracked file outside TODO/ (452 files, 184,845 lines), 56 chunks, a reviewer and a refuting verifier each (107 agents). Coverage 100% by the ranges the reviewers returned, checked by script against `build/scratch/review2-chunks.json`. 155 findings: 119 confirmed, 7 plausible, 29 refuted; none critical, 16 major. Text untracked in `build/scratch/review-round2-2026-12-29.md`; accepted by the coordinator; its order is under Decisions (2026-12-29, every major rides 0.9.0). Majors: `put_here_by` acknowledges with the debt kept in memory only (distributed_store.cpp:2179); `write_copies` is never read by `run_write` (distributed_store.h:426); heads `confirm()` counts this node as a holder whether a member or not (exchange.cpp:1080, :1130); `converged_by_majority` commits a transition and clears the recovery marker whatever the count (space.cpp:286); a delete answers success whatever happened (storage_server.cpp:511, remove.cpp:132); `get_into` says "not held" when a holder threw (storage_pool.cpp:976); a sim heal case whose hold time is never read (sim_store_test.cpp:1249); own_files, replica's history.log, the object trie, migrate and StoragePool call POSIX past their FileSystem port, and node.h:387 defaults real adapters; CONTRIBUTING.md:82 claims the full matrix on every push and PR.
+    - *Proposed order (to the coordinator):* fix 4's M4 and M5; the G cases red first, with M1, M2, `put_here_by`'s debt and `write_copies` as gate cases, heads' `confirm` and `converged_by_majority` under G9, and a new G12 (no success or empty answer unless the operation happened) for the delete and `get_into` findings; then the IoC findings with the check widened red first; then the minor ones by file.
+  **First, before 0.9.0 goes on: the distribution gate** (Decisions, 2026-12-29). Survey what the suite proves on more than one node, write the gate's cases test-first, state its rules in `docs/`, run it on the current tree, and record the counts. From then on every milestone runs it.
+  - *Survey (29 December, read-only):* every multi-node DATA case runs with the cluster no larger than its replication, so none tells R copies from a copy on every node (except store_distributed_store_test.cpp:1306 and :1329, a forced fallback). No cluster case sets a failure domain (fixtures/cluster.h:629). Nothing checks stored bytes spread across nodes. No case loses the writer for good and has repair restore R copies elsewhere. All of it is in-process or in the sim. Ilmarinen's R1 and R4 wait on this (told to the coordinator).
+  - *Gate cases to write, red first:* G1, exactly R holders on N > R over many objects, with distinct failure domains when they are set; G2, objects and bytes spread, no node holds everything; G3, a replicated write, the writer killed for good, repair restores R copies elsewhere, reads still served; G4, the same with a holder that is not the writer; G5, no surplus copy after repair; G6, a read from a non-holder on N > R; G7, G1, G3, G8 and G9 on separate processes or nodes; G8, a short write is owed and paid back to R when a holder returns or a new one is chosen, the evidence saying so throughout; G9, heads replicate and converge on every member; G10, a one-node answer is labelled as one node's (`ViewFrom`) and never counted as the cluster's. Every G case runs on N > R (the coordinator, 2026-12-29). Order: the review reports first (to the coordinator), then the G cases red first, before more 0.9.0 work. Ilmarinen's R1 and R4 show as gaps until G3 and G7 are green.
+  The maintainer's order through the coordinator (29 December, 19:14Z): finish 0.9.0, as Ilmarinen builds on it. The coordinator's list, in order: fixes 3 to 7; then what Ilmarinen waits on (replace-disk, E9 the lease-epoch-fenced commit, `Control::offer` with a caller deadline, the owed pass not stalled by one silent check; each DISABLED_ case turned on as it lands); then the rest of 0.9.0 on Dannan 0.16.0; then the re-gate (suite, ASan+UBSan, TSan, hosted CI), and the tag question goes to the maintainer. Each item to the coordinator as it lands.
+  3. *Done, pushed (develop `ed557d93`, the maintainer's yes):* the caught-up tracker's lock-order fault. TSan on build-host-3, Dannan tag 0.15.0: red exit 66, one lock-order warning; green exit 0, 1 of 1.
+  4. *In progress, uncommitted in wt-spacerefs:* the own-head read, typed (`heads::ViewFrom`). Red (build-host-2, `/srv/dagda-mends`, Dannan 0.16.0, tests only): 3 ran, 0 passed, 30 failures, each on `from` or `short_why` as designed. Green with the product code: 3 of 3. Whole suite once: 2500 ran, 54 failed, 9 skipped. Most of the 54 are the branch's due reds (LedgerShadowClaims 17, NodeSpaceCollection 10, ShadowOrigin 3, StoreUnkept 2, ...). **Three are this change's, and fail alone:** `HeadsSpace.TheCurrentViewReadsNothing` (:1229, `current_generation()` 0, want 3), `HeadsSpace.TheRevisionMovesWhenTheTreeDoes` (:1287), `HeadsStatus.StaysWritableThroughPendingReconciliationAndReportsStable` (exchange_test :1736). The three pass now (15 of 15 named cases, with the expiry case and the declaration cases, 29 December); the whole suite runs again on build-host-2 (`source-suite3.log`; the host rebooted during the run before). Before the commit: mend round one's M4 (space.cpp:251) and M5 (exchange.cpp:1918), red first. *In hand:* M4's case is a commit while a head stands aside, then a converged read: it must say `own_head_after_failure` (the three relabels, `taken`, line 267 and `read_record`, check `set_aside_generation()`). M5's mend gives catch-up a typed answer (the read was whole, only the set-aside relabelled it) in place of the label; its red case needs maintenance off (`Spaces::Services::catch_up`) and a peer silenced (`interpose`).
+  *G8, answered by reading (sent to the coordinator 29 December):* a standing refusal (any status `try_later` does not pass: 507 storage_full, every 4xx, 501) leaves the member's copy owed by nobody (distributed_store.cpp:77, :1364, :1394), a full disk included, the local copy too (:1199, :1209). With no owed record (owed_copies off, no node-local key, or the ledger write throwing) the evidence still says "owed to repair" (:1369, :1392, :2104, :2108). Cases to add to G8, red first: a 507 member is owed and paid; a 4xx is named not owed; an unrecorded debt is said by a typed field; a failed ledger write is said. Proposed mend: storage_full is owed, the evidence gains a typed "debt recorded" bit. The coordinator ruled (29 December, below under Decisions): the mend is wider, cases (a) to (e).
+  5. *Written, staged on build-host-2 (`/srv/dagda-stall`, `run.sh`):* the stall case waits on `silent.wait_for_entries(1, 5s)`. The run builds Dannan 0.15.0 in Release, then the old case with the break (red), the mend with the break and the mend alone (green), 5 runs each. The coordinator: count the mended case once in the whole suite.
+  6. `305dd116`'s red goes on only with product code that sets `bad_copies_held`.
+  7. The cross-version cases (`cross_line_test.cpp`) into a gate.
+  Then the work below resumes: the Dannan pin move to `a83ecb30`, the freeing round, draft 3's code. The three post-stop local commits (`e5b4bdf4`, `57c59125` on feature/space-references; `28aea5a0` here, now pushed) go on as normal work.
+
+*Before the stop (29 December, 13:50Z):* done, proved and in `COMPLETED.md`: the late claimer, the call's end in the messages, the node-local CONTROL refusal, the repair push, the operator check. All on `feature/space-references`, local tip `57c59125`, not pushed. The list is in `TODO/2026-12-27-collection-rethink.md`, "What local state cannot say".
+  - *Written and run (`34366a0d`, counts in `COMPLETED.md`):* red, two at the free (what came and ended meanwhile; answers older than the grace) and three `NodeSpaceCollection` cases for DATA (the member away, the space not open there, a member with no space).
+  - *Found by the run:* a DATA copy never claimed on a node with no owner is not lost today, it is kept for ever. So the three are red on the leak, and their "a named copy stays" halves are true today. Those halves, `ACopyOnlyASpaceElsewhereNamesOutlivesTheGrace` and `StoreUnkept.AMemberThatJoinsDuringTheRoundMustAnswerToo` each need a break before they count; the last has its breaks below.
+  - *Committed (`03ce1d09`), the red counted, `COMPLETED.md`:* `ACopyLetGoHereAndNamedByASpaceElsewhereStays`, its setup mended, is red on its last line.
+  - *The join case proved nothing about the check it was written for:* that check removed, it stayed green, because the peers' answers name the new member and the check on the counted members refuses the round. A second case, `AMemberThePeersHaveNotHeardOfMustAnswerToo` (`03ce1d09`), has peers that have not heard of it. Breaks `join`, `counts`, `both` (`build/scratch/perspace/joinbreak.py`) each turned exactly the cases meant red (13:02Z, `COMPLETED.md`). `breakone.sh` takes BREAKS as a name under `/srv/dagda-mends`, never an absolute path.
+  - *Still to write for DATA:* the race at the free, once DATA asks the members.
+  - Then the cross-version harness (tests 1, 11, 13), found by reading, 29 December, not built:
+    - *One source, three builds.* A small program over `dagda/test/fixtures/cluster.h`, compiled in the 0.7.0, 0.8.6 and current trees, each against its own fixtures and its own Dannan. All three have `Cluster(kept, dead_after)` (a directory kept between processes, the same keys), `ClusterNodeOptions::wall`, `run_maintenance_once`, `founded_spec` and `neutral_mutation`.
+    - *What it does:* one step for each run, over a kept directory and a wall time it is given: write, commit, collect past the grace, or report. It prints the ids held and claimed, one to a line. The cases run it as a child process and judge the lines.
+    - *Settled by reading, 29 December, 13:00Z:* `Context::Registers` open, commit and get, `RegisterOp::put(name, value, objects)` with its `refs`, `test::numbered` and `store::object_id` have one form in the three trees, so one source compiles in each. No host has the older prefix: build Dannan's tag 0.14.2 once (both older trees ask for 0.14.0) into a prefix of its own, then each tree against it. `KeyCustody::upgrade(files, state, source, suite, v1)` is the call for the move step; only the current build has that command. The fixture's cluster and storage keys are the same in all three; the CA is not, so each line keeps its own pair of files. Certificates go by the real clock and the stores by the stepped one. Still to read: which class (DATA or CONTROL) a register's `refs` are claimed as.
+    - *Written, uncommitted, not yet compiled:* `tools/crossline/crossline.cpp` and its target in `dagda/test/CMakeLists.txt`, in the feature/space-references worktree; one source, `DAGDA_CROSSLINE_UPGRADES` defined only in the current build. A `hold N` step leaves a named claim as a killed writer would, by ending the process with the put open.
+    - *Run at 13:39Z, build-host-2 (`COMPLETED.md`), with the 0.7.0 program given a host (`e5b4bdf4`):* 6 ran, 2 passed, 4 red. The 4 (tests 1 and 11 on each line) are due: both older lines refuse the state by its v20 marker at open. Test 13 is green from both lines and needs a break before it counts, once draft 3's code stands.
+    - *Next:* test 1's order of runs: the older line writes and commits; custody copied aside, then upgraded; today's build holds object N, commits a key naming it, removes the key; the older line opens that state with the copied custody and collects; N must be held. Then test 13 (older data, today's build collects what is replaced), test 11 (the sightings file), the cases as a gtest that runs the programs as child processes.
+    - *Commands:* write object N, commit KEY naming N, remove KEY, advance, collect, report N, upgrade the custody; several in one process, the wall time printed at the end for the next.
+    - *To mind:* `values_say_references` is in neither released tree, so there only register spaces release; test 1 needs one. Today's Dannan refuses an older node directory until `dannan-custody upgrade` (custody version 2, docs/guide/upgrade.md step 5), and an older Dannan cannot read the upgraded one. The fixture keeps it apart from Dagda's state (`<name>/node`), so the move step copies it aside and upgrades it, and the way back puts that copy back over the state 0.9.0 wrote; the CA files (`ca.key`, `ca.pem`) are kept for each line. An older node may also refuse on the wrap/2 domain key: which refusal comes first, and that nothing was written before it, is part of what test 1 reports, but the shadow does not rest on it. No host has a 0.7.0 or 0.8.6 tree or prefix now; both must be shipped and built.
+    - *Prefixes:* 0.7.0 builds on Dannan 0.14.0; what 0.8.6 builds on is read from its CMakeLists.txt first.
+    - With no older program given, the cases skip and say so; in a gate run a skip is a run fault.
+
+Due red until their steps: `NodeDeclaredSpaces.WhatAMergeBringsStaysWithThePeersHeadThePrimary` (the arrival walk) and two `StoreUnkept` cases (the freeing round).
+
+The collection rule's red tests 5, 6, 8 (second half), 12, 14 and 15 are written and committed on `feature/space-references`: `NodeSpaceCollection`, 6 cases, run once on build-host-2 (pin `f84d4f5f`, 29 December), **6 of 6 red, each on the line the design predicts**.
+- 5 and 8: another space's garbage is held back; 8 also: an arrival's object is not claimed once its tree is whole. 6: a commit's claim names no space. 12: not claimed by the pass, and the new figure `dagda.gc.named_unclaimed` is not published. 14: an object a standing head names, its claim missing, is deleted before its space is opened. 15: stops at its precondition, no facts file.
+- Already true today, so each needs a break once the code stands: 5 and 8's "its own objects stay", 12's "kept". 15's own assertions have not been reached.
+- The rest of test 16 is committed there too: `ShadowOrigin`, 3 cases, **3 of 3 red** (build-host-2, pin `f84d4f5f`, 29 December), with `dagda/contract/shadow_claim.h` (`shadow_origin`, `draw_author`, which today draws once).
+- The rest of test 17: seven cases, 7 ran and 7 failed as the design predicts (29 December, build-host-2, pin f84d4f5f). Six are in `fa53def2`; the seventh, for the claims made after a placed copy lands, is `7f8cf236`. Not pushed.
+- The operator check is done (`caad26d9`): `COMPLETED.md`. Its case in the joint upgrade run, a head published over a missing object by the old line, is still owed.
+- **Found by reading (29 December): every path that takes claims from one node to another sends only the old ledger's adds, with no space.** Five places: a copy sent (`copy_message`, distributed_store.cpp:3322), the walk (`walk_step`, :3874), the claims made when a placed copy lands (:3470), a CONTROL fetch's reply (storage_server.cpp:449) and `object_claims` (:598). Today a copy whose claims all name their space arrives with none; with shadows written, these would send the shadow as an author's claim. The wire forms to change: `RepeatedClaim` (has a space, no kind), `ControlObject::claims`, `encode_claims`.
+- To do with the code: `heads/replica.cpp` (two places) and `heads/own_files.cpp` draw authors by `NodeId::random()`; they take the injected entropy and `draw_author`.
+- Not writable yet: 9 and 10 need the found-over act, which this branch has not; 1, 11 and 13 are written (`dagda/test/cross_line_test.cpp`, `tools/crossline/`, commit `586459fe`): the counts are above. The stores' wall must start ahead of the machine's clock, since a register's stamp goes by that clock. 7 is green since "two lists agree" (`NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes`, the suite of 29 December), so it is no known red now.
+- **A conflict in the note, to tell the coordinator:** test 14's words let the garbage of a space that has done its list go while another space here has not. The later section "What local state cannot say" (28 December) forbids it: the space not listed may name the same object. The case follows the later section.
+
+**Uncommitted there, proved, held for the coordinator's yes:** the unclaimed put's words (`dagda/context.h`, `docs/guide/objects.md`) and the replaced assertion of its two cases (`node_declared_spaces_test.cpp`). `NodeDeclaredSpaces.*:StoreRepeat*`: 95 ran, 94 passed, the one red is the arrival walk's (`WhatAMergeBringsStaysWithThePeersHeadThePrimary`). Under `build/scratch/unclaimed/break.py` (a member that lacks the object is taken as settled) both go red on "a commit was accepted a copy short, and the copy was never paid back", and two others with them. The reordered case is agreed; the late one was asked at 03:46Z and 05:14Z 29 December.
+
+Next, in order: commit the words and the assertion once agreed; the freeing round, once its shape is agreed; then the whole suite on the tip, before any landing. The late claim after the free is refused by name (`StoreLateWork.AClaimThatLandsAfterTheObjectWasFreedIsRefusedByName`); the repeat after a delete's record ends waits for the step that ends the record.
+
+*The freeing round, read for but not written (29 December).* `UnkeptSurvey::unkept` (store/unkept.cpp:68) asks each peer once; `unkept_here` (:28) is the member's answer; the collector asks at collector.cpp:466-479, and frees each one inside its epoch. Proposed shape, sent to the coordinator 29 December (03:46Z), no answer yet; no code before it:
+- The question carries a round's number and which of the two it is, under a new message name, so an old frame is refused and not misread. The second goes out only when every first answer is in.
+- At the first question the member starts a watch on the ids asked, before it judges them; the second says "kept" for any that took a claim since, even one released again. No watch (a restart) is an answer by name that voids the round.
+- The watch sits where every claim arrives: `RetentionStore`'s `retain*` and `retain_named*` (ledger/retention.cpp), under its own lock. A new round from the same asker replaces its last watch, and the ids watched for one asker have a stated bound, refused by name.
+- The two tests that are red today: `StoreUnkept.AClaimThatPassesToAMemberAlreadyAskedKeepsTheObject`, `.AClaimThatPassesAtEveryQuestionKeepsTheObject`. `.WhatNoMemberKeepsIsUnkeptAndWhatOneKeepsIsNot` and `.AMoreThanOneBatchIsAskedInBatches` count the questions, so their counts change with the design (replaced assertions, to be named).
+
+Waiting: on the coordinator, the replaced assertion for the late case and the freeing round's shape; on Dannan, the commit id for the pin, and the arrival time for handlers, which is ruled into its 0.16.0 after its ledger piece.
+
+*Who it touches (searched 28 December, the trees as checked out, other branches not):* no code of Lugh, Lir, Macha, Mimir, Ilmarinen, Tir ML, Fintan or Epona opens a node-local space; Lugh plans two (its audit log, its replay caches) and Mimir a log. **Agreed by the coordinator (29 December):** refused by name, as DATA is, the three red tests first. It tells Lugh and Mimir.
+
+*Latent, found on the way:* `ObjectTrie::build` can write a leaf at depth 32 that `decode` then refuses. Hashed object ids never reach it. A refusal by name at the write would not change the format; not scheduled.
+
+No break yet for the error at the open where a class never fits (node.cpp ~:606).
+
+Next, in order after that:
+3. The owed lanes: done and proved. Left: a clang build for the thread-safety annotations, and the push when it is allowed.
+5. The collection rule (below). Done: the late claimer, the call's end, the node-local refusal, the repair push. Left: the unclaimed put's words, as above; the freeing round and the end of a delete's record; the remaining red tests; then draft 3's product code. A read's wait for memory is written and green, with its nine breaks caught.
+
+6. **Straight after the collection rule, a change of its own inside 0.9.0: all crypto behind injected ports** (the maintainer's P0 order; placed by the coordinator, 28 December). Every sealed ledger and the kept proofs file seal and open through the injected suite, their nonces from an injected random source. The bytes on disk do not change. Direct calls of Dannan's `aes_gcm_seal` and open today, by search: `heads/sealed_file.cpp`, `ledger/sealed_journal.cpp`, `ledger/unreferenced_since.cpp`, `store/sealing.cpp` (the objects themselves), `migrate/retag.cpp`, `migrate/legacy_v18.cpp`. Red tests first: `test/contract_ioc_check_test.cpp` fails on a direct call from outside the root and the adapters; files written before the change still open. To read then: where each nonce comes from today, and what the injected call costs on the object path.
+   Then, its own change too: the new envelope and its background pass (the untracked note).
+7. **After that, inside 0.9.0 (the coordinator's order, 28 December): the survey's memory must not grow with the store.** Today a peer that holds nothing gets a list of all it lacks: 32 MiB held and a peak of +103 MiB at 1M objects, so about 1 GB at 10M. Page it: memory bounded whatever the object count, with a test that the peak stays flat from 1M to 10M, or a bound stated and enforced. The up to three lists kept for each peer count in it.
+8. **Before the joint upgrade run: the survey measured on a cold page cache and over a real link.**
+
+**The seal (steps 6 and after):** the order of the work and its reasons are in the untracked note `build/security-notes.md` of the main checkout.
+
+`feature/upgrade-check` is pushed again (fast-forward, the user's yes in this console, 29 December). *Standing rule (the coordinator, 29 December):* a security finding that is not fixed goes only in an untracked note (`build/security-notes.md`), never in a pushed file or a commit message; the fix's commit names it once the fix ships.
+
+The suite's script on build-host-3: `/srv/dagda-mends/suite6.sh` (once, one core, as `nobody`; it refuses unless the tree is `d68ae862` by checksum and nothing is left to build; `suite6.exit`, `suite6-run.log`). The last one took about 53 minutes on one core.
+
+In hand on `feature/space-references`, pushed:
+- *The start-up memory tests* (`792165ce`): `StoreMemoryWait.ANodeWhoseMemoryCannotHoldAnExtentOfAClassOpensAndSaysSo` and `.ANodeWithRoomForEveryClassSaysNoneIsShort`; red until the code. A background class's room is the capacity less the control, foreground and loader reserves; the reassembly reserve is not taken off (Dannan retained_memory.cpp:161-164).
+- *Work done after its sender gave up* (`8682757f`): `StoreLateWork.AClaimIsNotMadeOnceItsSenderHasGivenUp` and `.AClaimedPutIsNotStoredOnceItsSenderHasGivenUp`. They build the messages by hand, so they must carry the time left once the messages do. *Found by reading (28 December):* a handler cannot count from the frame's arrival, as decided: Dannan's scheduler stamps when a request was queued but gives the handler no time, and its queues are bounded by jobs and bytes, not by time. `handle_repeat` therefore counts from the handler's start, and the wait in the queue is a known gap. Dannan asked for the arrival time (no wire change); the end is not strict until it lands and the pin moves.
+  *What an end cannot promise (28 December, with Dannan):* Dannan would stamp a message's first fragment (it has put this to the coordinator; not promised). Before the stamp there are waits with no bound in time: the sender's queue, the way, and the kernel's buffer while a full memory ledger has the reader paused. Until the stamp comes, the wait in `Session::admit` and the scheduler's queue are uncounted too. So "after the second round plus the longest deadline nothing old can land" is NOT true, and no safety may rest on it: the end makes late work rare, and the check at the write is what makes it harmless. By reading, each late message as the code has it:
+  - *a claim* (`retain_objects`) is refused where the object is not there (storage_server.cpp:542-568); where it is, it holds a copy too long: room;
+  - *a claimed put* whose number is closed is refused; otherwise it leaves a claimed copy: room;
+  - *a repeated claim* is judged by the delete's record and the heads as they are at the write; with the record gone it may write a copy back: room;
+  - *a delete* releases only claims its own clock covers, and keeps what is still claimed or named (remove.cpp:74-111). It can take a copy put again since under no claim, the window documented for the unclaimed put; the commit's own claim then finds it absent and pays or refuses by name.
+  None loses what a commit was told it had. The freeing round, not written yet, must keep to the same: a commit counts only a claim that was answered, a node with a claim still owed or a commit under way answers "needed", and a claim that lands after the free finds the object absent. Red tests to add, each with its message delivered after every bound has passed: the claim after the free, the delete after a claimed put, the repeat after the record's end.
+  *The shape (28 December, from the reading; not written, waits until the late claimer's tree has compiled):*
+  - One field, the same everywhere: the mark `0xfd` and the milliseconds left as a u32, last in the payload. `repeat_claims` and `repeat_object` have theirs already.
+  - Carried by all that makes or ends a claim: `retain_objects`, `remove_objects`, and the three puts, `have_control_objects` and `object_durability_barrier` when they carry a put's claim. One of these without its end is refused by name when decoded (400), so none can be sent without it unseen. A plain put or question has none: what it leaves late is an unclaimed copy, room only.
+  - The sender fixes it from the call's own deadline when it encodes; the wait in its own send queue is covered by the sender's rule (maybe done until its deadline and that queue's bound have passed).
+  - The member looks once, under the object's claim guard, just before the claim is made or ended (see Decisions, 29 December). Past the end it answers 408 `too_late` and has done nothing for the objects not yet reached; a batch already part done says so by the same answer, and the sender keeps the whole debt.
+  - Tests: the two red ones, their hand-built messages given the end; a late `remove_objects` that must leave a copy put again since (the loss case of 0.8.6); a late offer and a late barrier with a claim; each message without its end refused; the pinned bytes of `StoreMessages` replaced for the changed forms, named to the coordinator as replaced assertions (no mixed roll, so no old form is read).
+- *The freeing rule's hole* (`f3f3df6b`): `StoreUnkept.AClaimThatPassesToAMemberAlreadyAskedKeepsTheObject` (needs the second round) and `.AClaimThatPassesAtEveryQuestionKeepsTheObject` (needs the watches). By reading, the hole is in today's code for CONTROL: `UnkeptSurvey::unkept` (unkept.cpp:68) asks each peer once, one after another.
+- *The two late paths' red tests* (`3bf6825e`): `NodeDeclaredSpaces.TheWalkOfAMemberBehindMakesNoClaimItsHeadsArePast` and `.ACopyRepairPlacesIsNotClaimedWhereTheHeadsArePastItsClaim`. The second counts messages by `brings()`, which must follow the push when bytes and claim travel in one new message.
+- *The mend for a commit over a missing object: committed and pushed* (`7394bf45`, under it). `ClaimBarrier::retain_control_here` answers `ControlClaimed` (recorded, and what no node present gave); a CONTROL object in `Introduced::brought` and not carried is refused as DATA is; both refusals name the first eight objects and count the rest. To turn green: `NodeDeclaredSpaces.ACommitOverAMissing{Data,Control}ObjectIsRefusedAndSaysWhich`. To stay green: `...ACommitThatStillNames{Data,Control}WhoseHolderIsAwayIsMade`, seen red once with the carried objects checked too. New: `HeadsCommit.AControlObjectNobodyPresentGivesRefusesTheCommitAndSaysWhich`. `HeadsCommit.AnObjectNobodyPresentHolds...` now asserts the id as well (stricter). A merge is not refused: it brings nothing of its own.
+  - *Seen on the way, not settled:* a node-local space claims no CONTROL object a value names (`NodeLocalClaimBarrier`), so nothing would keep one; it refuses DATA. **Settled 29 December:** it refuses CONTROL too, by name (`26c466d6`).
+- A case about CONTROL going must step the passes' own clock (`options.maintenance.time`) as well as the wall.
+- *Cases 100 to 102 are mended* (`aa6f945a`; `COMPLETED.md`): 3 ran, 100 and 101 red by their own assertions, 102 green. The merge case under `mergehold` counts: line 592 proves the object this node's to sweep before the merge, and it held; line 631 fails because the sweep took the object and its record with it.
+- **Finding: claims reach a member by two paths outside the late claimer's rule:** `claim_placed_on` (a copy placed earlier is claimed later in its peer's lane, under the claims standing then) and the walk (`walk_claims`, :2852). Their red tests are written (`3bf6825e`); the mend is the same check at the write (agreed).
+- **A stored copy and a delete that comes late or out of order** (agreed, in place of a clock on each copy): a put for a space carries its claim (`PutClaim`), which no delete's clock ends, so it is safe by reading; a put with no claim is not, until a commit names the object. Red tests: late and reordered, each on a claimed put (seen red with the put's claim broken) and on an unclaimed one. Mend: a put answered "stored" for a space always carries a claim, and the unclaimed put says in its own API words what may happen to it. **Condition, met by reading:** every caller is listed under Decisions; the split is agreed with the coordinator (28 December), so the tests and the mend may be written.
+- **The four put and delete cases are written and proved** (`9c1e9816`; `COMPLETED.md`): the two under a hold green, and red with the put's claim broken; the two with no hold red by design until the time-left rule and the unclaimed put's words.
+- **The Dannan pin stays on `f84d4f5f` until Dannan lands wire version 5 and the mend of its own owed pass** (the coordinator, 28 December; the id to come), and then moves straight there. Dannan's owed pass is refused by its own route table, so with two nodes a missed write can stay on one disk; `f84d4f5f` is older than that step and does not have the fault. **Never to `6d06b61b`:** it counts an even set by the new rule but still speaks wire 4, so it cannot be told from an older node. With wire 5 the two refuse each other by name. Read what changed in its API first; every node of a run is built on one pin.
+- *With a later pin (Dannan's memory ledger change for 0.16.0, landed on its develop as `2f437225`, its hosted run not yet read, 29 December):* `ClassWaits::Outcome::gave_up` is split into `stopped`, `cancelled` and `deadline`. Ours to change with that pin: `store/ordered_waits.h:78` returns it and `store/data_work.cpp:257` compares it. Nothing else of ours is touched, by reading: no shed callback, no `Budget` of our own.
+- *What Dannan says of the next pins (29 December); no id has come from the coordinator, so nothing moves:* `761c66b4` is wire version 5 and still has `gave_up`; it carries the owed pass's mend (`799ea38f`, its ancestor), and its hosted run is green, 16 of 16 jobs, by Dannan's word. So it meets both conditions, and only the coordinator's id is missing. `a91c331e`, the fence, gives `Ports` a last member with no default, `boot_time` (`contract::BootTimeSource`): any root of ours that makes its own `Ports` adds it, a test's giving what it gives as `time` (look first at `dagda/test/fixtures/root.h`). `2f437225` also refuses at once a loader or speculative request its class can never hold (`MemoryRefusal::never_fits`, a last optional parameter), and sheds idle memory first for `try_acquire()` and `Budget::reserve()` of those classes, on the caller's thread: check that against ours, which refuses by name already. `net::Answer::arrived()`, the arrival time, is written and not landed; only a handler bound with `bind_deferred` can read it, and the check at the write stays.
+- *The request's arrival time (Dannan, 29 December):* on Dannan's develop at `a83ecb30`, its hosted run queued; not to be pinned until the coordinator names the id. A handler bound with `bind_deferred` reads `Answer::arrived()` before it answers (an optional, empty after): the time the header of the request's first fragment was read, on the serving node's clock, before the waits for memory, other fragments and a worker. A handler that takes only `const Message&` is told nothing; the wire does not change. It counts no time at the sender or on the way, so the check at the write stays. It brings `2f437225` and `a91c331e` with it.
+- **Decided (the coordinator, 28 December): what the reordered case with no hold asserts in the end.** (It was thought that the time-left rule would turn the late case green. It does not: that case holds the delete before the handler, where no time is counted, and needs the delete to run. The coordinator is asked to agree the same assertion for it, 29 December.) The reordered one stays red, since its window is documented and not closed. So, with the mend: after the delete, a commit that names the object is refused by name, or the copy is paid back to the full count; never accepted silently short. Recorded as a replaced assertion, citing the sentence of the API's documentation it tests, and counted only once seen red under a break that lets the commit stand short. The present assertion stays until the mend lands with it.
+- *Owed with the late claimer:* its remaining red tests that need no declaration; two wait for the new message's declaration (a check that cannot run, an old frame), and one for the operator's figure (a record past the grace, with its age).
+- *Owed still:* the breaks for the late repeat's guards, which need its mend.
+- *Macha's live check (28 December, relayed):* one head, 17,930 CONTROL objects, each held on all four live nodes, hashes good. DATA and older generations not walked. The nodes run Dagda 0.5.0. **0.5.0 (`e08dc8b4`) has the CONTROL fault too, by reading:** distributed_store.cpp:2985-2986 drops what it cannot make local and answers true when nothing is left; the commit's barrier sees only that (space.cpp:521-525), and a direct caller gets `held_here` alone (:3032), with no list. A commit's DATA is refused.
+- *Decided (the coordinator, 28 December): the operator's check opens no store,* because opening one writes (draft 3, "Heads that name what nobody holds"). Its red test is specified there and is written first, with the call's declaration, when the hold lifts. Guard written now, not compiled: `MigrateComparePass.APassLeavesATemporaryAndATornPackTailInEveryStore`; to be seen red with the pass opening a `LocalStore`.
+- *Tools that open a store, by reading:* `macha-metadata-dump --objects` does, with no lock, in the default mode: unsafe on a running node, by path. `dagda-restamp` opens one under both locks, so it refuses a running node. `dagda-migrate` takes the locks; its manifest pass opens no `LocalStore`.
+- *Macha's answer (28 December, relayed):* no `--objects` run on a running node found since 22 November; 17 to 22 November cannot be ruled out. *The migration at the cutover, by reading:* it was `dagda-migrate` 0.3.2 (dry run on 19 November: 0.3.0). Both take an exclusive, non-waiting lock on `.macha.lock` in the state, then each backend, CONTROL and the cache, before the first write; the manifest pass takes shared ones. Macha 0.94.2 held the same file, exclusively, in its state path for its whole run, so a running node on that state was refused. One path returns before the locks: a state already v19, with no metadata to move, where the only change is removing a finished run's progress record.
+- *Waiting on others:* the maintainer (the number 0.9.0 when the code is ready); the coordinator (the missing folder's names and since-when limit, the copy count's design, the hosts' answers on "kept by claim"); Dannan (its 0.16.0 mends, hosted CI, (g5), the 4.7 model). Macha checks its own live nodes, read only.
+- *Every run script runs the tests as `nobody`,* so that the three cases needing real permissions are not skipped.
+
+**0.9.0 goes ahead (28 December, 00:06Z; the maintainer through the coordinator: "Finish their releases").** Its scope is as planned: the collection rule's rethink, the CONTROL refill, the missing DATA folder, the copy count as a tool; without the forge's upgrade steps. The hold on new work is lifted. The live forge is deleted from all nodes; everything done only for it is void. Pushes go to GitHub only, fast-forward only; the rewrite of a host's name in pushed history is done. **Late, before the 0.9.0 gate can pass:** the joint upgrade run with Dannan (Decisions, 28 December), once founding over old stores is built. The six branches held off GitHub are in `build/held-six-2026-12-27.bundle` (sha256 `bfab4311...`), pushed nowhere. **Ilmarinen plans its completion against 0.9.0 and 0.10.0** and was answered from this plan (28 December); its draft section on Dagda comes here for a check before it goes to the maintainer.
+
+**Two durability holes, (1) repair of what nothing names and (2) one lane for each peer in the owed pass, are mended on `feature/space-references`** (`COMPLETED.md`). Asked of Ilmarinen, since retired: a red case that writes on one node alone, joins two empty nodes, stops the writer and reads everything.
+
+- *The late claimer is built, proved and accepted; how it was settled is in `COMPLETED.md`.* Open from it, as follows.
+- **The end of a delete's record that no listing can cover (AGREED in shape by the coordinator, 28 December, with three changes; no code).** The record exists to stop one thing: a late repeat of a claim the delete's clock covers. So it may go once no member can make such a repeat. A listing that covers it is the cheap proof; past the grace without one, the members are asked.
+  - *Why some member still can:* a delete goes only to the nodes present (distributed_store.cpp:4904), so one that was away keeps the claim and walks it to a member marked behind when it is back. And no delete drops the claims a node owes on objects it does not hold (`ClaimDebts`' elsewhere list; by reading, only the last mark cleared or `drop_covered` does).
+  - *The question, in batches:* "do you hold, owe, or have on its way a claim on these objects that these clocks cover?" Asked of every known member, twice. At the first question the member starts a watch in memory on those objects and clocks; at the second it also says whether it took in any such claim since. The record goes only when every known member answered no both times, with its watch unbroken, or was retired. The second question starts after every first answer is in.
+  - *Why two:* with one, a claim can pass from a member not asked yet to one that has answered. With two and an unbroken watch there is an instant, between the rounds, at which no member had it, and nobody can repeat what nobody has.
+  - *What voids a round:* a yes, silence, a member restarted between (its watch is gone), a member that joined since the first question. It is asked again at a later pass. No time limit ends a record, and nothing else waits for it: writes, reads and deletes go on.
+  - *A member away for long* keeps the record, counted with its age and the members waited for, as for stranded objects. Retiring it ends the wait.
+  - *Where the record and its time live:* in the new ledger file of draft 3, not in `ObjectState`, so that an older build that opens the state reads no record it does not know.
+  - **The coordinator's three changes (28 December).**
+    1. *One mechanism.* One "does anyone still need this" round, with watches, for both questions: ending a delete's record, and freeing an object never claimed here. The two-round rule goes for the freeing too. *Checked by reading: the freeing rule as agreed (draft 3, "Between the answers and the free") has the hole.* Its condition 1 sees only what reaches the freeing node; a claim can pass from a member not asked yet to one that has answered, and every answer is then "not kept". What it costs: a claim is taken only where the object is present (`retain_objects`, storage_server.cpp:542-554), so the claimed copy stays there, and this node frees its own, one copy too few of a named object. A finding; its own red test.
+    2. *"On its way" is bounded by deadlines, not measured.* Every message that carries a claim carries its end, and a receiver refuses one past it; the record goes after the second round plus the longest such bound. **A fault today, by reading:** the request carries no end (storage_server.h:56), and the server waits by its own bound, `data_wait` 120 s or `admission_wait` 30 s, so it can work off a message its sender has given up. Red test first, mend in 0.9.0. *Decided (the coordinator, 28 December):* the end travels as time left, because two nodes' clocks differ. The receiver counts it from when its reader takes the frame off the socket, and refuses the work once it has run out. Time in the kernel or the sender's queue cannot be measured, so the sender takes a call that timed out as maybe done, never as not done, until its deadline plus the bound of its own send queue has passed; the two-round watch counts from then. *0.7.0 and 0.8.6, by reading (28 December, sent to the coordinator; the delete with a clock read in 0.8.6 only):* no loss of committed data found. A late delete can remove a copy stored again since and not yet claimed (0.8.6 remove.cpp:59-113, storage_server.cpp:388): the commit is then a copy short, or refused if none is left. A late claim or put costs space only. Red test wanted: a delete times out, the object is put again and acknowledged, the delete lands, the copy stays. *Also decided:* claims that repair's copies carry to a member outside the late claimer's rule are a finding with its own red test, covered by the same check at the write.
+    3. *The older build is a test, not a reading:* an older build started on a state that holds the new ledger file runs, ignores it and leaves it untouched. A case of the joint upgrade run.
+  - *Order (the coordinator):* the merge and delete cases, the whole suite, then this.
+  - *Red tests wanted:* a record for a space the member never opens ends after both rounds; a claim that passes between two members between the questions keeps it; a member away keeps it, and its return with the old claim brings nothing back; a restart between the questions voids the round; a retired member ends the wait.
+- **Decided (the coordinator, 28 December): the merge-order fault waits for the arrival walk,** no separate mend: it leaks space and loses no data. Two conditions. (1) **Old data:** stores written by 0.7.0 and 0.8.6 already hold objects stranded this way; the upgrade finds and settles them. The joint upgrade run gets a case: an object the old line stranded is freed after the upgrade, and nothing named is freed. (2) The order case stays red by design, listed under the walk's step.
+  - *By reading, the walk and the first complete list do not free them by themselves* (node.cpp:973-978 sweeps, with no owner, only what was claimed here and since released). **My first rule for it, "once every space on this disk has done its list", was wrong:** a copy placed here for a space not on this disk looks the same, and would be freed (found by the coordinator, 28 December). Proposed instead: every member is asked about the object; draft 3, "What local state cannot say". **Agreed by the coordinator, 28 December,** with these added: the free is decided again under the object's lock (nothing reached it since the round began, every answer younger than the grace, every member known at that moment has answered); the operator also sees the undelivered debts of the first complete lists. Case D is now a test. No code yet: it goes with the collection rule, red tests first.
+  - *A commit over a missing object* (a put without a hold, collected before its commit): **a fault of its own, for 0.9.0, found by reading (28 December).** DATA is refused, but the refusal is a fixed text that does not say which object (space.cpp:893-896). **CONTROL a value names is not refused at all:** `DistributedStore::retain_control` drops what it cannot make local and answers "held here" even when it dropped everything (distributed_store.cpp:4710-4719), `StoreClaimBarrier::retain_control_here` passes on only that answer, and `Introduced::brought` holds DATA alone, so the commit is published over an object nobody holds. Red tests written, not compiled: `NodeDeclaredSpaces.ACommitOverAMissingDataObjectIsRefusedAndSaysWhich` and `...ControlObject...`; expected red 2 of 2. The mend: what the parent already named stays unchecked (its holder may be away); a CONTROL object newly brought must be held by a node present, as DATA is; both refusals name the objects. After the runs are read, before draft 3's own code.
+    - **The released lines have it too (read 28 December, 0.7.0 `8c91c37f` and 0.8.6 `905cb87f`):** the same drop and the same "held here" answer (distributed_store.cpp:3209-3210 and :3393-3394). There, a commit's own tree nodes are not checked either; that check exists only on 0.9.0's line. Register spaces stage DATA alone, so only their tree nodes are exposed. Exposed by name: a hosted system with its own map (Ilmarinen's repository shards name pack indexes as CONTROL) and one that asks for the claim itself and trusts `held_here` (Macha, which also registers an owner, so its CONTROL is swept). DATA newly brought is refused on both.
+    - **0.5.1 (`34a8d3a0`) and 0.6.1 (`dd2e65c9`) have it too:** 0.5.1 at distributed_store.cpp:3038-3039; 0.6.1's store and space files are 0.7.0's, byte for byte.
+    - **Corrected (28 December): Macha is less exposed than said above.** Its barrier fetches each tree node, manifest and changed shard before it claims, and throws when one cannot be had. What gets past is an object lost between that and the claim, and a merge's tombstone batch that only the other head named.
+    - A direct caller is told already on the 0.9.0 line: `unheld` names the CONTROL objects this node lacks and could not fetch (distributed_store.cpp:4834-4843). The barrier inside a commit does not use it; that is the mend left. What Macha changes: `TODO/2026-12-28-macha-control-evidence.md`.
+    - **Decided (the maintainer, through the coordinator, 28 December):** Macha's session checks its live nodes, read only. The coordinator has given it the corrected scope and the note. Nothing for Dagda to do there.
+    - Guards written (`a5a2a1ea`, not compiled), green today: `ACommitThatStillNames{Data,Control}WhoseHolderIsAwayIsMade`. Each is to be seen red with the parent's objects checked too. The evidence for a direct caller has its case already (`context_test.cpp:150-167`). The fault's tests are complete; the mend comes after the runs are read.
+    - The operator's check for old data is in 0.9.0: draft 3, "Heads that name what nobody holds"; upgrade case F.
+- **The Dannan commit that turns `AgreeFounding.ALoneGenesisNode...` green is `f84d4f5f` itself** ("Recover a restored node by the members that answer, and a lone node on its operator's word"). The older prefix (`/root/dagda-0160c`) is Dannan `2cede831`, from before it. The prefix is moved: Dannan `f84d4f5f` is built for the run below at `/srv/dagda-mends/prefix/usr` on build-host-3.
+- **Every older tar in the queues that holds `heads_record_test.cpp` or `node_declared_spaces_test.cpp` needs both mends (`e86efe29`, `c5d42143`).**
+**build-host-4, done, claim released:** the 32 cases, one process each, on `65a676af`'s product code with one test file mended (`/root/dagda-stage1/folder3`): **28 count as red, 4 do not.** Copy count 20 of 21; missing folder 5 of 6; CONTROL gap 3 of 5. Not counted: (a) `MigrateCopies.ACopyThatDoesNotOpenIsNoCopyAndIsNamedWithItsNode` crashed, mended `a5fa708f`, not run since; (b) `StoreRepair.APutToANodeWithNoDiskIsRefusedAsUnavailableNotFull` failed in its own setup: the fixture's `converged()` wants capacity from every hosting node and a node with no disk has none, so the case never reached its put; (c) `SimStore.AnAuthorStoppedBeforeItDeliversLeavesNoPeerWithoutItsControlObjects` failed because it asks the restarted node 2 for its view before there is one; (d) `SimStore.TheControlObjectsOfCommitsReachAMemberThatWasAway` **passed**: in that case a member that was away gets every CONTROL object, so the reading that said it would not is wrong there. What the CONTROL reds show: a member that joins after the commits gets the tree and 4 of the 8 objects the values name (a real gap); copies removed on a member come back with no read, and only the count is absent; no count of an offer not taken. The gap's design is to be read again against this before any code. **When the hold lifts, first:** mend (b) and (c), then re-cut `count.tar` from the tip (it is `65a676af`, before the mend), then `runcount.sh`: expected `count 0; suites 1; drops 1; shadow 1`, the suites' one failure `Node.OpensAndStopsInOrder...`, the drops tests 18 and 19 red (2 of 3; the store at its limit passes). Then the CONTROL gap's product code, if it is still wanted.
+**The copy-count compare tool, on `feature/space-references`** (the maintainer's order: the count is made at the 0.9.0 move, before anything changes). Code, tool option, man page, `docs/migration.md` and step 3 of the move in `docs/guide/upgrade.md` written: `c73548e5`, `7d5bef41`, `9e307eac`, pushed to both; **not compiled yet**, and its 21 cases (`c0bafd10`) not yet seen red.
+- `dagda-migrate --count-copies FILE` (once for each node) `[--data-copies N] [--control-copies N]`; library `migrate::count_copies`. No new pass over the disks: it reads the manifests `--write-manifest` makes, one from each node, all stopped.
+- **The 0.7.0 and 0.8.6 tools write the same manifest format (version 2),** so the release already installed makes the manifests, before the custody upgrade or anything else changes; only the count needs the new tool. To be proved with a manifest each release wrote, in the cross-version harness.
+- A copy counts only when the pass opened it under the state's own layout, where the store would look for it. A cache is no copy. A bad copy is named with its node. Bad copies alone do not fail the count; the summary and their own lines show them.
+- Fails, by name: a claimed object no node holds; one with fewer copies than wanted (2 unless told, or 1 for one node alone); anything a pass could not check. An object nothing claims is counted, and is no fault.
+- Refused: two manifests of one node, another cluster key or domain, no node id, more copies wanted than nodes.
+- **The claims journal is replayed exactly** (changed from "a claim in the journal counts even if released"). A stop leaves its last releases in the journal alone, and what they let go may be gone from every disk: read without them, each would be a false loss and stop the upgrade. The rules are pure functions in `ledger::retention_format`, which the ledger and the count both use.
+- The merge is over each node's sorted ids, held in memory: some tens of bytes a copy and a claim, any number of nodes.
+**CONTROL copies missing on the live nodes (27 December).** A read-only census by Ilmarinen, 92,706 ids: the node that joined last lacks 45,101, the others 339, 1,024 and 987; **1,077 ids are on one node only** (890, 110 and 77); no bad header, no remove record. The id lists are Ilmarinen's, local, never committed.
+- By reading 0.7.0, not reproduced: what a commit owes its peers is held in memory and offered once, so a stop before delivery or a peer away loses it (logged at debug). A peer accepting the newest head fetches only what that head changed against its parent, so **an object from an earlier commit that the newest head still names can stay on its author alone.** Failed or unchanged attempts leave harmless garbage the same way. No path was found that gives a joining node the older objects by itself.
+- Not known: whether a head names any of the 1,077. Asked of Ilmarinen: walk the heads and intersect, read-only. Advised to the coordinator: if any are named, the holder offers those ids by the existing CONTROL offer, a live act for the maintainer's yes; until then none of the three holders is wiped, reinstalled or retired.
+- **Decided (the coordinator): a node whose memory cannot hold an extent of a class opens and serves.** It logs one ERROR naming the class, the extent and the
+  room, publishes the same (`store.memory_never_fits`, empty when none is short; the name is agreed), and refuses that class's reads at once by
+  name (`ReadEnd::no_memory`). Refusing to open would leave a small node down after an upgrade that found it running. Dannan's `Budget::declare` throws when a class cannot hold
+  one unit, which is the check. Tests written, not compiled: `StoreMemoryWait.ANodeWhoseMemoryCannotHoldAnExtentOfAClassOpensAndSaysSo`, `.ANodeWithRoomForEveryClassSaysNoneIsShort` (both red until the code).
+- **The upgrade guide's text for condition 3 lands with the facts file and shadow code**, not before: today 0.8.x refuses a 0.9.0 state by its
+  marker, as the guide says.
+- **For 0.9.0 (accepted by the coordinator):** check our line, then red tests first: (i) a node away at a commit gets its CONTROL objects after it returns, with no read and no operator; (ii) a node that missed them, or joined later, gets them through repair without a read, the missing copy counted and visible to the operator; (iii) several commits, the author stopped before delivery and started again, and all the newest head names reaches the peers (added here, told to the coordinator). The "peer away" log becomes a counted warning.
+  - **Design of its code (from reading, 27 December, about 23:35Z; nothing written, waits for the five cases to be seen red):**
+    (a) *What is there already.* `Repair::claim_walks` (dagda/store/repair.cpp:257) walks the CONTROL ids claimed here (`_control_walk`,
+    `ledger::ClaimWalk`, claim_walk.h) and restores what is missing by `ensure_control_local`, on repair's credit. So a claimed object that
+    is lost is fetched; it is not counted for an operator, and the form it calls has no deadline. A node that was away or joined late has the
+    head and no claims, so nothing walks what the head names: that is the hole. DATA has the other half, `AvailabilityService::missing_here()`
+    (`Repair::lists`, repair.cpp:280), and CONTROL has none.
+    **Settled 28 December, about 11:30Z, from reading `Repair` and `AvailabilityService`; no code yet. Where it differs from (b) and (c) below, this stands:**
+    - *Place.* A step of `Repair` (`store/repair.cpp`), after `claim_walks()` in `pass()`, and public like the others for an owner's own pass. No new class, no new thread.
+    - *List.* `inventory->not_held(control, ledger.held_view(control).trie->parts())`, made again only when the inventory handle or CONTROL's held identity changes, and never while the store is being seeded (as availability.cpp:133). It is made before the quiet and share gates, so the count is right on a node that is cut off, busy or quiet.
+    - *Count.* `control_missing` is that list joined with the CONTROL claims the claim walk found missing in its last whole round, each id once. Beside it a status says whether the inventory it rests on is complete, or that there is none yet.
+    - *Fetch.* At most 16 a step from a cursor, ended early when the turn must yield. Peers are asked in turn, not all at once (that would send a copy from every peer), under one deadline for the whole fetch: `pull` gains a bound. Needs credit above zero and is charged the bytes that came, not a whole extent, or small objects would refill at two a second.
+    - *A miss.* The cursor goes on; a round that left any is tried again on the retry policy (`availability`'s floor and ceiling) or at the next event, and the first retry goes into `_quiescent_until`. WARN by name at most once a minute. The list joins `quiet_on`, so repair is never quiet on a list it has not walked.
+    - *To check while writing:* `delete_stress_test.cpp`:709-728 drives the steps by itself; `docs/guide/background-work.md`:60 and `docs/guide/upgrade.md`:115 list the figures and gain these.
+    (b) *What to add.* A second CONTROL walk beside the first, over the CONTROL ids of the last published inventory (`ObjectLedger::inventory()`,
+    contract/object_ledger.h), with its own cursor, through the same `Restorer` and credit, each fetch with a deadline. A failed head walk
+    publishes nothing, so the last whole inventory stands. One that no member has is a WARN by name, at most one a minute, as
+    `note_unsourceable` (distributed_store.cpp:5298), and stays counted. The list is
+    `ReferencedSets::not_held(control, held view)` (contract/horizon.cpp:87), a diff, with `held_view` from the ledger. To check: whether an inventory is built at all on a node with no provider and only declared spaces. (c) *Counts.* `dagda.store.control_missing` is how many are
+    missing now, by both walks and each id once, not a running total: a walk's whole round replaces its part. (d) *Offers.* `Exchange::offer_to_all` (exchange.cpp:2011): an atomic beside `_announcements`
+    (exchange.h:617), published at node.cpp:2032 as `head_offers_deferred`; both debug lines become WARN, at most one a minute a space, and
+    name the peer by node id, not by host. A stop is not counted. The count is published at 0 from the start.
+- **Our line, by reading `feature/space-references` (27 December, not yet a test).** Better than 0.7.0: claims and copies owed to members are durable debts and outlive the writer's restart, and a node accepting a head fetches every tree node changed since its own head, not only the last head's (`Space::hold_beyond_own`). What is left:
+  - a node new to a space (own generation 0 or 1) takes only what the last head introduced;
+  - `hold_beyond_own` fetches tree nodes only: a CONTROL object named by a value and absent is neither fetched nor reported;
+  - the walk of the claims owed keeps only the ids the member already holds (`DistributedStore::claim_step`), so an object the member lacks is passed over in silence and the walk still ends as "every claim made here is made";
+  - failures in `offer_to_all` and `claims_loop` are logged at debug and counted nowhere.
+  - a debt for the CONTROL object itself (`note_control_owed`, kind offer) is recorded only by a host's own `Context::control().offer`. A commit's nodes go out with the head, once (`Exchange::offer_to_all`); only the claims on them are durable (`retain_on_peers` to `retain_control`).
+  - a commit's claim sends the object with it (`retain_control`), but seeks only `metadata_write_copies` members, and `settle_control_owed` drops the debt once enough hold it. So a member that was away while enough others were present, or that joins later, is owed nothing.
+  - **Red tests written, `91def661`, pushed to both; in `runfolder.sh` on build-host-4** (the run of their own stopped at the compile fault above, no case run). Five in `sim_store_test.cpp` over `CommittedControl`, no read in any: `TheControlObjectsOfCommitsReachAMemberThatWasAway`, `AMemberThatJoinsAfterTheCommitsGetsEveryControlObjectTheHeadNames`, `AnAuthorStoppedBeforeItDeliversLeavesNoPeerWithoutItsControlObjects`, `AControlObjectAMemberLacksIsCountedAndRepairedWithNoRead`, `AHeadOfferAPeerDoesNotTakeIsCounted`. Each must fail on what it names, not on its set-up.
+  - Agreed by the coordinator (28 December): the two counts' names, `store.control_missing` (falls to 0 when repaired) and `heads.<space>.head_offers_deferred` (with a WARN in place of the debug line).
+- Ilmarinen writes a read-only tool that lists every CONTROL id the live heads name; running it on a live node waits for the maintainer's yes, through the coordinator. Told to it (22:55Z), from reading 0.7.0: a commit is in `history.log` before it is accepted, so an accepted head need not be a tip; walk every entry and `checkpoint.meta`, count a missing tree node as "incomplete", follow the CONTROL objects values name, and check claims before calling anything garbage. Its design is checked (22:58Z): the lease space names nothing; either copy order is safe; a cut last frame may be an append in progress, so copy again; a tree node missing on one node counts as read when another node read it whole.
+**Running, each under its claim:** build-host-4, `runfolder.sh`, `runfolder2.sh`, then `runcount.sh` (above); then sync, probe, owed, held, closed, mark, named. build-host-2, `run7e.sh`. run7d has ended as designed (red 4 of 5; green 1022 of 1024, `NodeDeclaredSpaces` 13 of 13; failed: the starvation case and the known red `WithACommitBeforeEveryPass...`), counted once the starvation case's mend is proven.
+**The starvation case's fault is the case's own, by reading (27 December, 22:50Z); its proof is to run.** `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` timed out with every count at 0. The loop looks at the node's time once an interval of real time and passes when that time has reached what is due. Only the case's owner moves the stepped time, and only a pass asks the owner. So when the first pass comes before the registration, nothing is due ever again. A real clock moves by itself, so the product has no such fault. Mended on `feature/space-references`, `4dff3e17`: the order is forced (register after the first pass) and the time is moved once after it. Owed, on a claimed host: the forced order without that move (`build/scratch/starve/red_node_maintenance_test.cpp`) fails with every count at 0; with it, it passes. **The trees of run7d to run7g hold the old case, so it can still time out there: count it apart, by this name.**
+**After it, in order:** (a) those counts; (b) a node whose settings a class can never meet is told so at start (`Budget::declare`); (c) a bad CONTROL copy whose refetch fails is still named (red, `305dd116`); then the code of all of them.
+**Tests 18 and 19 of the collection rethink are written** (`05da1007`, not yet run): `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt` (the wait forced by taking every DATA slot while the copy is on its way); `StoreLocalStore.APutRefusedForRoomLeavesTheBadLooseCopyItWouldReplace` (disk and own limit) with its guard `AStoreAtItsLimitStillReplacesABadLooseCopy`: the replacement takes the old copy's place, so a store at its limit must still mend one. Test 20 is written: `b54d1725`'s two cases pin the claims that name no space; `65a676af` adds `LedgerShadowClaims.ANamedClaimWhoseShadowHasNoRoomIsRefusedBeforeItIsJournalled` (red: the shadow goes into a record the released builds bound, so a named claim whose shadow does not fit must be refused with it) and the guard `LedgerNamedClaims.AReleaseUnderALongMarkTakesTheClaimsAndReopens`. The shadow's red count is now 17. Still to write: 5, 7 to 15, the rest of 16 and 17.
+**What the code must do:** refuse at once, by name and counted, a read its class can never hold; one wait in place of 25 ms slices, ended by the release or by `Budget::wake()`; memory before DATA credit; a deadline on every background read; WARN and a count for each bad local copy replaced, by a put or a fetch, DATA and CONTROL (test 23). Open in the design: a caller that cancels sets only a flag, so either the read notices it by itself or the cancel gains a wake.
+
+**What was found about the live line's waits (0.7.0 on Dannan 0.14.1, by reading and from the hosts' figures):**
+- One stuck read counts about 12000 waits in 300 s, one per 25 ms slice. Only `settle_owed` and `catch_up` read there with no deadline, and one such read holds up the owed pass.
+- Probable cause on the short node: Dannan's transfer pool keeps idle buffers charged as speculative, up to 256 MiB, and that node's speculative share is 64 MiB. Mended in Dannan 0.16.0 (idle buffers give way to `acquire()`; `reserve()` and the ceiling's refusal too). The three larger nodes have no waits.
+- Repair there takes no retained memory of ours, so a shortfall should heal, slowed by the DATA place a stuck read holds. A speculative reply is charged fragment by fragment and counts in the share until it is let go.
+- A foreground read refused memory ends as timed out with a deadline, and as "unavailable" with none or when the budget is stopping.
+- The kept logs of all four nodes report no DATA object unreadable or without a source, and no kernel read error. That is not a count of copies. One node's 775 failed control writes (26 December) came from the old 4 GiB control cap; another could not fetch 6 CONTROL objects on 6 and 10 December, unexplained.
+**Copies are counted at the 0.9.0 move (the maintainer through LDC, 27 December, about 21:50Z), before anything changes:** every node stopped, `dagda-migrate --write-manifest` on each, and a compare tool of ours over the manifests, to be written test first and put in the upgrade steps. It covers CONTROL as well as DATA: six CONTROL ids one node could not fetch on 6 and 10 December are to be answered there (ids with Ilmarinen). To check first: whether the manifest lists every held id of both. **With the maintainer through LDC:** more memory or a smaller pool bound on the short node.
+**Is a CONTROL id held here?** 0.7.0 answers it already: `Context::control().has(id)`, this node only, no peer asked, nothing changed. `get(id)` checks the bytes too, and may record a loose file the ledger does not list. There is no operator route; a host shows it. So 0.9.0 needs no new call (told to LDC and Ilmarinen).
+**The second history rewrite is done** (28 December, `COMPLETED.md`). Never push a commit of the old history (old tip `d455c8d2`).
+
+**Condition 3 is decided:** the head record stays in the released form; the new facts go in a file of the space's own, rebuilt by the new build itself when missing (note, tests 21 and 22). Its product code may start once those tests are written red. **They are written and seen red (`COMPLETED.md`). The product code for the facts file is the work in hand: its design (one statement for the space, valid while every head it was learnt beside is known here; written at a pass and at a clean stop, never by a commit) and the places to change are the last section of the note.**
+**The record's limit, live:** the host has no reachability provider in 0.1.3, so it releases by no clock and the fault cannot happen there now; the size of the live heads' clocks is asked of Ilmarinen (note, condition 2, point 6).
+**Flaky by node id (the coordinator), checked by reading, 2026-12-27:** no other case that counts calls assumes a peer order. Each has two nodes, or asks every peer, or takes its order from `active()` or `ranked()`, or tries each peer in turn. Only `StoreUnkept.AMoreThanOneBatchIsAskedInBatches` did, and it is changed. Stage 2 counts as green only once that changed case has run.
+**A put over a loose copy it cannot read:** the old copy is removed before the new one is known to fit, in 0.7.0, 0.8.6 and our line, so a passing read error and then no room, the store's own cap included, leaves neither (test 19).
+**build-host-4:** the put's claim in its message ran as expected (red 3 of 3, 4 of 5, 4 of 4; green 12 of 12), but its store suite, 499 ran, 497 passed, 1 skipped, has **1 failed: `StoreUnkept.AMoreThanOneBatchIsAskedInBatches`** (4 calls, 3 expected). Cause, by reading: peers are asked in the order of a table keyed by random node ids, and the case held only if the peer with the claim came first. The code is right; the case now claims on both peers, the count unchanged. It still has to run. The first shadow build failed on a compile fault of stage 2 (`context.cpp`, mended in `198a0f23`). **Every tar still queued there (sync, probe, owed, held, closed, mark, named) was cut before that fix: put it in each before running it.**
+
+**THE COLLECTION RULE IS REOPENED (the maintainer, 2026-12-27, about 20:50Z, by the question tool here).** On the state's v20 marker the coordinator relayed their word: "FFS. Old data needs to work and be safe. New data needs to be safe. Get Dagda to rethink and sort it out." Asked how wide the rethink goes, they chose "The whole collection rule" (over the marker alone, or stage 2's claims too), and "Tidy up first, then start".
+So: **no code of stage 3, and no further code of stage 2, until a design note is agreed.** The note goes to the coordinator first; questions go to it, in batches. What is written and running (the table below) carries on to its counts, as evidence of what exists; none of it is settled design any more. The conditions the new design must meet are under "Decisions", first entry.
+
+**The rewritten history is on GitHub and on the forge** (`COMPLETED.md`). Never push a ref from before it. The six held branches (audit-bugs, caught-up, lease-release, no-advert-loop, no-polls, register-gc) are on the forge only,
+never GitHub; apart from them the two are equal, the forge's `github-pull/1` and `/2` having been deleted on the maintainer's word (16:57Z). Ordinary pushes go to both, never forced. Kept on the old history on purpose:
+`build/wt-bounded` (detached, an unresolved conflict of 8 files), `build/wt-050`, `build/wt-070`, two worktrees of another session, `refs/backup`. `build/wt-heal085` keeps its uncommitted test edit. Left: my old clones on the
+build hosts deleted; GitHub's own two merged pull request refs, which only GitHub can remove, are with the coordinator.
+
+**Stage 1 (renewals): its named cases pass** (`COMPLETED.md`), reported to the coordinator. The 46 fixture cases and the restamp case the coordinator asked for have now run and passed (`runput2.sh`'s head suites, none skipped). One condition to hold to: a renewed loose object's time has no barrier of its own, so **stage 1 never reaches a live node without stage 2's put claim**.
+
+**In hand: stage 2 on feature/space-references** (pushed, tip `8e94086e`). Done: the ledger's named claims and their migration (`COMPLETED.md`). Written and not yet green: everything in the table, run one after the other
+on build-host-4 in `/root/dagda-stage1` (one tree, two cores), scripts and trees there. `runtip.sh` ended at 19:54Z: the whole branch at `4ed8423d` builds, 191 of 191, no error; its warnings are mended (`1955f3f8`, `445882b4`), and the fuzz targets compiled in it. `runput2.sh` runs since 19:55Z. The table's other scripts follow it, in order.
+
+The holder's question is written (red `338491d4`, `b1d2ea12`; code `b8c8fe0c`), never compiled: `Exchange::closed_puts` and `Exchange::authors_answer`, `NodeClosedPuts` 9 cases, all of which fail on the red tree.
+
+| Script | What it proves | Expected exit file |
+|---|---|---|
+| `runsync.sh` | a put's claim is durable before its ticket is; the mended moved checkpoint (`9f9aec09`) | `sync.exit`: redsync 1 (8 of 10); greensync 0; suite 0 |
+| `runprobe.sh` | a barrier's probe makes the claim again | `probe.exit`: redprobe 1 (4 of 4); greenprobe 0; suite 0 |
+| `runowed.sh` | what is owed under a claim is paid under it, and plainly once its number is closed (`655e6d90`, `6bfd0323` red; `63a93135`, `07d4f767` code) | `owed.exit`: redowed 1 (9 of 10); looseowed 1; greenowed 0 (10); suite 0 |
+| `runheld.sh` (trees `1955f3f8` and `772f2f98`) | what is put under a writer's hold is claimed for it everywhere it is counted | `held.exit`: redheld 1 (7 of 7 of `NodeHeldPuts` without the threads case); redthreads 1 (`SeveralThreadsAddToOneHold` alone: a race, it may crash); greenheld 0 (8, and `ContextAfterStop.*`); suite 0 |
+| `runclosed.sh` (trees `b1d2ea12` and `b8c8fe0c`) | which puts a holder may take as closed | `closedq.exit`: redclosedq 1 (9 of 9 of `NodeClosedPuts`); greenclosedq 0 (9, and the messages' cases); suite 0 |
+| `runmark.sh` (trees `94a921e4` and `445882b4`) | the state's marker: v20 before a claim names its space | `mark.exit`: redmark 1 (8 of 8); greenmark 0 |
+| `runnamed.sh` (trees `df832a1c` and the tip, both with the tip's declared-spaces cases) | a claim that names its space counts wherever claims are asked | `named.exit`: rednamed 1 (6 of 6); greennamed 0; suite 0: the whole suite, all targets, once and at the tip |
+
+`runput2.sh` ended at 20:17Z: every named step as designed (`COMPLETED.md`); `runwire.sh` after it (`COMPLETED.md`). **Its head suites have 10 failures, all `NodeDeclaredSpaces.Sooner*`: the cause is found on reading, in the tests and not in Dagda, and mended (`07fe0ff2`, not compiled).**
+The spaces' CONTROL epoch stands one `retry_window` of the passes' own (steady) time, and a removal needs a later epoch than the first sighting. These cases set a window of 5 minutes and stepped the wall alone, so the epoch never moved; every other case of the file has a window of 0. They now step both clocks (`MaintenanceOptions::time`). Behind it stood a second fault: `SoonerWhatWasPutAgainOnOneMemberStaysOnBoth` put straight into the local store, which records no put again; it now makes the host's own call.
+Proof still owed: the 10 green in `runnamed.sh`'s suite. The trees shipped for `runnamed.sh` (green) and `run7g.sh` (red7g5, red7g6, green7g) carry the mend; the suites of the scripts between them do not, and will show the same 10.
+**The named-claims fault is mended in code** (red `df832a1c`, code `1620d677`; not compiled, `runnamed.sh`): `unkept_here` and `remove_here` could let go of an object kept only by a claim that names its space; three more never freed what such claims had released. New question `ClaimStore::released`. In the CONTROL checks the claims are read before the put-again time, so a put that claims in between is seen by its time. The node's own case is `NodeDeclaredSpaces.SoonerAClaimThatNamesItsSpaceOnOneMemberKeepsItOnBoth`, in the same run.
+- Left, not a removal, for stage 3: the claims reply and repair's use of it (store/storage_server.cpp, store/distributed_store.cpp) carry plain claims only, so a copy repair makes has no named claim. The inventory keeps it once a head names it.
+No commit from `db4f520f` up to `4ed8423d` builds whole by itself; the mends are `990be292`, `989c6b5e`, `4ed8423d` and in every shipped tree.
+**Next, in order:** (0) the design note of the reopened collection rule is written, `TODO/2026-12-27-collection-rethink.md` (draft 3: a shadow of every named claim in the ledger every release reads; removal by claims alone; no marker), sent to the coordinator 2026-12-27 and AGREED IN DIRECTION by it the same evening (the shadow claim, release per space, removal by claims alone): write the red tests now; before any product code its five conditions, recorded in the note under "The coordinator's conditions" (the shadow's origin reserved by construction; test 1 against 0.7.0 and the latest 0.8.x with every removal path of both read and listed; the two items to verify settled and written in the upgrade guide; whether every path to 0.9.0 passes a found-over, with a test; test 13, shrinking in ordinary running on 0.7.0 data). Its answers to the two questions: the way back is offered, as preserved metadata that holds its own claims and ends by itself after the grace, a revert refused by name after; scratch bytes under an older build go by that build's grace; (1) the red tests 1 to 13, their counts to the coordinator as they come, then the code; **Conditions 2 and 3 are read and written in the note** (the removal-path table of 0.7.0 and 0.8.6; two faults of our own line found on the way, tests 18 and 19, and the record's limit, test 20; and an open question on what an older build does with a new head record). **Done since: condition 4 answered in the note (no: a waiting node and a cluster of one run 0.9.0 with no act, so the hold is keyed on a per-space fact "caught up at head H", tests 14 and 15); tests 13 to 17 added to the note's list; condition 1's design written there (the draw refuses the origin, the shadow's sequence starts at 2^63, a state with shadows and no named ledgers is refused).** **The first red file is written: `dagda/test/ledger_shadow_claims_test.cpp` on `feature/space-references` (`bb19565a`, 16 cases under `LedgerShadowClaims`, not yet compiled or run). Its run is `build/scratch/runshadow.sh`, on build-host-4 in `/root/dagda-stage1` straight after `runwire.sh` and ahead of the rest of that queue; expected `shadow.exit` " redshadow 1; " with 16 ran, 16 failed; the count goes to the coordinator.** Next: the collector and node cases (tests 5, 7 to 15, 18 to 20), then the cross-version harness for test 1. What the first file is: `dagda/test/ledger_shadow_claims_test.cpp` in `build/wt-spacerefs` (tests 2, 3, 4, 6 and the ledger parts of 16 and 17, read through `claims().adds`, which reads the old ledger alone; fixture and style as `ledger_named_claims_test.cpp`), built and run on a claimed Pi, the count to the coordinator; then the cross-version harness for test 1 (the released test binary of 0.7.0 and of 0.8.6 over a state the new build wrote). Then the state's v20 marker (red `94a921e4`, code `30a00a01`) is dropped by the note if agreed, its run last in the table; (2) the runs' counts to `COMPLETED.md` and the coordinator. R17's own case is written: `HeadsRecord.AnAuthorDroppedIsANoughtBesideADeltaAndNowhereElse` (`009f3159`).
+
+**The class placement run has ended** (counts in `COMPLETED.md`); three of its 1043 suite cases failed. `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is a known red. Two are to be looked at:
+`NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroupBesideAUser` (60 s, every count at 0: the loop never passes; see the open fault above) and `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` (the stop order has
+"space-founding" on one side only).
+
+**A missing DATA folder (Tir ML's finding on 0.8.5): ruled, inside 0.9.0; see Decisions.** Red tests written, `2e3bd5bb`, pushed to both, not yet compiled or run; they follow `runcontrol.sh` in the same tree on build-host-4.
+**Code written, `99967a9e` (not compiled yet):** `StoragePool::backend_states`, `dagda.storage.disk.<n>.path/.state/.why/.since_unix_ms`, the health reason and an ERROR line naming the folder, `503 storage_unavailable` for a DATA put with no disk online (local and served, both forms); `docs/guide/restore.md` says it.
+
+- What our line does already, by reading: the node runs, never makes the folder, and its refresh loop takes up a folder that appears. What it lacks: a put with no disk online is refused as `507 storage_full` (`distributed_store.cpp:1419`, `storage_server.cpp:631`, `:637`), the log line is a warning, and neither the status nor the health text names the folder or since when.
+- The cases: in `node_test.cpp`, `AMissingDataFolderIsShownToTheOperatorAsAnErrorWithSinceWhen`, `OneMissingDataFolderOfTwoIsNamedAndTheOtherTakesThePuts`, `ADurablePutWithNoDataFolderIsRefusedByName`, `ADataFolderThatAppearsLaterIsTakenUpWithNoRestart`, `ADataFolderThatLeavesIsRefusedByTheSameNameAndTakenUpAgain`; in `store_repair_test.cpp`, `APutToANodeWithNoDiskIsRefusedAsUnavailableNotFull`. All six should fail.
+- Names pinned there, to be told to the coordinator: the refusal `503 storage_unavailable`; the status fields `dagda.storage.disk.<place>.path`, `.state` (online or offline), `.why`, `.since_unix_ms`. The time is this process's own: a restart starts it again.
+
+Both designs are at the end of `TODO/2026-12-27-collection-rule.md`: "Stage 1, as designed" and "Stage 2, as designed".
+**A fault found on reading, in step 7's declaration:** `TreeShape`'s `first_unsaid` gave a leaf record to the shape reader from its key, so the key was read as the value: a declaration would be refused, or
+name the wrong key. Mended in `53f51fd9` (feature/space-references), not compiled. `HeadsDeclaration.*` forces it. Every queued tree on build-host-3 from run7c on
+has the mend; run7b keeps one without it, and run7b ended so (`COMPLETED.md`): its green step was this fault's red. run5cd and run7a predate the function.
+**Step 7's runs moved to build-host-2, two cores:** run7a is green (`COMPLETED.md`). `/root/dagda-base` there is a full copy of build-host-3's, the binary equal by checksum, compiler, libraries and Dannan prefix the same; run7b ended there at 20:37Z as designed (`COMPLETED.md`); run7c waits in the queue for two cores, then run7d to run7g and run5cd in the same tree. It has no `ccache`: `/root/dagda-base/bin` holds a pass-through one and goes first on `PATH`. Every remaining script now names Macha's fixtures. run7h is not run.
+**The push of 02:26Z is done** (Decisions). Six branches never go to GitHub.
+Dannan's `no_space_named` is on its develop, `130851d2`, last of cluster::Reason.
+
+**The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
+dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
+Questions go to LDC in batches; every tag, bump or announcement waits for fresh yeses.
+
+**The maintainer's answers (through LDC, 2026-12-26):** "Keep one release": no forge-only release, the forge waits for the whole
+line, so nothing is paused. "Keep the wait": 0.9.0 still waits for Dannan's shares (g5), or the design that replaced them.
+**Order now:** (1) build-host-3's run (below); (2) the claims proof: DONE by reading, `2026-12-13-space-reachability.md`, "Replaced before the
+space was declared"; the claims stand, but prove a commit settled, not landed, and LDC accepted that wording; (3) step 7, each part red
+first; (4) the CONTROL compaction mend; (5) the rest of the line in the plan's order: 5 (e) and (f) with `run5cd.sh`, 6, the
+administrators' adapter, 8 to 12. Tell LDC where step 7 waits on Dannan's 4.7 model: nowhere known; only step 12 does.
+Ilmarinen answered: every forge space was made after the 0.5.1 author change (its records; the rehearsal on a copy checks the
+author records). Its condition, that work in flight never counts as settled, added forced test 11e: merges need a hold.
+The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
+
+**The whole suite over the merged base: ended (`run45b.sh`, build-host-3): 1971 ran, 6 failed; the record is in `COMPLETED.md`.** The tree it ran on holds 5a and 5b but
+NOT 5c and (d), which feature/cluster-merges (`afd03cd44`) does: 29 files differ. So the class work of 5c and (d) has not been through the suite; `run5cd.sh` names its cases.
+Of the six: two stay red on this Dannan, `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...` (green against its `f84d4f5f`, in COMPLETED.md) and
+`NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` (E (i), now ruled "Two lists agree"; built with test 12, below). Four are mended on feature/cluster-merges, tip `3a58bbea4` (local):
+the founding act (a fault of ours in the product, `c8c5e9f4e`, red `2af230648`), the replaced disk's precondition (`26834970f`, LDC accepted), the starvation case's order
+(`2af230648`, `3a58bbea4`), and `Node.OpensAndStops...`, whose list gains "stop space-founding" (`a7b6ff72c`, a changed expectation: the founding branch added the service, and it
+stops before the storage server it was opened after; report it so to LDC). **`runfound.sh` ended 23:50Z, as expected** (red 5 of 5 failed, green 5 of 5,
+suites 101 of 102, only the lone-genesis case failing; in COMPLETED.md). The mends go to the other branches with the base.
+
+**No CLEAR** (the maintainer through LDC, 22:50Z: "No need for CLEAR. Dannan, Dagda and Ilmarinen are to continue until there is no work to do."). The
+branches are still to be pushed to both remotes.
+**Bounded calls: written on feature/bounded-calls (build/wt-boundcalls), run 2026-12-27: green 42 of 42, the suites 703 ran, 700 passed, 2 skipped, with one failure (above).** `runbound.sh` was rebuilt on whole trees, one per commit
+with the held-ledger mend carried in, because its partial tars were cut from `afd03cd44` and would not fit build-host-3's older tree. It is next on build-host-3 (`runfound.exit` is there). In turn: `StoreCallBound*` red
+12 of 12; the margin red 2 (the 12 pass beside it); the options red 1 (the margin's 2 pass); the dropped forms red 1; a write cancelled in the queue red 1 (all others pass); the device admission red 2; the classed
+reads red 1; then all green, `ContextClassedObjects*` with them, and the store, context and simulation suites. The details and what is owed are in its block below.
+**"Gone, read again" (step 7 (c), LDC's condition): written on feature/space-references, not compiled or run.** Red `4f98d2058` (1 `HeadsTree.*`
+case, 4 `NodeDeclaredSpaces.Sooner*`), code `a16fbd4bb`, docs and changelog `72c8cc344`. Decided: `heads::TreeNodeUnavailable`, a `DecodeError`, is thrown
+wherever a tree's node could not be had; `Space::read_failure` alone decides `read_again`, true only where a node or a head could not be had AND a head read is
+no longer usable here and no newer than the committed one; six answers carry it (`HeadLookup`, `HeadListing`, `HeadChanges`, `RegisterRead`, `RegisterList`,
+`RegisterChanges`). Dagda does not read again by itself: only the host knows what it had loaded. A CONTROL object got by id names no head, so its "not here" stays.
+**Next:** `run7g.sh` (made, with its whole-tree tars, on build-host-3; needs `run7f.exit`; its header holds the counts expected of six red sets and the green) for all of (c); then (d) and test 12.
+**(c)'s docs are done:** `2cc613c6f` on feature/space-references folds the changelog's 0.10.0 section into 0.9.0 and mends upgrade.md, restore.md, objects.md and CONTRIBUTING.md.
+**For step 6 (layout v20):** `dagda/node.cpp`'s startup WARN and two expectations in `node_seams_test.cpp` still say "0.10.0"; change them there, with the changelog's and upgrade.md's v19 lines.
+**build-host-2's order, one claim of 2 cores each:** run7e (runs), run7f, run7g, run5cd (which must bring its own CMake lists).
+**Every public call bounded by its caller: a breach, in current work** (the maintainer through LDC, 2026-12-26: "That shouldn't be possible at all. All calls are bounded as per
+the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts the mend. On feature/bounded-calls, red then code:
+- A queued call is answered at its deadline, or by the stop, by whoever takes it out of the queue: `d7e036f90`, `8c111c484`, then `9c33791ed` (`633fc2745` mends my own fault in it, an
+  empty optional read when a call has no deadline).
+- The 5 s margin of the blocking forms goes: `0d58cfff6`, `d2400b188`. A zero options deadline is refused by name: `76c7c102d`, `3dca57e4b`.
+- Contract 10 drops the five forms with no deadline: `82cda922e`, `801cb4b87`. This branch still answers version 9, whose hosts have those forms, so it joins the line only with contract 10.
+- A write cancelled while it is queued never begins: `d101892ae`, `8970dd2ec`. Why no other call has a way to end early is under Decisions.
+- Heads, registers, leases and tree reads hold, by reading; a tree node fetched for one runs on to the store's own bound.
+
+- **Found 2026-12-26, a breach still in the new line, mended there:** `Devices::admit_data` took no wait at all (the arbiter's window, re-armed by any release, so no bound under load), and
+  with one gave the device slot the whole wait again after the credit's, so up to twice the caller's figure; `Objects::cache_local` waited for room with no bound of the caller's. Red
+  `e4ae91961`, `ebbd2a15d`, code `07b866ba2`: `admit_data`'s wait is always given and is one time over both, `cache_local` takes a deadline. Every other admission in the store without a
+  caller's time was read: each is background work (prompt copies, local persistence, repair) or a write or read given no deadline, which no public form allows. `retain_data_here`,
+  `Control::put` and `Tickets::wait`'s blocking form wait on no peer past the caller's time. `runbound.sh` now has the step `redadmit` (2 ran, 2 failed expected) before the green. Told to LDC.
+
+The runs are done (`COMPLETED.md`); owed there: the cancelled write's red.
+**Dannan's lone-genesis recovery is on its develop, `f84d4f5f`** (its suite 3336 of 3336). The founding tests pass against it, test 13 UNCHANGED (74 of 74, in COMPLETED.md).
+To do when the base moves to it: `SpaceFounding.*` and the other `*DurableStore*` suites. No node that others belong with may be given `RecoverOptions{.alone = true}`; a one-node fixture that recovers an empty store needs it.
+A host's operator sets `cluster.agree.recover_alone`: goes in our founding docs with the move. Still open at Dannan: a space first served after a restored node took its votes back does not recover first.
+`no_space_named` is accepted, its commit to come.
+**The header's fifth revision, written** (feature/cluster-contract `450e14d0c`, local; syntax check passes on build-host-3, warnings as errors): a put
+names its space by the writer's hold (`ClassedWrite::hold`), or says `grace_only`, which `SpreadEvidence` echoes; neither is refused `no_space_named`, both throws.
+The writes and CONTROL puts of context.h take the same two at version 10: said in the header's comment, their forms not declared yet. `no_space_named` is to go on Dannan's
+list of reasons. Declaration only; no collection code.
+**The header's fourth revision, written** (feature/cluster-contract `5d79eeee3`, carried to feature/bounded-calls; its syntax check passes on build-host-3, warnings as errors; local; the changed calls and the eight host answers sent to LDC at about 23:35Z).
+Still owed: one syntax-only compile on a claimed Pi (g++ -std=c++20 -Wall); `ClassedObjects` and its tests are moved to the one deadline on feature/bounded-calls (red `165c00925`, the header's two commits brought over as
+`5eceb7779` and `9a574cec3`, code `ca0b4c211`; `runbound.sh`'s step `redclassed`, 1 ran and 1 failed expected), not compiled;
+the three questions are answered by LDC: a wait for the spread by object ids is not added yet (it asks every host; added only if one besides Ath needs it); "is this writer finished" is not added; "a member came into reach" is Dannan's `Nodes::watch` (`joined`, `left`, `changed`; a break shorter than `dead_after` is not told, and `joined` says nothing of any space). "Back and caught up" is ours: `Heads::watch_caught_up`, served since contract 5, told only when it changes. Checking it showed that the agreed `arrived`, `not_behind`, `holders_reached` and `may_decide` were missing from the header: added (`SpaceStanding`, `SpaceStandings`, `VersionedRead::standing`), feature/cluster-contract, not compiled; none of the four is built, and the other read answers are still to carry them. The changed calls go to the hosts from LDC's own text, Ilmarinen now, the others when they resume.
+Known and to be made true by steps 9 to 11: a call through a space opened before a former member's rebind fails `other_founding`; versions kept out of a space are in no head
+(`VersionedRead::set_aside`), so what the heads hold is the same on every node at one head; a write out of the clock's bound is never kept as written.
+
+**Step 7, in hand: the tree layer** (branch feature/space-references, build/wt-spacerefs, off feature/cluster-merges `afd03cd44`; the
+tree, census and register reachability files are the same on every branch). `caf531b28`: the contract's fields and three red tests
+(`HeadsTreeControl.*`); `70809de7a` is the code. Neither is compiled or run: `run7a.sh` with `red7a.tar` and `green7a.tar` is on
+build-host-3, to start when `run45b.exit` is there (red 3 of 3, then green with every suite that reads a tree). The design is in the
+headers: `control` last in `TreeReferences` and `TreeRecordShape`, `TreeNodeChild::named`, the census counting both. A codec whose two
+answers differ on CONTROL is refused by `Tree::encode_record`, naming the key; a difference in DATA is not, as hosts may have one.
+Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
+**GO, 2026-12-27 (the maintainer through LDC, about 02:05Z): "Use the new design" and "Accept, shown to operator".** The collection rule may be written, in the landing order, every test red first:
+(1) the renewals (A1 to A3, B1); (2) claims that name their space, the holder's question, the put's claim (layout v20); (3) the rule (C, E, F), and in that same change the two-list compare
+of `2c37103b4`/`075985042` and the node-wide stop go. `run7h.sh` tests the replaced rule and is not run. Nothing is compiled before runbound's result.
+The design, draft 1 and draft 2 with the conditions, is `2026-12-27-collection-rule.md`; it replaces the two-list rule, which frees nothing when a head moves in every pass.
+**The replaced two-list rule, on feature/space-references, reworked at stage 3 with test 12. It is written: red `2c37103b4`, code `075985042`, neither compiled nor run. Its run is
+`run7h.sh` on build-host-3 (after `run7g`; its trees are there: red7h, broken7ha to c, green7h), expected 13 of 13 red; broken-a 4, broken-b 3, broken-c 2 failed; green and its suites pass but for the lone-genesis case.
+Test 12 waits for the design.** What the code does today (that branch's lines):
+- `Node::maintenance_loop` (`node.cpp:1725`): after a pass `next_gc` is `interval` on if it has not settled, else `gc_interval` (5 min). "Settled" (`gc_pass_locked`,
+  `:1199`) looks at the DATA sweep alone, so CONTROL work left over waits the whole rest (case a). Only a rebuilt inventory pulls `next_gc` in (`:1773`); a hold dropped, a window
+  that has run, a member's answer or a claim released do not. A sweep that put something off is run again every interval until its grace has run (case e: it polls).
+- `Collector::control_gc_step` (`ledger/collector.cpp:336-426`) says only how many it removed: not whether it ended its walk, nor when the next object comes due. Packs are compacted
+  only when the walk ends in a call that also removed something (`:424`), one pack for that round. A walk that breaks on a newer generation has already moved its cursor past the object.
+- `UnreferencedSince` keeps when each object was first seen, on disk, so it can say the earliest due time; both sweeps' cursors are in memory only (case f: a restart walks from the beginning).
+- `MaintenanceGates` holds a sweep back for a quiet window after any event or generation move, ten windows at most.
+Read for test 12 (2026-12-27): `Node::maintenance_loop` also calls `inventory_step` on every repair turn (`node.cpp:1765`), so a rebuild there leaves GC an inventory already built; its comment "Never swept in the
+pass that built it" (`:1771`) is to be reworded with test 12. `UnreferencedSince::matured` is the only way in: it needs a call for the earliest sighting to mature. A sighting an unfinished walk has not renewed is
+dropped by `pass_complete`, so a place kept over a restart must keep the renewed marks with it (`renewed` is true on load today, which only keeps one for longer).
+**Test 12's design, settled 2026-12-27 (nothing written yet):**
+- One pure class, `CollectionSchedule` (beside `maintenance_gates.h`, owned by the maintenance thread, given times, no thread or clock of its own), says when the next piece runs: `wanted(now)` on an
+  event, `put_seen(now)`, `ran(outcome)`, `next()` = a time or none. The loop asks it instead of `next_gc`; the five minute rest between rounds goes.
+- A ROUND is one walk of both stores (DATA and CONTROL) begun after the event that wanted it. An event during a round wants one more after it, never a restart of this one. A PIECE is one collector pass within the
+  budgets it has (64 DATA, 32 CONTROL, 64 releases, 64 prunes). While a round is unfinished, or a release or prune filled its budget, the next piece is due at once: beside a user when the share has earned it
+  (`_background.wait()`, not the next one second turn), idle straight away.
+- After a round: due at the earliest of the first sighting to mature, the first retirement to pass its grace, the time a member that did not answer is asked again (`retry_window`), and the quiet window's end; with none of them,
+  never, until an event. A refusal for the object's own age (`remove_if_older_than`, put again since) is a time too: the store must say when, today it says only no.
+- Events that want a round at once: `metadata`, `membership`, `claims`, a move of a space's committed generation, and a hold dropped (NEW: `Holds` has no call for it). A `storage` event is only ever bytes landing
+  (every use read in `distributed_store.cpp` and `storage_server.cpp`), so it makes nothing collectable; it wants a round within `gc_interval`, not moved by later ones, so an orphaned put gets its sighting and
+  steady writes cost one walk per `gc_interval`, not one per write. That is the one use `gc_interval` keeps.
+- An inventory that cannot be answered or is incomplete is tried again after `interval`, as now.
+- CONTROL's compaction leaves the end of `control_gc_step` (`collector.cpp:455`) and becomes a piece of its own, one pack a piece, due while the packs have something to give back.
+- Case f: the two cursors and the renewed marks are kept beside the sightings (a new schema of that file; the old one still read), and a round after a start goes on from the place and ends where it came in.
+- Read since (2026-12-27): `compact_packs` rewrites one pack a call, the one with the most dead bytes, so a piece is one call. `LocalStore::untouched_for(id)` already gives an object's age, so "too young" can carry its
+  due time with no new store call. A walk's place is the last packed id, then a directory iterator over the loose files: the packed place can be kept over a restart as it is; the loose one needs the last directory (xx/yy)
+  kept instead, since an iterator cannot be. `Holds::drop` tells nobody: it gets a callback from its owner, called after its mutex is let go and only when an id's last hold went. The claims event is raised by the spaces' `StoreClaimBarrier`.
+- Still to read: `next_object`'s loose walk, `StoragePool::next_physical`, when the barrier raises the claims event (added, released, or both), and the automatic-loop tests (`node_maintenance_test.cpp` main 2378 to 2505,
+  `node_local_maintenance_test.cpp:367`).
+Earlier shape, which the above fills in: each sweep's step reports `more` (its walk or its compaction has work now) and `due_at` (the earliest sighting to mature); the loop runs the next piece at once while there is `more`
+(giving way between pieces, by the turns and the share it has), at `due_at` otherwise, and not at all with neither, until an event. The compaction is a piece of its own, one pack a piece.
+The walks' places are kept beside the sightings. The ruling goes into the same step: the pass that built an inventory may remove what the one before it also lacked.
+**"Two lists agree", as designed:** `InventoryStep` gains `previous`, the complete inventory published before the one this pass built (none after a start, or where it
+was incomplete). `control_gate` and `data_gate` refuse a rebuilding pass only when there is no `previous`, and the tombstone gate the same. In a rebuilding pass the sweeps' `live` is
+the union of the two, so an object either names is kept and its sighting starts later. "No head has moved": the gate's generation check, and `known_generation` before each delete, which
+DATA already asks with the object marked and CONTROL asks just before the epoch (never inside it: the owner may hold its own lock there). The claims are asked again under the mark, as now.
+Tests, in `ledger_collector_test.cpp`: red on today's code, an object both lists lack, past its grace, goes in the pass that built the second, one for DATA and one for CONTROL, with
+`NodeMaintenance.WithACommitBeforeEveryPass...` beside them. The three races keep the object, so they pass on today's code by nature: they are proven red one guard at a time, each on
+its own broken tree, since opening the gate alone leaves the other guards standing: broken-a compares with one list only, broken-b asks no known generation before a delete (sweeps and tombstones),
+broken-c asks the claims once, not again under the mark. Seams: the public steps (a claim added between `inventory_step` and `control_step`), and
+`held_here`, asked before the generation check, for the head that moves. **Tombstones too (LDC, 2026-12-26 23:56Z, under the same ruling):** a tombstone goes only if both lists hold it as past its grace and nothing has moved since the build; a
+forced race beside it, red first: "a late write of the tombstoned key arrives between the two lists, and the key must not come back to life". At the collector that is: a retirement goes in a rebuilding
+pass only if both lists hold the same one (id, stamp and token) past its grace, or both call it stale; a batch only if both hold it matured; nothing at all if `known_generation` has passed the build.
+Stamping an unstamped one takes nothing away, so it is done. Whether the key itself stays dead is the owner's merge: for register spaces that is step 6's delete rule, so step 6 carries the same race.
+**Read for it, and settled (2026-12-26 23:55Z; work in build/wt-spacerefs):**
+- `PassFacts` gains one flag (a complete earlier inventory to compare with), false by default, so `contract_gates_test.cpp`'s tables over every input stand; new gate cases go beside them.
+- `Collector::inventory_step` takes the ledger's inventory as `previous` before it publishes, only if complete. The union is an `IdLookup` over both; both handles live in the `InventoryStep`. DATA's
+  protected ids take the unmatured retirements of both. The previous stays readable: a published snapshot is never changed while held.
+- `Node::gc_pass_locked` (node.cpp 1167-1200): a rebuilding pass that swept must count as a sweep. `_gates->rebuilt_inventory` then `_gates->swept()` run in that order, and "settled" now requires a pass
+  that built nothing. Read `maintenance_gates.h` first.
+- Red cases in `ledger_collector_test.cpp`, over a `GcBed` whose every pass comes after a commit (generation, known generation and CONTROL epoch each one on, steady and wall time stepped): DATA and CONTROL
+  each go in the third pass, past the grace. The second pass only sees them (`data_seen` holds 1).
+- The races, each for both classes: (1) the second list names the object: kept, its wait begun again; and only the first names it: kept, no sighting taken in that pass; (2) a hook in `held_here` moves
+  `provider.known` on: kept, and gone in the next pass once the list has caught up; (3) the hook retains a claim at the first question: the second, under the mark, finds it.
+- Macha's trace files are never edited (`SOURCE.txt`: "a difference is a finding"): the ruling's differences are stated in `maintenance_steps_test.cpp`'s comparison, line by line, and named to LDC.
+- **A changed expectation, by the maintainer's ruling:** Macha's recorded traces (`dagda/test/data/maintenance-traces/*.txt`) hold `control-gate-in-rebuilding-pass shut` for every rebuild; those with a
+  complete list before them may open. Read who compares them (`maintenance_steps_test.cpp` or beside it), change only the lines the ruling reaches, name each in the commit and tell LDC.
+- Comments that say "never used destructively in the pass that built it" to reword: `contract/reachability.h:85`, `contract/horizon.h`, `contract/gates.h`, `ledger/collector.{h,cpp}`, `node.cpp`, L17 in
+  the requirements.
+**Step 7, holds: a commit's tree and the node's own sweeps written, not compiled or run** (feature/space-references, local; decision
+below, "How a hold is made"). Red `d21dba6af`, code `6b11363de`: `ledger/holds.{h,cpp}`, `CollectorOptions::held_here`, `for_commit`'s hold;
+five cases: `LedgerHolds.*` (2), `LedgerCollector.AHeldDataObject...` and `AHeldControlObject...`, `HeadsControlNodeStore.ACommitHoldsEachNode...`.
+Red `44f6380ac`, code `b93d600db`: `Node::holds()`, the spaces' `HeldNodes` (a merge's nodes too, as it uses the same store); two cases:
+`NodeDeclaredSpaces.WhatARunningOperationHolds...` and `ACommitHoldsItsTree...`.
+Red `7a58934ae`, code `42e5d22bf`: a commit or merge whose own node is gone once claimed is made again (`TreeNodeStore::lost`, `NodeGone`);
+two cases: `HeadsReconcile.ACommitWhoseOwnNodeIsGone...` and `AMergeWhoseOwnNodeIsGone...`. All nine must fail in their red trees.
+Decided: only the nodes the commit put are asked after, never all it claims, as a head put back to an old root may name nodes another
+member holds; a merge is made up to three times before the other head is set aside, so a lost node holds up no read.
+Red `6d551be71`, code `9a08d6112`: the head a hold was opened on (7); two cases, `NodeDeclaredSpaces.WhatAHeldHeadNamesStays...` and
+`AReplacedHeadIsNotHeld`. All eleven must fail in their red trees. As written:
+`Space::hold(view)` pins that view and is empty where its head stands no longer ("read again"), checked after the pin is made. The
+provider reads the pins after the heads and adds what each pinned head names, in `inventory()` and `release()`. A pin leaves the space's
+clock alone, so a long reader keeps what it reads and stops no other release; only a pinned head that is undeclared or holds a value that
+cannot say all clocks its authors at zero. A pin enters the stamp and the release digest only once its head stands no longer: opening one
+never shuts the collector's gates, and dropping one lets what it kept go in a quiet space. Its cases: replaced under a hold both kinds stay while another key's object goes; dropped, they go; a hold on a replaced view is refused.
+**Next, in this order:** (a) what a merge brings that it did not put (11e): written, not compiled. `6e13ceadf` is the red test
+(`NodeDeclaredSpaces.WhatAMergeBringsStaysThoughItsHeadIsReplacedMeanwhile`), `19f927ba5` the code: `Exchange::reconcile` holds both heads
+until the merge is published or given up, and a sweep reads heads and holds as one (`Space::kept`; no forced test, a race with no seam).
+Twelve red cases, in `run7e.sh`, made and on build-host-3 with its six trees (checksums match). A commit needs no hold on its parent: the replica refuses one whose parent no longer stands
+(`parent_passed`). (b) a commit's hold until it can no longer land (8, 11d): written, not
+compiled. `dcf076779` is the red commit (two cases, `NodeDeclaredSpaces.WhatAWriterHoldsIsThereForItsCommit` and
+`ACommitPastItsDeadlineKeepsItsCallersHold`), `9834429f2` the hold's own adds (the first case passes, the second still fails), `468e631be`
+the commit's share. As written:
+- `heads::OperationHold` (`heads/operation_hold.h`) joins the `HeadHold` of the head it was opened on with a `ledger::Hold` for what is
+  added. `Context::Heads::hold(space, view)` opens one, or says why not ("read again"); it is the last argument of `mutate`/`mutate_delta`.
+- The job on the spaces' thread keeps a share, so it ends when the commit landed or can no longer land; a job never begun drops it.
+- `Node`'s `Holds` is shared, so a host's hold may end after the node; adding to one after the stop is not allowed, and is documented so.
+- The late case drives the collector alone: a whole pass truncates histories, which waits for the commit it stops half way.
+- `ae7ce835f` moved `HeldHeads`/`HeadHold` out of `SpaceView`, where they could not compile; run7e's trees were mended and resent.
+- Put again after the replacement with no hold: `06f053aeb`, `WhatIsPutAgainWaitsTheWholeGraceFromThen`, loose and packed. It passes by nature
+  (`put_impl` renews both ages) and is in green7f only. The node the put did not reach belongs to (c): every copy a write counts is a put at
+  its node, which renews it (read), and the other node's own 30 days hold. Only the shorter wait could take its copy early.
+
+Then (c), the sooner window: **the put again time, the removal and the question are written, not compiled; the node cases are next.**
+- *Which objects:* CONTROL whose claims were released here, unreferenced for the retry window and not yet for the grace, and not put again since.
+- *Put again since* cannot be told from a copy's age: a repair push renews that too. **Written, not compiled or run** (feature/space-references,
+  local): red `ea9758fcd` (three cases, `LedgerRetention.WhenAKnownObjectWasPutAgainOutlivesARestart`, `APutAgainIsKeptOnlyWithTheRecordOfAClaim`,
+  `APutAgainsBytes`), code `7f755a893`; red `765e41125` (`Context.OnlyTheHostsOwnPutOfAKnownControlObjectIsRecorded`), code `9c03cde4e`.
+  The claims record of an object keeps the TIME of the host's last put (`Claims::put_again_ms`, eight bytes after the clocks, log operation 4), and
+  such an object waits the whole grace from it. Nothing clears it (changed from the first proposal, a flag the next claim clears: a late claim
+  of an unrelated commit would have cleared it). Written before the bytes are renewed, so a removal beside it sees one or the other. A never claimed object
+  gets no record, so is never due sooner. The one place a host stages CONTROL is `Context::Control::put`; a commit's own put again is followed by its claim.
+  No run script yet: pack the two pairs with (c)'s next part. An older build refuses a log or record holding the time: one way, as the line is.
+- *The question:* a new message pair, the ids in one batch, asked outside the epoch with a deadline, of everyone in "Who is asked before a sooner removal".
+  A member answers with the members it counts and, for each id, that nothing there keeps it: no claim, no hold, no put again within the grace, and not named by its
+  own inventory, which must be current and include its held heads. An inventory behind its heads is no answer.
+- *The removal* is written in `Collector::control_gc_step`, red `5c7789f3c` (six cases in `ledger_collector_test.cpp`: expected red 5 of 6: `AControlObjectNotDueSoonerIsNeverAskedAbout` passes by nature), code `f2999436c`. Not compiled or run. An object past `retry_window` but not the grace,
+  for which `CollectorOptions::control_sooner` answers yes, is a candidate; `control_unkept` is asked once a sweep, outside the epoch, and each id it gives back goes through the same
+  removal as before (generation, epoch, claim stripe, `remove_if_older_than`) with `retry_window` in place of the grace. With either option unset nothing changes. A repair push that renews a copy's age only delays it by the window. A node deletes its own copy only.
+- *The question to the members* is written: red `6cbda26a0`, code `1c50fb58c`, guide and changelog after it; not compiled or run. `store/unkept.h/.cpp` holds the member's half (`unkept_here`)
+  and the asker's (`UnkeptSurvey`); `message::UnkeptAnswer` is the reply; `StorageServer::Stores::unkept` is what a node answers from, and `Node::ensure_collector_locked` sets
+  `control_sooner` and `control_unkept`. Each call to a peer is bounded by `store.control_call` (30 s), one peer at a time, on the maintenance thread; a stop ends it. Expected red:
+  `StoreUnkept.*` 9 ran, 8 failed (`ANodeAloneAsksNobody` passes by nature), `StoreMessages.AnUnkeptReplyIsItsMembersThenAByteAnId` 1 of 1; the node cases are written:
+  eight `NodeDeclaredSpaces.Sooner*`. Their red run is the red commit's `store/unkept.cpp` under them: `...DoesNotAnswer`, `...AReadersHoldOnAnotherMember...` and `...PutAgainOnOneMember...`
+  fail, 3 of 8; the other five pass by nature of a stub that lets all go. Test 11d is the put again and the holds of test 8. `upgrade.md`'s line goes in with the release's upgrade section.
+- *Tests, red first:* all answered, it goes after the window; one member silent, kept; one names a member not asked, kept; never named, 30 days; put
+  again on another member, kept on a node the put did not reach; test 7, a reader's hold on another member; 11 a to d; a reader past the window is told
+  "gone, read again" (written: see "Resume here").
+
+(d) the hold in the header's fourth revision. `9967b22e7` documents the hold (changelog, registers guide). `run7f.sh` and
+its three trees are on the build machine, checksums matched; it refuses before `run7e.exit`: red7f 2 of 2 failed, part7f 1 of 2 failed, green7f all.
+**Step 7, the declaration: written, not compiled or run** (same branch, local). `6bdde499e` is the red commit (the fields, the fixtures,
+nine cases `HeadsDeclaration.*`), `0f27a03d8` the code: `HeadFields::values_say_references`, the option in `SpaceSpec`,
+`TreeRecordShape::says_all`, `TreeShape::first_unsaid`, `Space::check_declaration` at every place a head is made or admitted.
+`run7b.sh` with its two trees is on build-host-3 and refuses to start before `run7a.exit` (red 9 of 9, then green with the suites beside it).
+Watch when it compiles: the constructor decodes the heads at open for spaces without `on_head` (cost tests), and whether the
+reconcile's `std::logic_error` text reaches the caller of `converged()`.
+
+**Step 7, in hand: the provider** (design settled 2026-12-26, "One provider, not two" and "The CONTROL epoch" in
+`2026-12-13-space-reachability.md`). `9818d43d0` (feature/space-references, local) is the red commit: six cases
+`NodeDeclaredSpaces.*` in the new `node_declared_spaces_test.cpp` (forced tests 1, 2, 4, 5 and the two-node one for a peer's author),
+and `NeutralRef::control` in the tree fixture. Not compiled or run. The commit after it, "Answer for a declared space beside the register spaces, by
+its tree" (`ddc9a3d73`), is the DATA half of the code. `ed7bca809` is the red test of the CONTROL guard and epoch
+(`NodeDeclaredSpaces.ControlNoClaimWasReleasedForStays`, so seven cases now) and `3486e248d` their code. None of it is compiled or run. The two-heads case passes by
+nature in red. `what_a_tree_space_claimed_stays` (`node_maintenance_test.cpp` 1102) must stay green: it is the undeclared case.
+How `register_reachability.{h,cpp}` is widened, from reading it and its callers:
+- `Open` holds no map for a declared space. `open`, `stamp`, `registers_behind`, the count of open spaces and `by_claims`
+  (`node.cpp` 914-922) count each space whose every usable head has `values_say_references`: the flag alone, no walk. Any other
+  tree space stays in `listed_elsewhere`. Node-local spaces are not among `Spaces::exchanges()`: their own upkeep handles them.
+- **The CONTROL guard and epoch: written.** With no owner, CONTROL is removed only where a claim was released here, as DATA is. The
+  guard needs a third tree in `run7c.sh`: `3486e248d` without `control_sweepable`, where the new case must fail on `own` and `replaced`.
+  Watch: register spaces have an epoch now too, so a test that expects none, or their released tree nodes kept, would change.
+- `refer` for one: `collect_nodes`, then `node_children` of each node: DATA to `data`; child nodes and named CONTROL to `control`.
+- The unsaid check walks every leaf: the provider's alone, its answer kept by head; a hit clocks that space's authors at zero.
+`9d2d70ba6` turns round one expectation of `LedgerUnionReachability.TheSpacesAloneGoStraightThrough`: it held that the spaces' epoch is
+hidden where there is no owner, which the design now says goes through.
+**Forced test 6, and what a head names beside its tree, are written with their code** (`e2d0ae3f0` to `1eef5fd66`, not compiled). A
+merge brings a value from a side made before the declaration: nothing goes until it is rewritten, and Status names it in
+`dagda.gc.values_unsaid`. `HeadFields::named_data`/`named_control` are kept while a declared head names them; an owner that leaves one
+out has it collected, and nothing refuses that yet: see whether the mutation can check `Introduced::control` against them cheaply.
+Two faults of the test fixture were found by reading and mended (`a7d9c4552`): the neutral owner claimed a value's CONTROL
+reference as DATA, and its delta lost the reference's kind.
+**`run7c.sh` with its `red7c`, `part7c`, `broken7c` and `green7c` trees is on build-host-3**, not started; it refuses before `run7b.exit`.
+Expected: red7c 10 ran, 9 failed; part7c (no guard) 1 of 1 failed on `own` and the undeclared space's nodes, not on `dropped`;
+broken7c 2 of 2 failed; green7c 9 of the 10 named pass, `WhatAPeerReplacedGoesHereToo` waiting on the members' answer, the
+suites beside it green. `build/scratch/t7c` holds the trees unpacked (green3, red3, part3, broken3).
+**The members' answer: written, not compiled or run.** Red `efd193439`, code `f52759724`, both local (feature/space-references). The pair
+`get_authors`/`authors_reply`; `Exchange::peer_authors`; `RegisterReachability::ask_authors`, which `prove` calls for a space with no map.
+A space with an author still unknown asks once in each inventory and once in each release head. `run7d.sh` with `red7d.tar` and
+`green7d.tar` is on build-host-3, checksums match; it refuses before `run7c.exit`. Expected: red7d 5 ran, 4 failed
+(`AnAuthorAnsweredForAsANodesIdFreesNothing` passes by nature); green7d all pass, the 13 of `NodeDeclaredSpaces` among them.
+registers.md, upgrade.md and the CHANGELOG say it.
+After it: holds, the sooner window, test 12 (the compaction mend inside it).
+
+**Answered to Dannan (20:46Z):** step 7 needs neither the served list nor the founding that keeps older nodes out, and no code here
+uses (g5) (see Decisions).
+
+**The pushes: open since 20:41Z, not made.** Every branch and tag to both remotes, unforced; the six branches whose TODO text names
+machines go as they are (the maintainer, through LDC). feature/first-commit-bound goes as
+`feature/first-commit-bound-local-20261226`. Then `ls-remote` on both, and CLEAR.
+They need the maintainer's approval in Dagda's own console; LDC knows, and that no other session is to make them.
+
+**Answered (Ilmarinen and LDC, 2026-12-26), read from 0.7.0, nothing run.** With no reachability provider registered nothing
+removes or compacts CONTROL, so the forge's 4 GiB stays until step 7 or a sooner route. With LDC for the maintainer: wait for
+step 7 (recommended), or an offline tool first (all nodes stopped, one keep list, claims and held entries dropped with the
+objects, old packs kept aside; what heads need kept is not yet read in full). Nothing is removed on a live node before the
+maintainer chooses. **Our own fault, for step 7, test red first:** CONTROL is compacted one pack per collection round that
+removed something (`ledger/collector.cpp`, end of `control_gc_step`), and the maintenance compaction covers DATA only, so
+space stalls after a big removal: compact CONTROL as a maintenance stage until no dead bytes are left.
+
+**(e) so far (`feature/class-placement`, `97452f453`, local):** the pure class rule and its six cases, red 6 of 6
+failed, green 6 of 6 passed on build-host-4 (20:42Z); `ledger_availability_test.cpp` compiles. Its store part is not written.
+
+**In progress.**
+- **Step 3, write level and evidence: DONE at `432a5fc95`** (`feature/write-level`, `build/wt-writelevel`), 77 of 77
+  named cases; the record is in `COMPLETED.md`. The whole suite is not run on it; it runs once with the merge list.
+- **Steps 4, 5a and 5b: ended 21:31Z, one case red on the green tree; mended, waiting for cores** (state 21:34Z). red45: 32 ran, 13
+  failed; red5b: 31 ran, 16 failed; both as expected. green5b: 52 ran, 51 passed. The failure,
+  `LedgerHeldLedger.ARecordRebuiltFromTheDiskIsOfUnknownClassOnceAnyWasNamed`, was the code's: a ledger seeded a second time took
+  classed objects for ones of their stored kind. The store seeds a ledger once, so no node could meet it. Mended as
+  `a93d88a6c` (feature/object-classes), `46d44ddd8` (class-placement), `33ff3efee` (space-references), local, not compiled; every
+  prepared tree on build-host-3 carries it. Next: `run45b.sh` (the 52, then the whole suite once; `run45b.exit`; logs `green5b2-*`), queued
+  for 2 cores with one background wait, then `run7a.sh` (now after `run45b.exit`), `run7b.sh`, `run7c.sh`, `run7d.sh`, `run5cd.sh`,
+  each under its own claim. When green: carry the base forward, tell LDC and Ath, record here, remove build/wt-red45.
+- **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `8b4922e1f`
+  (`89d6768a1` and one line of docs), origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
+- **The merge list: `feature/cluster-merges` `4ab5813ae`** (origin; build/wt-merges): own-reads, claim-stripes,
+  background-share, space-founding, the base, step 3, and since 19:26Z steps 4 and 5a, and now 5b (`feature/object-classes`). Its first
+  build (`391a72f88`, 19:10Z) stopped at one file: `test/fixtures/agree_nodes.h` was written for an older Dannan's
+  `Agreement::Call` and `Schedule`. Mended to the shape of Dannan's own fixture (`39b1ac3f2`); no case changed. No
+  suite has run on it.
+- `feature/cluster-contract` `f92566307` (origin and forge): the base plus the header's third revision (`d243b9022`).
+  Not built against Dannan's contract 2, whose headers are on Dannan's develop since 19:50Z (its suite 3282 of 3282 on the branch).
+- `build/wt-read-0.5.0` and `build/wt-read-0.6.1` are detached worktrees of the two tags, for reading; remove at the end
+  of the found-over work.
+
+**Next, in order.**
+1. The pushes and the CLEAR, as above.
+2. The merge list's run (above): counts against 1827 plus the merged branches' cases, the base carried forward to it; tell
+   LDC, and Ath through LDC how a host learns of each own-reads exception.
+3. Code for the header's late data and entry versions comes with step 9 and step 6.
+4. **Step 4, the read's four answers: written, NOT YET COMPILED.** `build/wt-readanswers`, branch
+   `feature/read-answers` (on origin) off `feature/write-level` (`432a5fc95`). `5c5505b76` is the red commit: eight new
+   tests in `context_classed_objects_test.cpp` (21 cases in all) and `Members` giving identities, not a count. Its
+   tip is the code. Merged into the merge list.
+   - *To run:* with the merge list, above. The read and ensure-local cases and `StoreRepair.TheServerRefusesInMachasCodes`
+     run in its whole suite.
+   - *What it does.* `ReadOptions::settle_absence` (set by the classed calls, off for others): found nowhere, the read asks
+     every node a second time in the same deadline. `ReadResult` and `DataLocal` gain `absent` (who said in every
+     round that it holds no copy), `claimed` and `settled` (two rounds asked). A reader that joined a fetch in flight
+     asks afresh, since that fetch's answers may be older than the read.
+   - *This node* says so only with every disk online before and after. A peer's 404 says `not_found_claimed` in its code when
+     it holds a claim; the status is unchanged. A node before this change never says it, so in a mixed cluster
+     a claim held only there reads as `none`.
+   - *The judgement* is `judge_absence` in `classed_objects.cpp`: the members of all the domain's classes and this node, as
+     they stand when the answer comes, less `absent`. Any left: `copies_unreachable`, naming them. No time
+     for the second round and none left: `copies_unreachable`, naming all. Else `named_and_gone` or `none`.
+   - *Not in this step:* `handover` (step 9), the event for `named_and_gone`, and a read made through a register's reference.
+5. **Step 5, object classes served: 5a, the held ledger's classes, written, NOT YET COMPILED; the rest is the design below.**
+   - *Found (2026-12-26, read in the code).* The classed write already takes a class's `copies` and `spread`, but only for
+     that write. Placement, repair, owed copies and capacity all use the one `DistributedStoreOptions::replication`
+     (`distributed_store.cpp`: `ranked`, `write_placement`, `replication_set`, `should_own`, `logical_capacity`, and
+     repair's `settled_by_holdings` and `push_some`), and one advert, `extents_advert`. So an object of a class with another
+     count is brought to the store's count by the first repair pass. No holder records an object's class, and neither the
+     loose nor the pack record has a spare field (`local_format.h`).
+   - *Checked (2026-12-26, in the code).* Repair removes a surplus copy in one place, `DistributedStore::finish_push`: enough
+     keepers, this node not one of them, no claim here. The held ledger (`ledger/held_ledger.h`) is a trie of the DATA
+     objects a node holds, whose value is always 1: it is synced with the put, loses the object with its removal, and
+     its value already travels (`trie_diff.h`: a `TrieDifference` is also an id both hold with other values).
+   - *Proposed: the class is the held ledger's value* (it replaces an earlier idea, a sealed journal of marks: that needs
+     its own sync for each small object, keeps every id in memory, and a cut at a damaged frame loses marks unseen).
+     (a) Value 1 is "the class of its stored kind", as every object now has; another value names the class or classes
+     it was written under; a third is "class unknown". (b) The ledger is rebuilt from the disk when lost, and the disk does
+     not know classes, so a durable marker beside `seeded` is written before the first classed record: with it, a
+     rebuilt or re-found object is recorded unknown; without it, 1. (c) The puts and fetch replies carry the classes after
+     the principal. (d) A diff where both sides hold the object with other values is not a missing copy: the holders take
+     the union, and a known class replaces unknown. (e) Placement, repair, owed copies and capacity ask for the count
+     and capability of the object. Two classes: the greater count. (f) Unknown class, or a class the domain has not:
+     copied as wanted, never removed (`finish_push` refuses the drop).
+   - *Checked since:* the survey (`ledger/availability.cpp:72-79`) counts only an id that one side lacks, so other values are
+     never read as a missing copy; it does nothing yet for an id both hold with other values, which is where (d) goes.
+   - *5a, written* (`feature/object-classes` `92c58e937`, build/wt-classes; red `351af44d4`, 7 new cases, 11 in the file):
+     `HeldClasses {unknown, stored_kind, names}`; `HeldLedger::record_written`, `learn`, `classes`; the marker file `classed`,
+     durable before the first record that names a class. A name is at most 255 bytes, a record at most 32
+     names (more: also unknown). A record that cannot be read is unknown. A store that names no class writes what it
+     always has. Nothing calls the new three yet.
+   - *Still to check:* every place `local_store.cpp` records in the ledger (the main checkout's lines 182, 436, 860, 919,
+     1150, 1197, 1232, 1261, 1937, 1952, 2050: which are writes and which finds); CONTROL objects, whether their store has
+     a held ledger of its own (`open_control_store` gives it `ledger/control`); a trie journal cut at damage (`before_cut`)
+     loses records, found again as unknown only once the marker is there; what a host's `replication` means once
+     classes are given; that Dagda 0.5.0 opens a state with the marker and other values (the revert rule).
+   - *5b, the local store and the pool: written, never compiled* (feature/object-classes: red `78a305e19`, `216055fa2`;
+     green `8af7dac31`; in the prepared run). What it does:
+     - `ledger::PutClasses`, a last parameter of the five puts of `LocalStore` and `StoragePool`: nothing said (the
+       default, today's `record`), `written(name)`, or `copied(HeldClasses)` for a copy a holder sent. `classes(id)` on
+       both; the pool's is the union over its backends, known replacing unknown.
+     - `HeldLedger::record_put(id, classes, anew)`. With no record a copy is of exactly the classes given; with one they
+       are learnt. A put of a held object that adds nothing writes nothing (found at the install, so nothing races it).
+     - A corrupt loose file stored again is not recorded as removed unless the put fails, so its classes stand.
+     - A name too long throws before a backend sees it; else the pool would have taken that backend offline.
+     - Two faults of 5a mended: the seed keeps the changes of an object whose class was said (its snapshot does not say
+       it); and `classed` is made durable by a put's flush before the seed ends, so a walk begun again after a crash
+       finds unknown, not the stored kind's class. What a first, uninterrupted walk finds is of its stored kind's class.
+   - *5c, the wire: the codec is written, tests first (`4995c1482` red, 3 cases; `fabf1b15a`), not compiled and not in the
+     prepared run; the server and the store are next.* Decided:
+     - An object of its stored kind's class alone says nothing: its payload stays byte for byte, so a cluster that names no
+       class is unchanged. Otherwise, after the principal: byte 0xff, flags (1 unknown, 2 stored kind, 4 said by a
+       holder), count, names in order. In a fetch of many: answer 4, `sent_classed`, the same after the bytes.
+     - An older node refuses such a payload, rightly for a put: it could not keep the class. An older reader cannot
+       read one either; found-over is every node or none, so no cluster stays mixed.
+     - A put that says nothing is `written("")` at the receiver, never "nothing said": an unclassed write of an object
+       held under a class makes it of both. A fetch reply that says nothing is `copied` of the stored kind's.
+     - The holder is asked its classes just before it reads the bytes, by one new call, `StoragePool::copy_classes(id)`
+       (written, not compiled: red `a2448d289`, green `5d7c6a6d1`; it answers a `PutClasses`): `copied(classes(id))` when that says; when it does not (no ledger, not
+       seeded, no record yet), `copied` of unknown class if any online backend's ledger ever named a class
+       (`HeldLedger::_classed`, which needs an accessor there and on `LocalStore`), else `copied` of the stored
+       kind's, or a first walk would spread "unknown" over a cluster that never used classes. The server and the
+       store's senders both use it.
+     - Red first, in this order: `copy_classes` in `store_storage_pool_test.cpp` (a classed object, an unclassed one, both
+       before the seed); then the server (a put says its classes and they are kept, a silent put is `written("")`,
+       `get_object` and `get_objects` say them); then the store. No test drives `StorageServer` by itself; the
+       nearest are the cluster fixtures in `store_distributed_store_test.cpp`.
+     - Then the store: `WriteOptions` gains the class (`classed_objects.cpp` `write` sets it, the default class's name
+       too); the launch in `write`, `put_on`, the offered push, `LocalCopy`, the fetch's result and repair's
+       `put_in_place` carry classes; the server's `handle_put`, `get_object` and `get_objects`. The cache keeps none.
+     - A classed write records the class it resolved to by its name, the domain's first class too. "The stored kind's" means
+       only an unclassed write, whose class is the one `ClassOfKind` gives at a founding: in a domain whose first class
+       is not that one, the two would differ.
+   - *5c, the server: written, tests first, not compiled* (feature/object-classes: red `ac1e34682`, two cases,
+     `StoreRepair.TheServerKeepsAndSaysAnObjectsClasses` and `.ClassesCountTowardsAFetchsExtent`; green `d750af8e7`; origin). What a
+     fetch of many says of classes counts towards its extent.
+   - *5c, the store: written (`377e64ef0`, feature/object-classes, origin), not run.* The merged tree with feature/cluster-merges is
+     clean (`244d8e6c5`); its 13 changed files are being compiled on build-host-4 (claim `objects5c`, 1 core; `/root/dagda-5c`, ends with `obj.exit`).
+     - A read does not ask for classes, being user access; whoever passes a copy on asks then, by `DistributedStore::said_or_known`.
+     - The cache: `PersistentBlockCache::put(id, data, classed)` makes its `classed` file first; `names_classes()` is never unset in a
+       process, since bytes read from the cache open before may still be on their way to the store.
+     - To run, on build-host-3's tree after `run45`: red one `feceeb993` (4 cases: three of `StoreMessages`, `StoreStoragePool.ACopySentSaysItsClasses`),
+       red two `8f7f72a9f` (8: two of the server, six of the store), green `244d8e6c5` (those 12, two of `StorePersistentCache`, then the whole
+       of those five suites). These are tree ids in this repository; `build/scratch/red5c.sh` makes the red ones again.
+     - One rule for every copy whose classes nobody said, a promotion included: what the ledgers record of it; else unknown if the cache
+       is `classed`; else `copy_classes(id)`.
+     - Red tests written, not compiled or run (`23b584c2a`, origin): `ContextClassedObjects.AWriteRecordsItsClassAtEveryCopy`,
+       `.ACopyBroughtToAMemberThatWasAwayKeepsItsClass`; `StoreRepair.CopiesRepairMakesKeepTheirClasses` (pull many, pull one, push),
+       `.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`, `.APromptCopySaysEveryClassTheCopyHereIsHeldUnder`,
+       `.ACopyPromotedFromTheCacheDoesNotLoseThatItHadAClass` (its part where no class was ever named passes by nature in red).
+       `replicate_all` has no case: it is a host's unclassed write, not a holder's copy.
+   - *5c compiled on build-host-4 (20:17Z):* all 13 changed objects, no error; claim released. The brace warnings are
+     mended (`fb4a70046`); one is left, a `RepairLists` built without `unavailable`
+     (`store_repair_test.cpp`, 4720 in the merged tree). Its red and green runs follow the build-host-3 run, in the same build directory.
+   - *Then (d), written and compiled, not run* (build/wt-classes; `fb4a70046` is its red commit, its code the next):
+     - Holders learn each other's classes from the survey's diff, in batches of 256 (`AvailabilityService` is handed
+       `StoragePool::learn_classes`); one rule joins two records (`HeldLedger::join`: the lowest 32 names; unknown when
+       both are, when a name was left out, or when either is unknown with 32 names). `TrieUnion` takes the join too, so a
+       peer sees the classes of every disk. No capability is asked: found-over is every node or none.
+     - Red cases: `LedgerHeldLedger.HoldersThatJoinTheirClassesAgree`, `.AClassLeftOutIsNotForgottenWhenAnotherHolderIsHeard`;
+       `LedgerTrieUnion.JoinsWhatItsPartsSayOfOneObject`; `LedgerAvailability.TheSurveyLearnsWhatAPeerSaysOfClasses`;
+       `StoreStoragePool.EveryDiskThatHoldsAnObjectLearnsItsClasses`; `StoreRepair.TheSurveyTeachesEachHolderTheOthersClasses`.
+   - *The trees for the next run:* green `bb119a04c` (`feature/cluster-merges` `afd03cd44`, origin; the test's brace mend in it is not yet
+     compiled); red three, (d)'s tests without its code, `d1c2726f9`. Before a merged tree is shipped: `git merge-tree`'s exit code and `git diff --check`.
+   - *Then (e) and (f), placement and repair: begun on `feature/class-placement`* (off `afd03cd44`; origin; build/wt-placement). **Nothing of
+     it is compiled.** Done: the survey keeps what each peer says of the classes of what this node lacks (`PeerDiff::classes`,
+     `joined_classes`, `PeerHolds::classes_of`), and `count_copies` takes a count for each object: red `e96991a64` (2 cases,
+     `LedgerAvailability.TheSurveySaysTheClassesOfWhatOnlyPeersHold`, `.AnObjectIsShortOfCopiesByItsOwnCount`), code `5eda9f585`.
+     `AvailabilityService` still counts by the one `replication`. The rule below is `store/class_rule.h` (pure): red `68f7718aa` (6 cases, `StoreClassRule.*`), code `d1c847301`. Next: the store asks it. The shape:
+     - The store is handed the domain's classes and which one the stored kind's is. One pure function answers what an object wants from
+       its `HeldClasses`: a list of {copies, capability}, and whether a surplus copy may be dropped. **An object of two
+       classes is held for each** (4g, 4.1): its owners are the union of each class's set. Classes needing the same
+       capability are one entry with the greatest count, since a rank by count would else give more owners than either asks.
+       Unknown, or a class the domain has not: the default count beside what is known, and never dropped.
+       With no classes given it is `replication`, as today.
+     - What a node is capable of comes from its record in the agreed list (4g 4.11), not from an advert; the store is handed a function
+       for it, as `ContextClassedObjects` is handed `Members`. Until the list serves it, every storing node has none.
+     - Everything that reads `_options.replication` for an object asks it: `ranked` (the rank order depends on the count, so every node
+       must reach the same one), `write_placement`, `replication_set`, `should_own`, `logical_capacity`, `run_write`'s target (a class
+       wanting more than `replication` is today not written past the set), and repair's `settled_by_holdings`, `push_some`, `holder_of`.
+     - `finish_push` drops the copy here only when the object's classes are all known and the domain's.
+     - A pull must know the class before it moves bytes: `should_own` is asked of an object not held here, whose classes no
+       ledger here has. The survey's difference carries the holder's value (`survey_by_diff`, the branch for "held there, lacking
+       here", drops it today): `PeerHolds` keeps it for objects not of the stored kind's class alone.
+     - `count_copies` (`ledger/availability.cpp`) judges `below` by one count for all objects: it needs the object's own.
+     - *Red tests written, `67b106c6c` (local, not compiled):* `StoreClassPlacement.*`, 7 cases in `store_class_placement_test.cpp`; the
+       commit also declares `DistributedStoreOptions::classes`, `stored_kind_class` and `has_capability`, which nothing reads yet.
+       `ACopyOfUnknownClassIsNeverDroppedAsSurplus` is expected red on its last line, the others on their count.
+       *Store code, begun at `d2c7e79b4` (not compiled):* `_rule`, `classes_here`, `sets_of`, `in_order`, `ranked`/`should_own`/`replication_set` by class, `WritePlacement{owners, set_short, sets, stands_in}`, and `run_write`. With no class declared (`ClassRule::plain()`) nothing is looked up and every answer is as before.
+       *How each remaining place is to go:* the ephemeral write's evidence and `finish_fetch` ask by the classes said, joined with those here; `settle_owed` reads the object first when it is not held here, for its classes, and is short when a set is; prompt replication's target is the live owners' number; a cached copy, whose classes nobody said, is not promoted where classes are declared; a claim looks for holders on every storing node, places only on those the classes allow, and seeks at most the owners' number for each object; `remove` works out the sets before it removes, as the record goes with the copy; `copies()` of an object not held here asks its holders' classes. All of that is written, `8ff6f75fe`, but for `copies()`.
+       *Repair, `3e5b277c3` (not compiled):* `placed()` gives each set over the active nodes; a plan fills and counts each set by itself, a copy in one counting for the other; the drop of this node's surplus copy asks the classes recorded at that moment, so one learnt since the object was planned holds it. `logical_capacity` counts the copies and nodes of an object written with no class. `fetch_many_from` needed nothing: it stores what the holder said.
+       *Decided here:* where classes are declared, a missing object no survey names a holder of is not fetched, as it may be of a class this node cannot hold; the survey that names one lists it again. Consequence: what only a member that cannot answer a survey holds waits for that member to answer, or to send it.
+       *Counts, tests `b5146d386`, code `875293994` (not compiled):* the survey counts each object by its own classes (`AvailabilityOptions::copies_wanted`, set by the node only where classes are declared). `CopyCount::classes_known` is false where no copy here says the classes, and `wanted` is then an unclassed object's. A mend of `3e5b277c3`: with no class declared, a surplus copy whose classes were never recorded goes, as today; one of a named class stays. `heads/exchange` uses no copy count, so nothing is owed there.
+       *The other paths, tests `71bbfa999` (not compiled):* one case each for the owed, prompt, claimed, read and removed copy of an object with a class, to be red on the code of `67b106c6c`.
+       *(f) has nothing left to write:* an unknown class, or one the domain has not, is copied at the default count and never dropped as surplus; that is in the class rule and in
+       `3e5b277c3`/`875293994`, with `ACopyOfUnknownClassIsNeverDroppedAsSurplus` and the unrecorded-surplus case. It is proven by (e)'s run.
+       *Left in (e):* the run alone; `runplace.sh` is staged on build-host-3 (red at `67b106c6c`; the `copies()` case does not compile there, so its red is the code with that one line taken out; the unrecorded-surplus case is red at `3e5b277c3`). Later, with the wire change of contract 10: a holder's answer to `have_object` carrying the classes, so that `copies()` knows them from any node.
+     - *Read for it, 2026-12-27, no code yet:* `run_write` already has the write's own `PutClasses`; an object held here may have more, so its set is asked
+       of the two joined. Its order is `owners_of` the sets, then the fallbacks of each; `floor` is a majority of the owners (or the spread, at most them);
+       `target` becomes the owners' number, not `replication`; a fallback stands in only for an owner of its own set, since one without the
+       capability must never be sent a copy. `DistributedStoreOptions` gains the classes, the stored kind's name and the capability function.
+   - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
+     a node lacking the capability is never sent a copy; two classes of one capability, the greater count, and of two capabilities, each its own set; unknown class never removed;
+     a pull asks before it moves bytes.
+6. Steps 6 to 12, in this order: step 6; **step 7's declaration and CONTROL references** (LDC, 2026-12-26: before the
+   administrators' adapter, whose takers are stood down while the forge is live; the maintainer: the forge's root fix
+   goes "ahead of 0.2.0"); the adapter; the rest of step 7; then 8 to 12. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
+   4g's entries 89 to 119 are read (2026-12-26). When the base is on a Dannan carrying `dannan/cluster/reason.h`, replace the
+   look-alike `Refusal` and `Absence` by `using`.
+   - **The declaration's shape is in that file, "The shape"** (2026-12-26, Dagda's; mended on Ilmarinen's answer the same day: `says_all`, the head alone holds the state, holds for readers and writers).
+   - **Step 7 carries the head spaces' declaration** (`2026-12-13-space-reachability.md`): nothing of it is written on any
+     branch. A hole in it (Ilmarinen, 2026-12-26; confirmed by reading): `TreeReferences`, `TreeRecordShape` and
+     `TreeRecords::child_data` (`heads/tree.h:211-251`) say DATA ids only, so a value cannot say which CONTROL objects it
+     names. They must before any space may declare: a CONTROL object named only by a value would be taken for
+     unreferenced. Red first: a declared space's value names a CONTROL object, it survives the grace; the value stops
+     naming it, it goes. The kind is said for inline, child-sequence and spilled references alike.
+   - **0.7.0 has no way for a host to drop CONTROL objects** (read at the tag; told to LDC and Ilmarinen, 2026-12-26).
+     `Objects::remove` is DATA only; the collector removes CONTROL only with a host's reachability provider, which does not
+     have Dagda's own tree nodes added for it. Relief without a delete: a higher `NodeOptions::control.limit`, a live
+     change, so the maintainer's yes. The forge has 12,570 dead index objects, 3.87 of 4.27 GB, on one node.
+   - **Settled: superseded CONTROL objects go sooner than the 30-day grace** (the maintainer, 2026-12-26; Decisions). Tests, each
+     red first: every member answered it holds no reference (or was retired), and one is unheard (kept); never named
+     (kept 30 days); a reader on an older value past the window gets the named "gone, read again" and its retry succeeds.
+     **Ilmarinen waits for it** (the maintainer chose step 7 over an offline tool, relayed by Ilmarinen, 2026-12-26): the live nodes need
+     the CONTROL compaction and the objects replaced before the declaration gone too (the shape, "Replaced before the space was
+     declared"; to prove in the code first: that the claims of 0.7.0's commits still stand and say which commit made them).
+7. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
+   "founded and empty" differs from "not founded".
+   Nor how a host tells a put refused by a removal (`conflict` set, `found->tombstone`) from a stale condition, and that
+   a removal not yet received here is seen only after the merge, by a watch and `get_register` (told to LDC for
+   AthenaSIP, 2026-12-26).
+   The eight host questions on contract 10 are answered with the header's fourth revision (Resume here).
+8. **Repair still to do** (Macha's ask, 2026-12-26; for 0.9.0, after the critical path; LDC has no objection).
+   `RepairDiagnostics` has only counts since start, so slow repair looks like stuck repair. Wanted: objects and bytes
+   still to send or fetch as the latest walk found them, less what landed since, with when that walk ended and whether a
+   whole one has; what no peer can supply stays in `pull_unsourceable`. Tests first.
+   **Added from Ilmarinen's questions (28 December, by reading):** (a) it must answer a node's readiness: what this node should hold and
+   does not, and whether a whole walk has ended since the node joined, since 0 before that means "not looked yet". (b) `CopyCount::wanted` is the
+   set that can be formed now (distributed_store.cpp:3220), so a lone node reads 1 of 1 where the store keeps 3: the count must show
+   the configured copies too; red test first. (c) No batched `copies()`: one id a call, a worker held for each. A need of Ilmarinen's
+   to come in its statement; not promised.
+9. **"Opened with no store" is readable at any later start** (Kvasir's condition on 4g's entry 127, 2026-12-26). The mark
+   is durable in Dannan's formation record; Dagda's part is to show it per space and per domain from a read, not only by
+   the `set_reformed` notice. `context_v10.h` has it (`LossMark loss` on `DomainEntry` and `DomainSpaceOpened`), served with
+   step 11. Dannan's shape is on its develop (`dannan/cluster/registers.h`,
+   `dannan/cluster/reason.h`), its suite passed: `LossMark::made_with_no_store`, kept in the set's record until a newer
+   mark replaces it, and `Evidence::loss` on a decided answer. **So the header's fourth revision can go on**; tell Dannan
+   if it needs another shape (open until the plan's step 7).
+
+**Open questions (none blocks the work in hand).** With the maintainer through LDC, not ruled: what "strict" means
+for a read; that merged data needs no founding; that one place decides whether a node may vote. Carried from before
+the stop: the law text; Ilmarinen's held-token question; `durable` after a clean stop.
+
+**Who waits on what.**
+- **ANSWERED TO DANNAN (2026-12-26, delivered at the third send); its reply is waited on.** (a) Its narrowing of
+  118 holds if "no formation has opened the set since the new founding" is a decided record the opener reads, never
+  silence, and if a set none of the named nodes holds is never opened empty silently (marked, so that the adopter's
+  arrival is a hand-over the host is told of). (b) 115: `RegisterMap::get_register` gives stamp, writer, dot and the
+  removal flag; the contract offered no opaque version and no comparison. Both are in the header's third revision:
+  an opaque version on each merged read, a marker's included, and a comparison with three answers: covers, does not
+  cover, cannot say (expired, marker dropped, restored copy; a claim is never given up on it). Keep-both spaces
+  compare the dot against the head's clock, never the stamp; the version is a whole key's register's. (c) Macha's
+  condition on 110 agreed: an old store answers nothing for the set's REGISTERS only.
+- `UserStore` is on Dannan's develop at `0b4bde6e` (Dannan, 2026-12-27; its hosted CI had not ended): read the header there before the adapter, which comes after step 7.
+- Dagda waits on Dannan: the 4.7 model
+  (step 12 only) and its result for entry 92; `registers.h`'s final shape; whether Dannan at Macha's pin opens over a
+  binding file. On LDC: Lugh's view of the UserStore
+  adapter.
+  29 December: a store carried into the opening after its seat ended is now modelled. Over wA,xA the rule holds to the end, and records dropped without waiting for the ended seat are found broken. The model as a whole has not passed yet.
+- Entry 110, ANSWERED to Dannan 2026-12-26 (LDC to be told): yes for a restored member, with three collisions. (1)
+  Stores found whole and carried (4.8): their contents count as state in a close only where the opening has no
+  deciding half without them, and a removal's record is not dropped between the decision that ends a seat and the end
+  of the opening that replaces it. (2) An adopter answering a close under a new incarnation (4.9) gives evidence for
+  the hand-over, never choosable state. (3) Founding over old stores (step 11): the founder's opening takes its
+  state from its own stores; later joiners bring theirs as late data. Decided sets only.
+- LDC and the hosts wait on Dagda: each piece as it lands (LDC, Mimir and Dannan told of the base and header, 18:30Z).
+- Owed to peers from before the stop: replies to Mimir (large-object draft 3) and Hearth; fold-rule figures for LDC.
+  Lugh's P8.3 run and Hearth's cut-off write are theirs to send.
+
+Older working notes (to 26 December, the P0 and DurableStore entries among them): `2026-12-26-working-notes.md`.
+
 ## 29 December: two release lines over one state (`586459fe`)
 
 `tools/crossline/` is one source built in the 0.7.0 tree, the 0.8.6 tree (both on Dannan 0.14.2) and this one (pin `f84d4f5f`); `dagda/test/cross_line_test.cpp` runs them over one store. Build-host-2, 13:33Z, `*CrossLine.*`: **6 ran, 1 passed, 5 failed, 0 skipped.**
