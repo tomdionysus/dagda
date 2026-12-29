@@ -21,7 +21,10 @@ Pin `f84d4f5f`, build-host-2, release build, 12:56Z. Tests only, not pushed. `St
 
 - New and red as meant: `NodeSpaceCollection.ACopyLetGoHereAndNamedByASpaceElsewhereStays`, "deleted while a space on another member names it".
   Its first form failed on its setup: the elsewhere space's claim reached the member in the first sweep and kept the copy. The member now refuses that claim.
-- New and green, its break under way: `StoreUnkept.AMemberThePeersHaveNotHeardOfMustAnswerToo`.
+- New and green, and proved by breaks: `StoreUnkept.AMemberThePeersHaveNotHeardOfMustAnswerToo`. 13:02Z, the same 25 cases under each:
+  `join` (the asker's own second look at who is there, removed) turned only this one red;
+  `counts` (an answer naming a member not asked, accepted) turned only `OneThatCountsAMemberNobodyAskedKeepsThemAll` red;
+  `both` turned those two and `AMemberThatJoinsDuringTheRoundMustAnswerToo` red. So either check alone covers a joiner the peers know of; only the first covers one they do not.
 - Red before and still due: nine `NodeSpaceCollection`, two `StoreUnkept`.
 
 ## 29 December: the check of the heads for what no member holds (`caad26d9`)
