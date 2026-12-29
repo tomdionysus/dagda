@@ -287,7 +287,7 @@ suites 101 of 102, only the lone-genesis case failing; in COMPLETED.md). The men
 
 **No CLEAR** (the maintainer through LDC, 22:50Z: "No need for CLEAR. Dannan, Dagda and Ilmarinen are to continue until there is no work to do."). The
 branches are still to be pushed to both remotes.
-**Bounded calls: written on feature/bounded-calls (build/wt-boundcalls), run 2026-12-27: green 42 of 42, the suites 703 ran with one failure (above).** `runbound.sh` was rebuilt on whole trees, one per commit
+**Bounded calls: written on feature/bounded-calls (build/wt-boundcalls), run 2026-12-27: green 42 of 42, the suites 703 ran, 700 passed, 2 skipped, with one failure (above).** `runbound.sh` was rebuilt on whole trees, one per commit
 with the held-ledger mend carried in, because its partial tars were cut from `afd03cd44` and would not fit build-host-3's older tree. It is next on build-host-3 (`runfound.exit` is there). In turn: `StoreCallBound*` red
 12 of 12; the margin red 2 (the 12 pass beside it); the options red 1 (the margin's 2 pass); the dropped forms red 1; a write cancelled in the queue red 1 (all others pass); the device admission red 2; the classed
 reads red 1; then all green, `ContextClassedObjects*` with them, and the store, context and simulation suites. The details and what is owed are in its block below.

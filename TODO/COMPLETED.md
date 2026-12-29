@@ -459,7 +459,7 @@ Release build on build-host-3, `runbound.sh`, feature/bounded-calls; ended 04:23
 
 - Red as expected: margin 14 ran, 2 failed; options 3 ran, 1 failed; dropped forms 2 ran, 1 failed; device admission 2 ran, 2 failed; classed reads 1 ran, 1 failed. `redbound` 12 ran, 10 failed; `StoreCallBound.ACallQueuedAsTheStoreStopsIsAnswered` and `StoreCallBoundStepped.ACallBegunLateHasOnlyWhatIsLeft` passed before the change, so neither has a red.
 - NOT as expected: `redcancel` 17 ran, 17 passed, so the cancelled write in the queue has no red yet.
-- Green: 42 of 42. The store, context and simulation suites: 703 ran, 700 passed, 1 failed, the case named above.
+- Green: 42 of 42. The store, context and simulation suites: 703 ran, 700 passed, 2 skipped (one StoreRepair, one HeadsTreeState), 1 failed, the case named above. (The skips were left out here until the audit of 2026-12-29.)
 
 ## A lone genesis node that lost its disk, against Dannan's recovery (2026-12-27)
 
@@ -481,7 +481,7 @@ Release build on build-host-3, `runfound.sh`, feature/cluster-merges at `3a58bbe
 Release build on build-host-3, `run45b.sh`. The tree holds the merge list with the read's four answers and classes 5a and 5b; 5c and (d) are not in it.
 
 - Red before: `red45` 32 ran, 13 failed; `red5b` 31 ran, 16 failed; both as expected. Green: 52 of 52, after the held ledger's second seed was mended.
-- The whole suite, once: 1971 ran, 6 failed, 9 disabled. Two are known reds that wait (the lone genesis on Dannan; the sweep question on the maintainer). Three are cases of the founding
+- The whole suite, once: 1971 ran, 1894 passed, 71 skipped, 6 failed, 9 disabled. The 71 did not run: 58 for want of Macha's fixtures, which the script did not name (as at run7a), and 13 other fixture and seam cases (corrected 2026-12-29: the 71 were left out until the audit). Two are known reds that wait (the lone genesis on Dannan; the sweep question on the maintainer). Three are cases of the founding
   branch, never run before the merge, and one the starvation case's own order; one of the founding cases showed a fault in the product, a founding act run from a node that does
   not serve the space. The four are mended on feature/cluster-merges; `ACTIVE.md` has their run.
 
@@ -5611,7 +5611,7 @@ On develop at d64556dda. Hosted CI on it (run 51699661856) is green: check, tidy
 - The caught-up tracker's lock order under ThreadSanitizer on build-host-1, clang, Dannan's 0.15.0 tag, one case (`HeadsCaughtUp.ATrackerLeftIdleByAnAnswerAfterItsSpaceNoticeKeepsOneLockOrder`), both libraries instrumented: red (1c6224f5a, c209017d7 with the free message numbers) one lock-order-inversion, the watch's gate then the tracker's hold (caught_up.cpp:401) against the hold then the gate (caught_up.cpp:427); green (326514a28, the mend 9b157ca81) no report.
 - Item 9's first reds on build-host-3 (0979b553b): 4 cases, 4 failed. Three as designed, each at its claim check on both returning nodes: `AClaimOwedToAHolderThatWasAwayIsMadeWhenItReturns`, `AClaimOwedToAHolderThatWasAwayOutlivesTheWritersRestart`, `AClaimWhoseAttemptFailedIsMadeOnceThePeersCanBeReached`. The fourth, `ACopyRepairPlacesOnANewMemberIsClaimedThere`, is void: it stopped in its setup (line 2546), so repair's copy has no red yet.
 
-- `rest-run.sh`: emptyred 2 of 2, unheardred 5 of 5 and shortred 2 of 2 failed as designed. shortgreen (bca29bfbf): 688 ran, 682 passed, 6 failed: two
+- `rest-run.sh`: emptyred 2 of 2, unheardred 5 of 5 and shortred 2 of 2 failed as designed. shortgreen (bca29bfbf): 688 ran, 673 passed, 9 skipped (fixture cases), 6 failed (corrected 2026-12-29: the 9 skipped were counted as passed): two
   are mend B's old form, four are the findings in ACTIVE.md.
 - Item 9's walk: walkred (abd74f55c) ten SimStore cases failed on their own assertions, 20 ClaimDebts cases passed; walkgreen (ae3b0528a) nine of ten passed.
 - Item 9's pushed copies, jpushred (49842e9aa): 3 of 4 failed as designed; the repeated write's case passed and is void as a red.
