@@ -74,7 +74,7 @@ so from then on old objects are held twice, and either build's release of the ol
 **Release, per space.** For space S, at a head it pins: a named claim of S goes when no standing head
 of S here names the object and the head has seen the claim (a commit's sequence in its clock; a put's
 number closed). Commits after the pin make later claims, which this pass cannot take, so a commit
-before every pass stops nothing (today's known red). A space that is unreadable or not arrived
+before every pass stops nothing (a known red until "two lists agree"; green since). A space that is unreadable or not arrived
 releases nothing of its own and holds back nothing of any other space.
 
 **Removal, per node.** An object goes when no claim on it stands here (one read of the old ledger),
@@ -257,7 +257,7 @@ collected as usual (condition 3). Whether to offer this at all is question 1.
 5. An unreadable space: its own objects stay, every other space's garbage goes.
 6. Release for one space leaves another space's claim on the same object by the same author; two open
    puts by one author on one object, one closed: the object stays.
-7. A commit before every pass starves no release (the known red, unchanged).
+7. A commit before every pass starves no release (`NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes`: a known red until "two lists agree" came in; it passes in the suite of 29 December, and must stay so).
 8. A head arrives that names what was released and is still held: forced between the arrival and the
    unlink, the object is there. With the walk unfinished, that space's former objects stay and
    another space's garbage goes.
