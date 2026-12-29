@@ -24,6 +24,9 @@
 // MS is the stores' wall, in Unix ms, and must be ahead of the machine's clock: a register's stamp
 // goes by that clock, and a commit is refused where a stamp is ahead of the wall.
 //
+// DAGDA_CROSSLINE_UPGRADES is defined for the current build alone. DAGDA_CROSSLINE_HOST is defined
+// for a line whose collector does nothing until a host says what is reachable (0.7.0).
+//
 // Exit 0: every step was taken. 2: the command is wrong. 3: a node or a step was refused, and
 // the last line says which and why.
 
@@ -37,6 +40,12 @@
 #include <string>
 #include <vector>
 
+#ifdef DAGDA_CROSSLINE_HOST
+#include "dagda/contract/reachability.h"
+#include "dagda/domain/domain.h"
+#include "dagda/heads/register_map.h"
+#include "dagda/heads/spaces.h"
+#endif
 #include "dagda/store/object_id.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/store.h"
@@ -109,6 +118,59 @@ void ca_files(const Command& command, bool keep) {
   }
 }
 
+#ifdef DAGDA_CROSSLINE_HOST
+// What a host of one register space answers: the objects its registers name, and its head's clock
+// for the release while one head stands. It has no CONTROL epoch, so no CONTROL object goes.
+class SpaceHost final : public dagda::contract::ReachabilityProvider {
+ public:
+  SpaceHost(dagda::heads::Space& space, dannan::contract::HlcClock& clock) : _space(space), _map(options_over(clock)) {}
+
+  uint64_t generation() override { return _space.current_generation(); }
+  uint64_t known_generation() override { return generation(); }
+  dagda::contract::Reachability inventory(const std::function<void()>& pause) override {
+    const auto view = _space.local();
+    auto out = named_by(view, pause);
+    out.generation = view.generation;
+    return out;
+  }
+  std::optional<dagda::contract::Hash256> release_head() override {
+    const auto usable = _space.heads().usable;
+    if (usable.size() != 1) return std::nullopt;
+    return usable.front().hash;
+  }
+  dagda::contract::Reachability release(const dagda::contract::Hash256& head) override {
+    for (const auto& usable : _space.heads().usable) {
+      if (usable.hash != head) continue;
+      const auto view = _space.view_of(usable);
+      auto out = named_by(view, {});
+      out.head = head;
+      out.clock = _space.fields(view).clock;
+      return out;
+    }
+    throw std::runtime_error("the head to release against is no longer held");
+  }
+  std::optional<dagda::contract::ControlEpoch> control_epoch() override { return std::nullopt; }
+  bool within_control_epoch(uint64_t, const std::function<void()>&) override { return false; }
+  void collect_garbage(const dagda::contract::GarbageCollection&) override {}
+
+ private:
+  static dagda::heads::RegisterOptions options_over(dannan::contract::HlcClock& clock) {
+    auto options = dagda::Context::Registers::defaults();
+    options.hlc = &clock;
+    return options;
+  }
+  dagda::contract::Reachability named_by(const dagda::heads::SpaceView& view, const std::function<void()>& pause) const {
+    dagda::contract::Reachability out;
+    out.data = _map.named_objects(view, *_space.reader(), pause);
+    out.complete = true;
+    return out;
+  }
+
+  dagda::heads::Space& _space;
+  const dagda::heads::RegisterMap _map;
+};
+#endif
+
 class Run {
  public:
   explicit Run(const Command& command) : _command(command), _wall(command.wall_ms), _cluster(command.dir, 1500ms) {
@@ -118,6 +180,13 @@ class Run {
     options.store.write_copies = command.copies;
     for (const auto& name : command.nodes) _cluster.add(name, options);
   }
+
+#ifdef DAGDA_CROSSLINE_HOST
+  ~Run() {
+    if (_hosts.empty()) return;
+    for (auto& node : _cluster.nodes()) node->dagda_node().unregister_reachability(_domain);
+  }
+#endif
 
   void take() {
     for (size_t at = 0; at < _command.steps.size();) {
@@ -197,6 +266,14 @@ class Run {
       const auto read = node->api().heads().read(_space, dagda::HeadRead::converged, call_deadline);
       if (!read.finished) throw std::runtime_error("read on " + node->name() + ": " + read.why);
     }
+#ifdef DAGDA_CROSSLINE_HOST
+    for (auto& node : _cluster.nodes()) {
+      auto* space = node->dagda_node().spaces()->find(_space);
+      if (!space) throw std::runtime_error("space on " + node->name() + ": not open");
+      _hosts.push_back(std::make_unique<SpaceHost>(*space, node->context().hlc()));
+      node->dagda_node().register_reachability(_domain, *_hosts.back());
+    }
+#endif
     _started = true;
     std::cout << "opened\n";
   }
@@ -254,6 +331,10 @@ class Run {
   Cluster _cluster;
   dagda::heads::SpaceId _space{};
   bool _started = false;
+#ifdef DAGDA_CROSSLINE_HOST
+  static constexpr auto _domain = dagda::domain::domain_v1;
+  std::vector<std::unique_ptr<SpaceHost>> _hosts;
+#endif
 #ifdef DAGDA_CROSSLINE_UPGRADES
   std::vector<std::shared_ptr<dagda::heads::OperationHold>> _holds;
 #endif
