@@ -1653,7 +1653,7 @@ indexes were all replaced before any declaration.
 - **A removed key and one never held (Ilmarinen, 2026-12-26):** `EntryVersions::read` answers the first with its
   `tombstone` flag and a named version while the marker lives, the second with no value and an unnamed version; after
   the marker's drop they are alike. No change to the header needed.
-- **Nothing is built on 4.7 until Dannan writes again (Dannan, 2026-12-26).** Its model breaks at the accept at the
+- **Nothing is built on 4.7 until Dannan writes again (Dannan, 2026-12-26).** *Still so on 29 December:* three more rounds broke the model and its rule on removals is reworded (their `feature/several-keys-model`, `tools/model/README.md`: a removal is counted against the ballot of the teller's own copy, not the one it was first decided at); the sweeps run again and Dannan writes when the whole has passed or breaks. Its model breaks at the accept at the
   ballot floor (mend found) and in three deeper traces being read. Holds step 12 only.
 
 - **An entry's version answers one of three, and the default proves nothing (Dagda, 2026-12-26, entry 115; declared in
