@@ -15,6 +15,15 @@ Pin `f84d4f5f`, build-host-2, release build, 12:45Z. Tests only, not pushed. `Le
 - Red before and still due: 6 `NodeSpaceCollection`, 2 `StoreUnkept`.
 - My reading had the DATA copies deleted after the grace. The run shows them kept for ever instead.
 
+## 29 December: a copy let go here and named elsewhere, and the member nobody told of (`03ce1d09`)
+
+Pin `f84d4f5f`, build-host-2, release build, 12:56Z. Tests only, not pushed. `StoreUnkept.*:NodeSpaceCollection.*`: 25 ran, 13 passed, 12 failed, each by name and all due.
+
+- New and red as meant: `NodeSpaceCollection.ACopyLetGoHereAndNamedByASpaceElsewhereStays`, "deleted while a space on another member names it".
+  Its first form failed on its setup: the elsewhere space's claim reached the member in the first sweep and kept the copy. The member now refuses that claim.
+- New and green, its break under way: `StoreUnkept.AMemberThePeersHaveNotHeardOfMustAnswerToo`.
+- Red before and still due: nine `NodeSpaceCollection`, two `StoreUnkept`.
+
 ## 29 December: the check of the heads for what no member holds (`caad26d9`)
 
 Pin `f84d4f5f`, build-host-2, release build. Not pushed. `Node::check_heads`, `heads/head_checker.h`, one new message
