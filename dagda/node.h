@@ -35,6 +35,7 @@
 #include "dagda/domain/wrap.h"
 #include "dagda/domain/wrap_keys.h"
 #include "dagda/export.h"
+#include "dagda/heads/head_check.h"
 #include "dagda/heads/own_files.h"
 #include "dagda/heads/register_reachability.h"
 #include "dagda/heads/register_spaces.h"
@@ -633,6 +634,17 @@ class DAGDA_EXPORT Node {
   /// not cleared, with heads or without; each space says so of its own directory too
   /// (heads::Replica::own_files). Valid while running().
   heads::OwnFiles& own_files() { return *_own_files; }
+
+  /// The operator's check for heads that name what nobody holds, over the spaces open here and the state of an
+  /// owner registered for the node's domain: every head of each, its tree walked and each object it names asked
+  /// of the members. Run it on every node, or on a set of nodes that has every space open. It only reads: it
+  /// claims, fetches, repairs and frees nothing, changes no head, and opens no store of its own beside the ones
+  /// the node has open. It is background work and gives way as a survey does. `stop`, once requested, ends it
+  /// with what it found so far, `finished` false. Throws std::invalid_argument for a call time not above zero,
+  /// and std::logic_error while the node is not running. Thread-safe.
+  static constexpr dannan::sched::Waits check_heads_waits = contract::ReachabilityProvider::answer_waits | dannan::sched::Waits::locks;
+  /// Runs the check on the caller's thread, as check_heads_waits says.
+  heads::HeadCheckReport check_heads(const heads::HeadCheckOptions& options = {}, std::stop_token stop = {});
 
   /// One GC pass, due whatever the schedule and the node's activity says, and
   /// one repair pass, on the caller's thread: what the maintenance thread

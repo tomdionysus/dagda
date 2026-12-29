@@ -100,6 +100,7 @@ add_executable(dagda_tests
   work_share_test.cpp
   maintenance_steps_test.cpp
   node_declared_spaces_test.cpp
+  node_head_check_test.cpp
   node_maintenance_test.cpp
   node_seams_test.cpp
   node_test.cpp

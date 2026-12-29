@@ -1747,6 +1747,12 @@ void Node::ledger_verify(LocalTurn& turn) {
   if (_repair) ledger_verify_locked(turn);
 }
 
+heads::HeadCheckReport Node::check_heads(const heads::HeadCheckOptions& options, std::stop_token stop) {
+  (void)options;
+  (void)stop;
+  return {};
+}
+
 MaintenanceReport Node::run_maintenance_once() {
   MaintenanceReport report;
   dannan::contract::Lock lock(_maintenance_mutex);
