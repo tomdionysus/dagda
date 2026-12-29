@@ -80,6 +80,7 @@ add_executable(dagda_tests
   ledger_retention_test.cpp
   ledger_sealed_journal_test.cpp
   ledger_shadow_claims_test.cpp
+  shadow_origin_test.cpp
   ledger_trie_diff_test.cpp
   ledger_trie_union_test.cpp
   ledger_union_reachability_test.cpp
