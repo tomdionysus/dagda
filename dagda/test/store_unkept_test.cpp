@@ -247,6 +247,32 @@ TEST(StoreUnkept, AMemberThatJoinsDuringTheRoundMustAnswerToo) {
   EXPECT_EQ(late.calls_of(message::unkept_objects), 1u);
 }
 
+// The peers may not have heard of it when they answer, so their answers do not name it: the node that asks
+// looks at its own members again before it frees.
+TEST(StoreUnkept, AMemberThePeersHaveNotHeardOfMustAnswerToo) {
+  Members at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  const std::set<NodeId> before{at.a.id(), at.b.id(), at.c.id()};
+  dannan::test::Gate gate;
+  for (auto* peer : {&at.b, &at.c})
+    peer->interpose([&](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+      if (type != message::unkept_objects) return std::nullopt;
+      gate.enter_and_wait();
+      return Handled::processed({message::unkept_objects_reply, message::encode_unkept({before, {true}}), {}});
+    });
+  const auto id = numbered_id(46);
+  UnkeptSurvey survey(at.a.context(), 60000ms);
+  auto round = std::async(std::launch::async, [&] { return survey.unkept({id}); });
+  const dannan::test::GateOpener opener(gate);
+  ASSERT_TRUE(gate.wait_for_entries(1));
+  auto& late = at.cluster.add("d");
+  late.start();
+  ASSERT_TRUE(at.cluster.converged());
+  gate.open();
+  EXPECT_TRUE(round.get().empty()) << "freed without the answer of the one that joined";
+  EXPECT_EQ(late.calls_of(message::unkept_objects), 0u);
+}
+
 TEST(StoreUnkept, AMoreThanOneBatchIsAskedInBatches) {
   Members at;
   ASSERT_NO_FATAL_FAILURE(at.start());

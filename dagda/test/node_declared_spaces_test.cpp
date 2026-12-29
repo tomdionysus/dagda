@@ -2304,6 +2304,26 @@ TEST(NodeSpaceCollection, WhatNobodyNamesGoesWithAMemberThatHasNoSpace) {
   at.a.stop();
 }
 
+// Old data: a space here claimed the copy and let it go, and the claim of the one elsewhere never got here.
+TEST(NodeSpaceCollection, ACopyLetGoHereAndNamedByASpaceElsewhereStays) {
+  Stranded at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  at.b.interpose([from = at.a.id()](dannan::net::MessageType type, const dannan::membership::NodeRecord& peer,
+                                    const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    if (peer.id != from || (type != store::message::repeat_claims && type != store::message::retain_objects)) return std::nullopt;
+    return dannan::net::Handled::failed(503, "held_back", "no claim reaches this node");
+  });
+  const auto named = at.named_there("k", 347);
+  ASSERT_TRUE(put(at.b, at.ours, "k", {ref_to(named)}));
+  ASSERT_TRUE(put(at.b, at.ours, "k", {}));
+  ASSERT_NO_FATAL_FAILURE(sweep(at.b));
+  ASSERT_TRUE(at.b.claims().released(RetentionClass::data, named)) << "not let go here, so nothing is tested";
+  collect(at.b, at.bed.wall);
+  EXPECT_TRUE(at.b.data().has(named)) << "deleted while a space on another member names it";
+  at.b.stop();
+  at.a.stop();
+}
+
 // A value names no writer, so a peer's author is proven by that peer's own answer: what the peer
 // replaced goes here too, and what it still names stays.
 TEST(NodeDeclaredSpaces, WhatAPeerReplacedGoesHereToo) {
