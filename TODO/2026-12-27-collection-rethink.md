@@ -203,8 +203,8 @@ check; a read of the missing object fails by name. And, by itself: with the node
 `.tmp` file under `objects`, a `.compact-` file under `packs` and a pack with a torn tail are planted in
 its CONTROL store and a DATA backend; the check runs to its end; all three are there byte for byte, and
 no file under either root was made, removed or changed. Seen red with the check opening a `LocalStore`
-on the root. (Not written yet: the check has no call to test. It is written first, with the call's
-declaration, before any of the check's code.)
+on the root. (Written 29 December, `NodeHeadCheck.*`: 11 ran, 11 failed against a stub. Owed: the read of
+a missing object by name, and the break that opens a `LocalStore`, which needs the check to stand.)
 
 ### 4. Ends, so nothing grows without removal
 
