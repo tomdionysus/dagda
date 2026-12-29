@@ -10,8 +10,9 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 Both reds of the whole suite that were not due are settled and committed (`f382aa6f`, `da43c949`; `COMPLETED.md`).
 
-In progress, uncommitted in `build/wt-spacerefs`: **the collection rule's red tests 5, 6, 8, 12, 14 and 15**, `NodeSpaceCollection`, 7 cases in `node_declared_spaces_test.cpp`, written and not compiled. Text and insertion script: `build/scratch/perspace/cases.txt`, `insert.py`; the file with the unclaimed put's assertion alone: `groupA_node_declared_spaces_test.cpp` there, so the two are committed apart. Next: compile on a claimed Pi, run once, read each red's line against the design.
-- Expected red today: 5 and 8 (another space's garbage held back), 6 (a commit's claim names no space), 12 (`dagda.gc.named_unclaimed`, a new figure), 15 (no facts file). 14 may pass today; it then needs a break.
+The collection rule's red tests 5, 6, 8 (second half), 12, 14 and 15 are written and committed on `feature/space-references`: `NodeSpaceCollection`, 6 cases, run once on build-host-2 (pin `f84d4f5f`, 29 December), **6 of 6 red, each on the line the design predicts**.
+- 5 and 8: another space's garbage is held back; 8 also: an arrival's object is not claimed once its tree is whole. 6: a commit's claim names no space. 12: not claimed by the pass, and the new figure `dagda.gc.named_unclaimed` is not published. 14: an object a standing head names, its claim missing, is deleted before its space is opened. 15: stops at its precondition, no facts file.
+- Already true today, so each needs a break once the code stands: 5 and 8's "its own objects stay", 12's "kept". 15's own assertions have not been reached.
 - Not writable yet: 9 and 10 need the found-over act, which this branch has not; 1, 11 and 13 need the harness with the 0.7.0 and 0.8.6 binaries. 7 is written (`NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes`).
 - **A conflict in the note, to tell the coordinator:** test 14's words let the garbage of a space that has done its list go while another space here has not. The later section "What local state cannot say" (28 December) forbids it: the space not listed may name the same object. The case follows the later section.
 
