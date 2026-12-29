@@ -8,13 +8,13 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 **Now (29 December, 01:45Z).** The late claimer is written whole on `feature/space-references` (local tip `2842705e`, not pushed; the breaks run on `6dfa7c90`, the last commit being docs only). All fourteen of the first run's reds that were not due are settled; every one was a fault of its test's setup but the clocks' key order (`8d1ef21c`). What stays red is the six due. Counts in `COMPLETED.md`.
 
-Running: the 47 breaks on build-host-2 (claim `lanes`), four filters one after another by `all.sh`: `late` (34), `past` (1), `migrate` (3), `memory` (9). Results in `breaks-out/*.out`, `all.exit` at the end; the script puts the sources back itself. Read each: a break with nothing new red is a guard with no test, and gets one. Then release the claim and report to the coordinator.
+Running (claim `lanes`, build-host-2, from 01:49Z): `three.sh` on `2842705e`, the strengthened cases, the repair red, then the three breaks no case caught. Results in `breaks-out/three.out`, `three.exit` at the end.
 
-*Read so far (01:42Z, tree `6dfa7c90`):* 35 of the 38 in `late`, `past` and `migrate` are caught by a case or more, and 6 of `memory`'s first 6. **Three were caught by none**, and their guards are strengthened in `2842705e`, not yet compiled:
+*The 47 breaks have ended (`COMPLETED.md`):* 44 caught. **Three were caught by none**, and their guards are strengthened in `2842705e`:
 - `m-deleting` (a claim on a copy that a delete has marked) and `m-late` (a sender that gave up): no case drove `RepeatHere::make` there. New: `StoreRepeatHere.MakesNoClaimOnACopyMarkedForDeletion` and `.MakesNothingOnceItsSenderHasGivenUp`.
 - `p-made` (claims that went with a copy are sent again): `NodeDeclaredSpaces.TheClaimsMadeWithAPlacedCopyAreNotSentAgain` (id 137) could pass before the copy was settled. `claims_owed().behind` names a member walked or already missed, never one whose claim is still on its way (`ClaimDebts::lacking`). So its green of 28 December proved nothing. It now waits for a claim made here while the copy was on the wire, which must follow alone.
 
-Next on build-host-2, once `all.exit` is there: compile the tip; the red of `StoreRepair.ACopyWhoseClaimsAreOverThereIsAskedOnceASurvey`; the three strengthened cases green, then each red under its break.
+Next there: the repair mend, written in the tree and not committed until its test is seen red without it; its test green, then its two breaks (`r-over`, `r-place`). Then the full report to the coordinator.
 
 The fourteen, cause and mend:
 - *A fault in the product, one:* `LedgerDeleteRecords.AClockOfEveryAuthorADeleteMayNameIsKeptWhole`. The numbered keys differed only in their last byte, so the trie built leaves at depth 32, which `decode` refuses (ledger/object_trie.cpp:250). The number and the page now go lowest byte first (`clock_key`). The format was never released.

@@ -5,6 +5,19 @@ shipped and the gate counts.
 
 
 
+## 29 December: the late claimer's 47 breaks (`6dfa7c90`)
+
+build-host-2, arm64, release, three cores, pin `f84d4f5f`; 23:39Z to 01:46Z. Each guard taken out by itself, every case of the group's filter run once, only reds that the unbroken tree does not have counted.
+
+| Group | Breaks | Unbroken tree | Caught |
+|---|---|---|---|
+| `late` | 34 | 177 ran, 3 failed, all due | 31 |
+| `past` | 1 | 6 ran, 0 failed | 1 |
+| `migrate` | 3 | 199 ran, 0 failed | 3 |
+| `memory` | 9 | 9 ran, 0 failed | 9 |
+
+**44 of 47 caught.** Not caught: `m-deleting`, `m-late`, `p-made`; their guards are strengthened in `2842705e` and run again (`ACTIVE.md`).
+
 ## 28 December: the fourteen mended, their names run again (`73edb694`)
 
 build-host-2, arm64, release, three cores, pin `f84d4f5f`; compiled clean. Read 23:28Z: **103 listed, 103 ran, 96 passed, 7 failed, 0 skipped** (the 20 names with `NodeDeclaredSpaces.*` and `LedgerDeleteRecords.*`).
