@@ -515,6 +515,58 @@ TEST(StoreRepair, ACopyWhoseClaimsAreOverThereIsAskedOnceASurvey) {
   writer.stop();
 }
 
+// An object planned again within one survey, since another owner's copy failed, still counts the owner that said the
+// claims are over for its place: it is not asked again, and no node past the owners is sent a copy in its stead.
+TEST(StoreRepair, AnOwnerThatWantsNoCopyKeepsItsPlaceWhenAnothersFails) {
+  Cluster cluster;
+  auto& writer = cluster.add("writer", options(3));
+  std::vector<ClusterNode*> others{&cluster.add("second", options(3)), &cluster.add("third", options(3)), &cluster.add("fourth", options(3))};
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  auto bytes = pattern(64 * 1024, 62);
+  auto id = object_id(bytes);
+  for (int tried = 1; !writer.store().should_own(id) && tried < 256; ++tried) {
+    bytes[0] = static_cast<uint8_t>(tried);
+    id = object_id(bytes);
+  }
+  ASSERT_TRUE(writer.store().should_own(id));
+  ASSERT_TRUE(writer.data().put(id, bytes));
+  writer.claims().retain(contract::RetentionClass::data, id, {writer.id(), 1});
+  const auto ranked = writer.store().ranked(id);
+  ASSERT_EQ(ranked.size(), 4u);
+  const auto place = [&](const ClusterNode* node) {
+    return std::find_if(ranked.begin(), ranked.end(), [&](const dannan::membership::NodeRecord& record) { return record.id == node->id(); }) - ranked.begin();
+  };
+  std::sort(others.begin(), others.end(), [&](const ClusterNode* a, const ClusterNode* b) { return place(a) < place(b); });
+  auto& wants_none = *others[0];
+  auto& fails_once = *others[1];
+  auto& past_the_owners = *others[2];
+  ASSERT_EQ(place(&past_the_owners), 3);
+  wants_none.interpose([](MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (type != message::repeat_object) return std::nullopt;
+    return Handled::processed(dannan::net::Message{message::repeat_reply, message::encode_repeated({message::Repeated::over}), {}});
+  });
+  std::atomic<bool> failed{false};
+  fails_once.interpose([&failed](MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (type != message::repeat_object || failed.exchange(true)) return std::nullopt;
+    return Handled::failed(503, "refused_once", "refused once by the test");
+  });
+
+  const RepairLists lists{inventory_of({id}), {}, lacks_of({{wants_none.id(), {id}}, {fails_once.id(), {id}}, {past_the_owners.id(), {id}}}), {}};
+  RepairResult last;
+  for (int step = 0; step < 10; ++step) last = landed_step(writer.store(), lists, 64ULL * 1024 * 1024);
+  EXPECT_TRUE(failed) << "no copy failed: the object was planned once and the case proves nothing";
+  EXPECT_EQ(fails_once.calls_of(message::repeat_object), 2u) << "the copy that failed is sent again, once";
+  EXPECT_TRUE(fails_once.data().has(id));
+  EXPECT_EQ(wants_none.calls_of(message::repeat_object), 1u) << "asked again within the survey";
+  EXPECT_EQ(past_the_owners.calls_of(message::repeat_object) + past_the_owners.calls_of(message::put_object), 0u) << "sent past the object's owners";
+  EXPECT_FALSE(past_the_owners.data().has(id));
+  EXPECT_TRUE(last.complete);
+  EXPECT_TRUE(writer.data().has(id));
+  for (auto* node : others) node->stop();
+  writer.stop();
+}
+
 // A pass that ended whole with nothing left to do is not made again step after step (Macha's
 // finding on forge node 1, 2026-12-25: 28 to 33 passes a minute over the same 27,220 listed objects
 // while the claim walk ran, a step for every sixteen claims). The same lists stepped again
