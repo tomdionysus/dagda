@@ -169,6 +169,11 @@ if (count.held < count.wanted && !count.absent.empty()) {
 }
 ```
 
+**A node-local space names no objects.** Its commits claim nothing in the ledger the node shares with its
+peers, so nothing would keep an object that one of its values names. A commit that names a DATA or a
+CONTROL object afresh is refused, and says which, even when this node holds the object. Put the bytes in
+the value, or name the object from a space every node holds.
+
 ### CONTROL objects (contract version 8)
 
 CONTROL objects are owed the same way. `Context::Control::offer` that reaches fewer than every node

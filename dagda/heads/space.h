@@ -92,7 +92,9 @@ struct DAGDA_EXPORT ExternalIdentity {
 
 /// Where a space's heads are kept. Macha has one every-node space. `node_local` is
 /// this node's alone (slice 1, D3): never advertised, exchanged, offered or repaired,
-/// its tree nodes in a pack of its own under the node-local key. `replicas: N` is L2's,
+/// its tree nodes in a pack of its own under the node-local key. Its values and its head may
+/// name neither a DATA nor a CONTROL object, held here or not, as nothing would keep it: a
+/// commit that names one afresh is refused, saying which. `replicas: N` is L2's,
 /// which waits on holders that do not exist yet (slice 2), and open() refuses it.
 struct DAGDA_EXPORT Policy {
   /// Which placement the space is under.

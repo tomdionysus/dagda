@@ -215,6 +215,58 @@ TEST(HeadsNodeLocal, ChurnLeavesTheSpaceAsItWas) {
   EXPECT_FALSE(holds(space, "grant/1"));
 }
 
+// A node-local space's commits claim nothing in the shared ledger, so nothing would keep an
+// object a value of its names, and nothing would release it. A commit that names one afresh is
+// refused, saying which, whether this node holds the object or not, CONTROL as DATA.
+void a_named_object_is_refused(bool control, bool held) {
+  test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  auto& space = opened(a, "lugh/grants");
+  const auto id = a.api().heads().id_of("lugh/grants");
+  const auto bytes = test::numbered(61);
+  const auto object = store::object_id(bytes);
+  if (held) ASSERT_TRUE(control ? a.control().put(object, bytes) : a.data().put(object, bytes));
+  const auto before = space.replica().committed();
+
+  const auto result = a.api().heads().mutate_delta(id, neutral_mutation([&](NeutralEditing& editing) {
+                                                     auto item = make_group(1);
+                                                     test::NeutralRef ref;
+                                                     ref.span = 1;
+                                                     ref.id = object;
+                                                     ref.control = control;
+                                                     item.refs = {ref};
+                                                     editing.delta.upsert_keys["grant/names"] = item;
+                                                   }),
+                                                   10s);
+  EXPECT_FALSE(result.finished) << "taken, with nothing to keep the object it names";
+  EXPECT_NE(result.why.find(control ? Space::control_unheld_refusal : Space::data_unheld_refusal), std::string::npos) << result.why;
+  EXPECT_NE(result.why.find(store::to_string(object)), std::string::npos) << result.why;
+  EXPECT_EQ(space.replica().committed().hash, before.hash);
+  EXPECT_FALSE(holds(space, "grant/names"));
+}
+TEST(HeadsNodeLocal, ACommitThatNamesAControlObjectHeldHereIsRefused) { a_named_object_is_refused(true, true); }
+TEST(HeadsNodeLocal, ACommitThatNamesAControlObjectNobodyHoldsIsRefused) { a_named_object_is_refused(true, false); }
+TEST(HeadsNodeLocal, ACommitThatNamesADataObjectHeldHereIsRefused) { a_named_object_is_refused(false, true); }
+
+// The refusal is of what a value or the head names. The tree's own nodes, and a batch of retired
+// ids written beside them, are in the space's pack, so a commit that makes them is taken.
+TEST(HeadsNodeLocal, ACommitOfTreeNodesAndARetirementBatchIsTaken) {
+  test::Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  auto& space = opened(a, "lugh/grants");
+  const auto id = a.api().heads().id_of("lugh/grants");
+  const auto result = a.api().heads().mutate_delta(id, neutral_mutation([](NeutralEditing& editing) {
+                                                     for (int i = 0; i < 1000; ++i) editing.delta.upsert_keys["grant/" + std::to_string(i)] = make_group(i);
+                                                     editing.retire.push_back({true, 0, {test::fake_object(3)}});
+                                                   }),
+                                                   10s);
+  ASSERT_TRUE(result.finished) << result.why;
+  EXPECT_TRUE(holds(space, "grant/999"));
+  EXPECT_EQ(test::neutral_batches(*NeutralCodec::as_head(space.local().state)).size(), 1U);
+}
+
 // The same calls as any space: the change notice and changed() work on it.
 TEST(HeadsNodeLocal, TheChangeNoticeAndChangedWorkOnIt) {
   test::Cluster cluster;

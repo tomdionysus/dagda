@@ -70,9 +70,10 @@ class DAGDA_EXPORT StoreClaimBarrier final : public ClaimBarrier {
 };
 
 /// A node-local space's claims (D3). Its tree nodes are in its own pack, which the space collects
-/// itself, so it claims no CONTROL object, and nothing goes to a peer. It names no DATA object: a
-/// claim made here under a node-local dot would have nothing to release it, so every DATA object is
-/// answered unheld and such a commit is refused.
+/// itself, so it claims no CONTROL object, and nothing goes to a peer. Its values and its head name
+/// no DATA and no CONTROL object: a claim made here under a node-local dot would have nothing to
+/// release it, so every object is answered as not held, and a commit that names one afresh is
+/// refused, saying which.
 class DAGDA_EXPORT NodeLocalClaimBarrier final : public ClaimBarrier {
  public:
   /// Nothing to tell.
@@ -81,8 +82,9 @@ class DAGDA_EXPORT NodeLocalClaimBarrier final : public ClaimBarrier {
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>& ids, const Dot&) override { return ids; }
   /// Every DATA object is unheld.
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const Dot&) override { return ids; }
-  /// No CONTROL claim is needed: the space's pack holds its nodes.
-  ControlClaimed retain_control_here(const std::vector<ObjectId>&, const Dot&) override { return {true, {}}; }
+  /// No CONTROL claim is made, and every object is absent. The commit refuses those among them that it
+  /// names afresh (Introduced::brought); the tree's own nodes, which the space's pack holds, are not.
+  ControlClaimed retain_control_here(const std::vector<ObjectId>& ids, const Dot&) override { return {true, ids}; }
   /// Nothing goes to a peer.
   void retain_on_peers(const SpaceId&, const Dot&, const CommitClaims&, uint64_t) override {}
 };
