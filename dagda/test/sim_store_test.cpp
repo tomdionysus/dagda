@@ -3335,6 +3335,25 @@ TEST(SimStore, ACopyARepeatedWritePlacesOnANewMemberIsClaimedThere) {
   EXPECT_TRUE(c.until([&] { return c.claimed_on(0, ids) == 1; })) << "the copy the write placed has no claim";
 }
 
+// Test 17 of the collection rule's rethink: the claims sent after a placed copy lands name their space as they do here.
+TEST(SimStore, ACopyAWritePlacesTakesTheNamedClaimsAfterItAndNoShadow) {
+  constexpr auto data = contract::RetentionClass::data;
+  ClaimsOwed c(85, {}, 0, false);
+  const auto ids = c.named_before_node_0_joins(1);
+  auto& claims = c.stores.node(2).claims();
+  const contract::NamedClaim claim{heads::SpaceId{{9}}, contract::ClaimKind::put, dannan::identity::NodeId{{7}}, 3};
+  ASSERT_TRUE(claims.retain_named(data, {{claim, {ids[0]}}}).empty());
+  (void)write_persisted(c.world, c.stores, 2, ClaimsOwed::before_the_join(0));
+  ASSERT_TRUE(c.until([&] { return c.held_on(0, ids) == 1; })) << "the write placed no copy on the new member";
+  ASSERT_TRUE(c.until([&] { return c.claimed_on(0, ids) == 1; })) << "the copy the write placed has no claim";
+  auto& there = c.stores.node(0).claims();
+  EXPECT_TRUE(c.until([&] { return there.named_claims(data, ids[0]) == claims.named_claims(data, ids[0]); }))
+      << "the claim that names its space was not made there";
+  // The register's own claim, which names no space, and the member's one shadow.
+  EXPECT_EQ(there.claims(data, ids[0]).adds.size(), 2u);
+  EXPECT_TRUE(there.claims(data, ids[0]).adds.contains(contract::shadow_origin)) << "no shadow";
+}
+
 // The copies whose claims are still to be made are kept in memory up to a bound. Past it the member is walked.
 TEST(SimStore, CopiesPlacedPastTheBoundOnThoseToClaimAreClaimedByTheWalk) {
   ClaimsOwed c(83, {}, 0, false, 1);
