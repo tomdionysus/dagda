@@ -5,6 +5,21 @@ shipped and the gate counts.
 
 
 
+## 29 December: a CONTROL copy written back by the claim made here, and a raced memory case (`f382aa6f`, `d12b51a0`)
+
+Pin `f84d4f5f`, build-host-2, release build, ended 07:39Z. Not pushed.
+
+- **`d12b51a0`, a product fault found by reading, then seen red.** `retain_control`'s step on its own node read each CONTROL object
+  and put it again to make it young, under no guard: a copy removed in between came back and was claimed. It now makes the copy
+  young where it is and writes nothing; one that is gone is not claimed and is named in `not_local`.
+  `StoreDistributedStore.AClaimHereDoesNotBringBackACopyRemovedAsItIsMade`: red before, green after.
+  `StoreDistributedStore.*:NodeDeclaredSpaces.*:Heads*:StoreRepair.*`: 790 ran each time, 788 passed before and 789 after; the one
+  left is due (`NodeDeclaredSpaces.WhatAMergeBringsStaysWithThePeersHeadThePrimary`, the arrival walk).
+- **`f382aa6f`, a fault of the test.** `StoreMemoryWait.AnOwedCopyWaitingForMemoryDoesNotHoldUpTheDebtsBehindIt` was red once in the
+  whole suite: the writer's own owed lane could bring the lost copy back before the memory was full. Proved by forcing that order,
+  which fails at the same line. The memory is now filled first. `StoreMemoryWait.*`: 9 ran, 9 passed; red with the background
+  read's deadline taken away.
+
 ## 29 December: the whole suite on `825873c6` and the unclaimed put's words
 
 Pin `f84d4f5f`, build-host-2, release build, one process, 05:49Z to 06:37Z. The tree was `825873c6` with three uncommitted files (the
