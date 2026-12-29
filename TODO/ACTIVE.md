@@ -6,10 +6,12 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (29 December, 12:50Z).** Done, proved and in `COMPLETED.md`: the late claimer, the call's end in the messages, the node-local CONTROL refusal, the repair push, the operator check. All on `feature/space-references`, local tip `305dd116`, not pushed. The tests of the unmended copy are red and due (`305dd116`). **Next: the stranded-object and race tests, then the cross-version harness (tests 1, 11, 13).** The list is in `TODO/2026-12-27-collection-rethink.md`, "What local state cannot say".
-  - *Covered already, CONTROL only* (`LedgerCollector.WhatIsWantedWhileTheMembersAreAskedIsKept`): a hold, a claim or a put that arrives between the last answer and the free keeps the object. The object's own lock at the free is in `ledger/collector.cpp:413`.
-  - *To write at the free, red by reading:* a claim that came **and ended** between the answer and the free (the free looks only at what stands now); a member that joined since the round began; answers older than the grace. Not waiting on the freeing round's wire shape.
-  - *To write for DATA:* the same race, and the stranded copies (space not on this disk, claim never delivered; its member away; its space not open there; freed once all answer, a storage-only member included; claims let go but named elsewhere). DATA has no question to the members today.
+**Now (29 December, 12:46Z).** Done, proved and in `COMPLETED.md`: the late claimer, the call's end in the messages, the node-local CONTROL refusal, the repair push, the operator check. All on `feature/space-references`, local tip `34366a0d`, not pushed. The tests of the unmended copy are red and due (`305dd116`). **Next: the stranded-object and race tests, then the cross-version harness (tests 1, 11, 13).** The list is in `TODO/2026-12-27-collection-rethink.md`, "What local state cannot say".
+  - *Written and run (`34366a0d`, counts in `COMPLETED.md`):* red, two at the free (what came and ended meanwhile; answers older than the grace) and three `NodeSpaceCollection` cases for DATA (the member away, the space not open there, a member with no space).
+  - *Found by the run:* a DATA copy never claimed on a node with no owner is not lost today, it is kept for ever. So the three are red on the leak, and their "a named copy stays" halves are true today. Those halves, `ACopyOnlyASpaceElsewhereNamesOutlivesTheGrace` and `StoreUnkept.AMemberThatJoinsDuringTheRoundMustAnswerToo` each need a break before they count; the last can have it now.
+  - *Not valid yet, uncommitted:* `ACopyLetGoHereAndNamedByASpaceElsewhereStays` fails on its own setup (the copy is not released on `b` after two sweeps; cause not known). Find it, then see the case red on its last line. Copy: `build/scratch/perspace/full_with_letgo.cpp`, with group A.
+  - *Still to write for DATA:* the race at the free, once DATA asks the members.
+  - Then the cross-version harness.
 
 Due red until their steps: `NodeDeclaredSpaces.WhatAMergeBringsStaysWithThePeersHeadThePrimary` (the arrival walk) and two `StoreUnkept` cases (the freeing round).
 

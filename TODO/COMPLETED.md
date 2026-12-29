@@ -5,6 +5,16 @@ shipped and the gate counts.
 
 
 
+## 29 December: red tests for what may free an unclaimed object (`34366a0d`)
+
+Pin `f84d4f5f`, build-host-2, release build, 12:45Z. Tests only, not pushed. `LedgerCollector.*:StoreUnkept.*:NodeSpaceCollection.*`:
+62 ran, 48 passed, 14 failed.
+
+- New and red as meant: 2 `LedgerCollector`, 3 `NodeSpaceCollection`. New and green, no break seen yet: 1 `StoreUnkept`, 1
+  `NodeSpaceCollection`. One more, not committed, failed on its setup and counts for nothing.
+- Red before and still due: 6 `NodeSpaceCollection`, 2 `StoreUnkept`.
+- My reading had the DATA copies deleted after the grace. The run shows them kept for ever instead.
+
 ## 29 December: the check of the heads for what no member holds (`caad26d9`)
 
 Pin `f84d4f5f`, build-host-2, release build. Not pushed. `Node::check_heads`, `heads/head_checker.h`, one new message
