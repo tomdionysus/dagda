@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "dagda/context.h"
+#include "dagda/contract/shadow_claim.h"
 #include "dagda/heads/exchange.h"
 #include "dagda/heads/spaces.h"
 #include "dagda/store/placement.h"
@@ -3202,6 +3203,54 @@ TEST(SimStore, AMemberRetiredIsOwedNoClaims) {
   ASSERT_TRUE(c.nodes.node(2).context().nodes().retire(c.nodes.id(0)));
   EXPECT_TRUE(c.until([&] { return c.status("claims_behind") == c.names({1}) && c.status("claims_unknown").empty(); }))
       << "behind: " << c.status("claims_behind") << "; unknown: " << c.status("claims_unknown");
+}
+
+// Test 17 of the collection rule's rethink: the walk makes a claim that names its space there by name, and the
+// member writes its own shadow. The shadow here is no author's claim to pass on.
+TEST(SimStore, AWalkMakesAClaimThatNamesItsSpaceByNameAndSendsNoShadow) {
+  constexpr auto data = contract::RetentionClass::data;
+  ClaimsOwed c(82);
+  ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
+  const auto space = open_registers(c.world, c.stores, 2);
+  const auto ids = c.held_by_all(2);
+  c.both_peers_leave();
+  const contract::NamedClaim claim{space, contract::ClaimKind::put, dannan::identity::NodeId{{7}}, 3};
+  ASSERT_TRUE(c.stores.node(2).claims().retain_named(data, {{claim, {ids[1]}}}).empty());
+  // The commit is what marks both members behind.
+  c.name(space, "k", {ids[0]});
+
+  c.nodes.start(0);
+  ASSERT_TRUE(c.until([&] { return c.status("claims_behind") == c.names({1}); })) << "never walked: " << c.status("claims_behind");
+  EXPECT_EQ(c.claimed_on(0, {ids[0]}), 1u);
+  EXPECT_EQ(c.stores.node(0).claims().named_claims(data, ids[1]), c.stores.node(2).claims().named_claims(data, ids[1]))
+      << "the claim that names its space was not made there";
+  for (const size_t i : {size_t{0}, size_t{2}}) {
+    const auto adds = c.stores.node(i).claims().claims(data, ids[1]).adds;
+    EXPECT_EQ(adds.size(), 1u) << "node " << i;
+    EXPECT_TRUE(adds.contains(contract::shadow_origin)) << "node " << i << ": no shadow";
+  }
+}
+
+// Test 17: a member retired leaves what its claims hold, though the claim's author is that member's own id.
+TEST(SimStore, AMemberRetiredLeavesTheShadowAndTheObjectOfItsNamedClaim) {
+  constexpr auto data = contract::RetentionClass::data;
+  ClaimsOwed c(83);
+  ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
+  const auto space = open_registers(c.world, c.stores, 2);
+  const auto ids = c.held_by_all(2);
+  c.both_peers_leave();
+  auto& claims = c.stores.node(2).claims();
+  ASSERT_TRUE(claims.retain_named(data, {{{space, contract::ClaimKind::commit, c.nodes.id(0), 3}, {ids[1]}}}).empty());
+  const auto before = claims.named_claims(data, ids[1]);
+  c.name(space, "k", {ids[0]});
+  ASSERT_TRUE(c.until([&] { return c.status("claims_behind") == c.names({0, 1}); })) << c.status("claims_behind");
+
+  ASSERT_TRUE(c.nodes.node(2).context().nodes().retire(c.nodes.id(0)));
+  ASSERT_TRUE(c.until([&] { return c.status("claims_behind") == c.names({1}); })) << "the retirement was never seen";
+  EXPECT_EQ(claims.named_claims(data, ids[1]), before);
+  EXPECT_TRUE(claims.claims(data, ids[1]).adds.contains(contract::shadow_origin)) << "no shadow";
+  EXPECT_TRUE(claims.retained(data, ids[1]));
+  EXPECT_TRUE(c.stores.api(2).objects().has(ids[1]));
 }
 
 // A member retired, and the node stopped before its next owed pass took the mark away: no roster names the

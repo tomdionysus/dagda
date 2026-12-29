@@ -69,6 +69,7 @@
 #include <thread>
 #include <vector>
 
+#include "dagda/contract/shadow_claim.h"
 #include "dagda/store/distributed_store.h"
 #include "dagda/store/messages.h"
 #include "dagda/test/fixtures/cluster.h"
@@ -4225,6 +4226,81 @@ TEST(StoreRepair, ACopyPromotedFromTheCacheTakesTheClaimsOfTheMembersPresent) {
   ASSERT_EQ(c.held(), 1u);
   EXPECT_EQ(c.holder.calls_of(message::get_objects) + c.holder.calls_of(message::get_object), 0u) << "not from the cache";
   EXPECT_EQ(c.claimed(), 1u);
+}
+
+// The same two nodes, each object held by a commit's claim and a put's that name their space (test 17 of the
+// collection rule's rethink). A copy takes its holder's claims by name and the node that keeps it writes its own
+// shadow: a shadow sent as a claim would be an author's no release ever sees, and nothing sent leaves the copy
+// with no claim.
+struct ClaimedByName {
+  explicit ClaimedByName(size_t count, uint8_t salt) : holder(cluster.add("holder", options(2))), joiner(cluster.add("joiner", options(2))) {
+    cluster.start_all();
+    EXPECT_TRUE(cluster.converged());
+    live = local_objects(holder, count, 8 * 1024, salt);
+    EXPECT_TRUE(holder.claims().retain_named(contract::RetentionClass::data, claims_on(live)).empty());
+  }
+  std::map<contract::NamedClaim, std::vector<ObjectId>> claims_on(const std::vector<ObjectId>& ids) const {
+    return {{{space, contract::ClaimKind::commit, NodeId{{1}}, 4}, ids}, {{space, contract::ClaimKind::put, NodeId{{2}}, 9}, ids}};
+  }
+  RepairLists pulls() { return {inventory_of(live), list_of(live), lacks_of({{holder.id(), {}}}), {}, holds_of({{holder.id(), live}})}; }
+  RepairLists pushes() { return {inventory_of(live), {}, lacks_of({{joiner.id(), live}}), {}}; }
+  size_t held() {
+    return static_cast<size_t>(std::count_if(live.begin(), live.end(), [&](const ObjectId& id) { return joiner.data().has(id); }));
+  }
+  // The copy there stands by the holder's two claims, and by one shadow of that node's own.
+  void expect_claimed(contract::RetentionClass type, const ObjectId& id) {
+    const auto here = holder.claims().named_claims(type, id);
+    ASSERT_EQ(here.size(), 2u);
+    EXPECT_EQ(joiner.claims().named_claims(type, id), here) << "the copy came without its holder's claims";
+    for (auto* node : {&holder, &joiner}) {
+      const auto adds = node->claims().claims(type, id).adds;
+      EXPECT_EQ(adds.size(), 1u) << node->name();
+      EXPECT_TRUE(adds.contains(contract::shadow_origin)) << node->name() << ": no shadow";
+    }
+  }
+
+  const contract::SpaceId space{{7}};
+  Cluster cluster;
+  ClusterNode& holder;
+  ClusterNode& joiner;
+  std::vector<ObjectId> live;
+};
+
+TEST(StoreRepair, CopiesPulledTakeTheirHoldersNamedClaimsAndNoShadow) {
+  for (const size_t count : {size_t{1}, size_t{5}}) {
+    ClaimedByName c(count, static_cast<uint8_t>(151 + count));
+    for (int step = 0; step < 10 && c.held() < count; ++step) (void)landed_step(c.joiner.store(), c.pulls(), extent);
+    ASSERT_EQ(c.held(), count);
+    c.expect_claimed(contract::RetentionClass::data, c.live.front());
+    c.expect_claimed(contract::RetentionClass::data, c.live.back());
+  }
+}
+
+TEST(StoreRepair, ACopyPushedTakesItsHoldersNamedClaimsAndNoShadow) {
+  ClaimedByName c(1, 161);
+  for (int step = 0; step < 10 && c.held() < 1; ++step) (void)landed_step(c.holder.store(), c.pushes(), 64ULL * 1024 * 1024);
+  ASSERT_EQ(c.held(), 1u);
+  c.expect_claimed(contract::RetentionClass::data, c.live.front());
+}
+
+TEST(StoreRepair, ACopyPromotedFromTheCacheTakesTheMembersNamedClaimsAndNoShadow) {
+  ClaimedByName c(1, 162);
+  c.joiner.cache().reconfigure({c.cluster.dir() / "joiner" / "cache", 8, true});
+  ASSERT_TRUE(c.joiner.cache().put(c.live.front(), *c.holder.data().get(c.live.front())));
+  for (int step = 0; step < 10 && c.held() < 1; ++step) (void)landed_step(c.joiner.store(), c.pulls(), extent);
+  ASSERT_EQ(c.held(), 1u);
+  EXPECT_EQ(c.holder.calls_of(message::get_objects) + c.holder.calls_of(message::get_object), 0u) << "not from the cache";
+  c.expect_claimed(contract::RetentionClass::data, c.live.front());
+}
+
+TEST(StoreRepair, AControlObjectFetchedTakesItsHoldersNamedClaimsAndNoShadow) {
+  ClaimedByName c(1, 163);
+  const auto bytes = pattern(4 * 1024, 164);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(c.holder.control().put(id, bytes));
+  ASSERT_TRUE(c.holder.claims().retain_named(contract::RetentionClass::control, c.claims_on({id})).empty());
+  ASSERT_TRUE(c.joiner.store().ensure_control_local(id, 10s).held);
+  c.expect_claimed(contract::RetentionClass::control, id);
 }
 
 // What a fetch of many leaves is asked for again as its answer lands, on the extent of
