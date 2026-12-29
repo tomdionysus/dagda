@@ -12,6 +12,8 @@ shipped and the gate counts.
 - Due, 4: `WhatANamedClaimHoldsOutlivesAReleasedBuildsGrace` and `TheTimesOfWhatNothingClaimsAreReadByAReleasedBuild`, on 0.7.0 and on 0.8.6. The older line refuses at the open, naming the layout marker v20. So today a state this build has written cannot be freed by an older one, and the way back is shut. What the older one does with a named claim is not shown until draft 3 leaves the marker as it was.
 - Passed: `WhatIsReplacedAfterTheMoveGoesOnEveryMember` from 0.8.6. It needs a break before it counts.
 - A fault of the program, 1: the same case from 0.7.0. That line collects nothing without a host's provider, and the program registers none.
+- Mended (`e5b4bdf4`): built with `DAGDA_CROSSLINE_HOST`, the program registers on each node a host of the register space. Run again at 13:39Z: **6 ran, 2 passed, 4 failed, 0 skipped**; the 4 are the due refusals above, and test 13 passes from 0.7.0 too.
+- The late no-hold cases' replaced assertions committed (`57c59125`) at LDC's yes.
 - By hand, today's program alone: what is replaced goes, what is named stays, and a put under a hold outlives a kill and the grace.
 
 ## 29 December: red tests for what may free an unclaimed object (`34366a0d`)
