@@ -5,6 +5,19 @@ shipped and the gate counts.
 
 
 
+## 29 December: a node-local commit that names a CONTROL object, and the repair push (`26c466d6`, `825873c6`)
+
+Pin `f84d4f5f`, build-host-2, release build. A commit to a node-local space that names a CONTROL object afresh is refused by
+name, as DATA was; repair asks for a claim again, under the object's guard, before it drops a surplus copy here.
+
+- Red before the first: 34 ran, 32 passed; `HeadsNodeLocal.ACommitThatNamesAControlObjectHeldHereIsRefused` and
+  `.ACommitThatNamesAControlObjectNobodyHoldsIsRefused` failed, both due. The second's red is
+  `StoreRepair.AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt`, seen in every run before it.
+- With both: `Heads*`, `StoreRepair.*`, `StoreDistributedStore.*`, `NodeDeclaredSpaces.*`: 789 ran, 786 passed, none skipped. The
+  three failed are due: `WhatAMergeBringsStaysWithThePeersHeadThePrimary` and the two of a put with no hold.
+- Three breaks, the same 789 under each, three caught: the tree's own nodes refused (10 cases), DATA taken (3), the claim not
+  asked again (1).
+
 ## 29 December: the call's end in the messages (`3a42a5b5`, `f449892c`)
 
 Pin `f84d4f5f`, build-host-2, release build. A member refuses a claim, a claimed put, an offer's or a barrier's claim, or a
