@@ -6,7 +6,17 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (29 December, 13:50Z).** Done, proved and in `COMPLETED.md`: the late claimer, the call's end in the messages, the node-local CONTROL refusal, the repair push, the operator check. All on `feature/space-references`, local tip `57c59125`, not pushed. The tests of the unmended copy are red and due (`305dd116`). The stranded-object and race tests and the cross-version cases are written and run. **Next, in order:** (1) the Dannan pin move to `a83ecb30` (LDC, 29 Dec), with the durable store keeping the stamp floors; tell Nightcap the Dagda commit; (2) the freeing round, its shape agreed with LDC's five conditions (below); (3) draft 3's code. Pushing `feature/upgrade-check`: LDC relays the maintainer's "Treat as disclosed", no rewrite; the push was refused here by the session's classifier and waits for the user's own yes. The list is in `TODO/2026-12-27-collection-rethink.md`, "What local state cannot say".
+**Now (29 December, after the audit).** The audit's stop is lifted: the maintainer's "Resume, fixes first" (through the coordinator). Each fix goes to the coordinator for review. Fixes, in order:
+  1. *Done, pushed:* main returned to 0.8.6 (`2885f0c1`, a revert of the version and the caught-up tracker's TSan red and mend; its tree is tag 0.8.6's). candidate/0.8.7 is kept.
+  2. *Done, pushed:* the suite records that left out skips (`43441bc3`).
+  3. *In progress:* the caught-up tracker's lock-inside-gate fault, mended on candidate/0.8.7 only, is still in develop (`caught_up.cpp`, the space watch's notice takes the hold inside its gate). Red first, then the mend, on `fix/caught-up-gate` (build/wt-gatefix) off develop.
+  4. The own-head read: an answer from this node's own head after a failed merge says so through the API; its test first, then 86213c0c's test (`heads_declaration_test.cpp`, `AMergeKeepsWhatEitherSideDeclared`) corrected to match.
+  5. develop green at the cause of `HeadsExchange.APeerThatStallsOnACommitIsNotWaitedForAgain`.
+  6. `305dd116`'s red goes on only with product code that sets `bad_copies_held`.
+  7. The cross-version cases (`cross_line_test.cpp`) into a gate.
+  Then the work below resumes: the Dannan pin move to `a83ecb30`, the freeing round, draft 3's code. The three post-stop local commits (`e5b4bdf4`, `57c59125` on feature/space-references; `28aea5a0` here, now pushed) go on as normal work.
+
+*Before the stop (29 December, 13:50Z):* done, proved and in `COMPLETED.md`: the late claimer, the call's end in the messages, the node-local CONTROL refusal, the repair push, the operator check. All on `feature/space-references`, local tip `57c59125`, not pushed. The list is in `TODO/2026-12-27-collection-rethink.md`, "What local state cannot say".
   - *Written and run (`34366a0d`, counts in `COMPLETED.md`):* red, two at the free (what came and ended meanwhile; answers older than the grace) and three `NodeSpaceCollection` cases for DATA (the member away, the space not open there, a member with no space).
   - *Found by the run:* a DATA copy never claimed on a node with no owner is not lost today, it is kept for ever. So the three are red on the leak, and their "a named copy stays" halves are true today. Those halves, `ACopyOnlyASpaceElsewhereNamesOutlivesTheGrace` and `StoreUnkept.AMemberThatJoinsDuringTheRoundMustAnswerToo` each need a break before they count; the last has its breaks below.
   - *Committed (`03ce1d09`), the red counted, `COMPLETED.md`:* `ACopyLetGoHereAndNamedByASpaceElsewhereStays`, its setup mended, is red on its last line.
@@ -47,7 +57,7 @@ Next, in order: commit the words and the assertion once agreed; the freeing roun
 - The watch sits where every claim arrives: `RetentionStore`'s `retain*` and `retain_named*` (ledger/retention.cpp), under its own lock. A new round from the same asker replaces its last watch, and the ids watched for one asker have a stated bound, refused by name.
 - The two tests that are red today: `StoreUnkept.AClaimThatPassesToAMemberAlreadyAskedKeepsTheObject`, `.AClaimThatPassesAtEveryQuestionKeepsTheObject`. `.WhatNoMemberKeepsIsUnkeptAndWhatOneKeepsIsNot` and `.AMoreThanOneBatchIsAskedInBatches` count the questions, so their counts change with the design (replaced assertions, to be named).
 
-Waiting: on the coordinator, the replaced assertion for the late case and the freeing round's shape; on the maintainer, through the coordinator, what to do about `feature/upgrade-check`'s pushed history (nothing of it is pushed until then); on Dannan, the commit id for the pin, and the arrival time for handlers, which is ruled into its 0.16.0 after its ledger piece.
+Waiting: on the coordinator, the replaced assertion for the late case and the freeing round's shape; on Dannan, the commit id for the pin, and the arrival time for handlers, which is ruled into its 0.16.0 after its ledger piece.
 
 *Who it touches (searched 28 December, the trees as checked out, other branches not):* no code of Lugh, Lir, Macha, Mimir, Ilmarinen, Tir ML, Fintan or Epona opens a node-local space; Lugh plans two (its audit log, its replay caches) and Mimir a log. **Agreed by the coordinator (29 December):** refused by name, as DATA is, the three red tests first. It tells Lugh and Mimir.
 
@@ -66,7 +76,7 @@ Next, in order after that:
 
 **The seal (steps 6 and after):** the order of the work and its reasons are in the untracked note `build/security-notes.md` of the main checkout.
 
-**Nothing of `feature/upgrade-check` is pushed** until the coordinator passes on the maintainer's answer (29 December). *Standing rule (the coordinator, 29 December):* a security finding that is not fixed goes only in an untracked note (`build/security-notes.md`), never in a pushed file or a commit message; the fix's commit names it once the fix ships.
+`feature/upgrade-check` is pushed again (fast-forward, the user's yes in this console, 29 December). *Standing rule (the coordinator, 29 December):* a security finding that is not fixed goes only in an untracked note (`build/security-notes.md`), never in a pushed file or a commit message; the fix's commit names it once the fix ships.
 
 The suite's script on build-host-3: `/srv/dagda-mends/suite6.sh` (once, one core, as `nobody`; it refuses unless the tree is `d68ae862` by checksum and nothing is left to build; `suite6.exit`, `suite6-run.log`). The last one took about 53 minutes on one core.
 
@@ -1200,6 +1210,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+### After the audit: fixes first, main back to 0.8.6, the own-head read says so (the maintainer through the coordinator, 2026-12-29)
+
+"Resume, fixes first." Main gets a new commit undoing what followed 0.8.6, so it matches 0.8.6; no force push; candidate/0.8.7 kept. A read answered from this node's own head after a failed merge carries that fact to the caller through the API, its test first. Reason: 0.8.7 was not released, main is the last stable state, and a caller must not take a local answer for a converged one.
 
 - **29 December, LDC's answers (MINE unless marked):** d, HIS: "Treat as disclosed": no rewrite, no force push; `feature/upgrade-check` may be pushed again; unfixed findings still only in untracked notes. c: pin Dannan `a83ecb30` (not `ef3a4732` until Dannan's run is green); what changes: wire 5, `Ports::boot_time`, `cluster::Reason::settings_unfit`, `ClassWaits::Outcome::gave_up` gone, the call returns `contract::Cancel`, `Answer::arrived()`; and `Agreement::serve()` refuses a store that does not keep the stamp floors: ours must keep `SlotState::stamp_floor` and `forget_floor` and answer `keeps_stamp_floor()` yes. **Checked: today `dagda/agree/durable_store.cpp:187-209` writes both as zero and refuses a record holding either, so the pin move adds them.** a: the late no-hold case takes the same replacement (committed `57c59125`). b: the freeing round's shape agreed, on these terms: its own deadline, a void or timed-out round frees nothing; the round number bound to the asker's incarnation; the watched-id bound reached refuses the round by name; holds for a message of any age, with three late-delivery red tests; one mechanism, a test for each use. Also accepted: a shadow never travels (three wire forms change, old ones refused by name); the operator check's own non-removing question; test 14 to the later rule; `dagda.gc.named_unclaimed`. The DATA leak (a copy never claimed on a node with no owner is kept for ever) goes in the guide and changelog as a known fault before 0.9.0. Open: LDC asks which parts of Dagda's step 5 need sets that move by the list (Dannan moves placement-moved sets to its step 5).
 
