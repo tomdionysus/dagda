@@ -6,11 +6,15 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (29 December, 03:14Z).** The late claimer is written, proved and reported to the coordinator (29 December). It is on `feature/space-references`, local tip `9cb6b585`, not pushed: 224 ran, 220 passed, 4 failed, all due, and 49 of 49 breaks caught. The whole suite has not run on this tip (last on `d68ae862`). Counts, causes and the design as built are in `COMPLETED.md`.
+**Now (29 December, 03:26Z).** The late claimer is written, proved and reported to the coordinator (29 December). It is on `feature/space-references`, local tip `9cb6b585`, not pushed: 224 ran, 220 passed, 4 failed, all due, and 49 of 49 breaks caught. The whole suite has not run on this tip (last on `d68ae862`). Counts, causes and the design as built are in `COMPLETED.md`.
 
 In progress: **the call's end in the messages** ("Work done after its sender gave up", below). Committed locally, `3a42a5b5`: the wire forms (mark `0xfd`, milliseconds left, last in the payload; missing or zero refused by name), the senders, the `StoreMessages` cases, whose pinned bytes changed (replaced assertions, to be named to the coordinator), and the late cases. Seen without the member's check (pin `f84d4f5f`): 82 ran, 74 passed, 8 failed, all due; the offer's failed for the wrong reason (a frame class it refuses), the test is mended and owes its red to the break `offer-end`. The member's check is written, not committed, and compiling on build-host-2 under a claim of 3 cores.
 
 Next, in order: see the late cases green, with the neighbouring suites; thirteen breaks, one for each guard (`build/scratch/callend/endbreaks.py`, run by `endall.sh` there); commit; then the node-local CONTROL refusal, red tests first; then the whole suite on the tip, before any landing. Of the three "after every bound" cases, the claim after the free is written (`StoreLateWork.AClaimThatLandsAfterTheObjectWasFreedIsRefusedByName`) and the delete after a claimed put was there (`ALateDeleteDoesNotRemoveACopyPutAgainUnderAHold`); the repeat after a record's end waits for the record's end itself.
+
+*Written and waiting for that commit (29 December, scripts in `build/scratch/nodelocal/`):*
+- *The node-local refusal.* Four cases in `heads_node_local_test.cpp`, in the tree, not run: a CONTROL object held here and one held by nobody (due red), a DATA object held here and a commit of tree nodes with a retirement batch (due green, the guards). The mend is `mend.py`, applied only once the reds are seen: `NodeLocalClaimBarrier::retain_control_here` answers every object absent, and `Space::claim` refuses those the commit names afresh (`Introduced::brought`), which never lists a tree node or a batch. What the parent already named is carried, so a store that names one already still takes commits. With it, the words in `heads/spaces.h`, `heads/space.h` (`Policy`) and `docs/guide/objects.md`.
+- *The repair's DATA push (test 18, its red already seen).* `pushmend.py`: `finish_push` asks for the claim again after the wait for the device, under `claim_locks().deletion`, as `erase_all` does.
 
 Where it touches (read 29 December):
 - *Forms:* `RetainRequest`, `RemoveRequest`, `BarrierRequest`, `ControlQuestion`, `ObjectPayload` and `ObjectView` in store/messages.h:170-336; `RepeatRequest::time_left` is the pattern.
