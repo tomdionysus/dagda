@@ -276,6 +276,8 @@ collected as usual (condition 3). Whether to offer this at all is question 1.
     and as a node awaiting the act. From that first open, an object a space names that has no claim
     here stays, past the grace, until that space's first complete list has claimed it; garbage of a
     space that has done its list goes meanwhile. Forced: the sweep runs between the open and the list.
+    *Superseded in its last part by "What local state cannot say" (28 December): until every space on
+    the disk has done its list, that garbage waits too, for a space not listed may name the same object.*
 15. Back and forward: 0.9.0, then a released build makes commits on the same state, then 0.9.0 again.
     The space is not caught up at the second open (its standing head is not the one its caught-up
     fact names); what the older build's heads name is held and claimed by the list before any removal.
