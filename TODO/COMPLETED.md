@@ -5,6 +5,21 @@ shipped and the gate counts.
 
 
 
+## 29 December: the call's end in the messages (`3a42a5b5`, `f449892c`)
+
+Pin `f84d4f5f`, build-host-2, release build. A member refuses a claim, a claimed put, an offer's or a barrier's claim, or a
+delete once the end its sender gave has passed, looked at under the object's claim guard (408 `too_late`).
+
+- Red before the check: 82 ran, 8 failed, all due.
+- With it, and the neighbouring suites: 343 ran, 337 passed, 6 failed. Four were due (`WhatAMergeBringsStaysWithThePeersHeadThePrimary`,
+  `ALateDeleteDoesNotRemoveACopyPutAgain`, `ADeleteThatAPutOvertookDoesNotRemoveItsCopy`, `AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt`).
+  Two were a fault of the test (`StoreLateWork.AClaimIsNotMadeOnceItsSenderHasGivenUp`, `.AClaimedPutIsNotStoredOnceItsSenderHasGivenUp`):
+  it freed the slot before the member's own count of the end had run out. Mended in the test; both green in the run below.
+- The late, message, remove, put-claim and delete cases alone, after that: 91 ran, 89 passed; the two red are the put with no hold.
+- Thirteen breaks, one for each guard, 91 cases under each: thirteen caught. `StoreLateWork.AnOfferClaimsNothingOnceItsSenderHasGivenUp`
+  has its true red from `offer-end`.
+- Not run on this tip: the whole suite.
+
 ## 29 December: the late claimer's 47 breaks (`6dfa7c90`)
 
 build-host-2, arm64, release, three cores, pin `f84d4f5f`; 23:39Z to 01:46Z. Each guard taken out by itself, every case of the group's filter run once, only reds that the unbroken tree does not have counted.
