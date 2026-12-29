@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (29 December, 03:40Z).** The late claimer is written, proved and reported to the coordinator (29 December). It is on `feature/space-references`, local tip `9cb6b585`, not pushed: 224 ran, 220 passed, 4 failed, all due, and 49 of 49 breaks caught. The whole suite has not run on this tip (last on `d68ae862`). Counts, causes and the design as built are in `COMPLETED.md`.
+**Now (29 December, 03:42Z).** The late claimer is written, proved and reported to the coordinator (29 December). It is on `feature/space-references`, local tip `9cb6b585`, not pushed: 224 ran, 220 passed, 4 failed, all due, and 49 of 49 breaks caught. The whole suite has not run on this tip (last on `d68ae862`). Counts, causes and the design as built are in `COMPLETED.md`.
 
 In progress: **the call's end in the messages** ("Work done after its sender gave up", below). Committed locally, `3a42a5b5`: the wire forms (mark `0xfd`, milliseconds left, last in the payload; missing or zero refused by name), the senders, the `StoreMessages` cases, whose pinned bytes changed (replaced assertions, to be named to the coordinator), and the late cases. Seen without the member's check (pin `f84d4f5f`): 82 ran, 74 passed, 8 failed, all due; the offer's failed for the wrong reason (a frame class it refuses), the test is mended and owes its red to the break `offer-end`. The member's check is written, not committed; it compiles clean (84 of 84), and its cases with the neighbouring suites are running on build-host-2 on one core.
 
@@ -22,7 +22,14 @@ Where it touches (read 29 December):
 - *Decoded at,* storage_server.cpp: CONTROL question :238, barrier :476, retain :543, remove :588; and the puts.
 - *Tests that build them by hand:* store_messages_test.cpp, store_put_claim_test.cpp :400 and :730, store_durability_barrier_test.cpp :91, store_distributed_store_test.cpp :2292, node_declared_spaces_test.cpp :2652 and :3058, fuzz/store_fuzz.cpp.
 
-Owed from the late claimer: the API text of a put with no claim must say that a durable one may lose a debt over a restart (an object whose older claims are over on a member that was away; the next commit naming it brings the copy). It goes with step 5's words.
+- *The words for a put with no claim* (the API text and the guide, with the lost debt over a restart), and the replaced assertion that cites them: `build/scratch/unclaimed/words.py` and `tests.py`. Both fit the tree; neither is applied. The words go in a commit of their own, after the node-local refusal. The replaced assertion counts only once seen red under a break that lets the commit stand short.
+  **Both cases with no hold need it, not the reordered one alone** (found 29 December; to be told to the coordinator). `ALateDeleteDoesNotRemoveACopyPutAgain` stays red with the member's check in place, for two reasons: it holds the delete before the handler, whose count of the time left starts only when it runs (the known gap, until Dannan's arrival time); and it requires the delete to have run, so a refusal could not turn it green either. A delete refused past its end is `StoreLateWork`'s to show.
+
+*The freeing round, read for but not written (29 December).* `UnkeptSurvey::unkept` (store/unkept.cpp:68) asks each peer once; `unkept_here` (:28) is the member's answer; the collector asks at collector.cpp:466-479, and frees each one inside its epoch. Proposed shape, not yet sent to the coordinator:
+- The question carries a round's number and which of the two it is, under a new message name, so an old frame is refused and not misread. The second goes out only when every first answer is in.
+- At the first question the member starts a watch on the ids asked, before it judges them; the second says "kept" for any that took a claim since, even one released again. No watch (a restart) is an answer by name that voids the round.
+- The watch sits where every claim arrives: `RetentionStore`'s `retain*` and `retain_named*` (ledger/retention.cpp), under its own lock. A new round from the same asker replaces its last watch, and the ids watched for one asker have a stated bound, refused by name.
+- The two tests that are red today: `StoreUnkept.AClaimThatPassesToAMemberAlreadyAskedKeepsTheObject`, `.AClaimThatPassesAtEveryQuestionKeepsTheObject`. `.WhatNoMemberKeepsIsUnkeptAndWhatOneKeepsIsNot` and `.AMoreThanOneBatchIsAskedInBatches` count the questions, so their counts change with the design (replaced assertions, to be named).
 
 Waiting: on the maintainer, through the coordinator, what to do about `feature/upgrade-check`'s pushed history (nothing of it is pushed until then); on Dannan, the commit id for the pin, and the arrival time for handlers, which is ruled into its 0.16.0 after its ledger piece.
 
