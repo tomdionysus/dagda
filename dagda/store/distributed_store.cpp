@@ -6237,9 +6237,13 @@ void DistributedStore::finish_push(RepairPlan& plan, RepairResult& result) {
       !_claims.retained(contract::RetentionClass::data, plan.id)) {
     const uint64_t extent = std::max<uint64_t>(1, _options.extent_size);
     const auto admitted = admit_data(FrameType::speculative, extent, no_caller_deadline);
-    if (admitted && _data.remove(plan.id)) {
-      state.local_drops.fetch_add(1, std::memory_order_relaxed);
-      trace_repair("drop-local " + to_string(plan.id));
+    if (admitted) {
+      // A claim may have come in the wait: asked again here, where it also marks the object for the delete.
+      const auto deletion = _data.claim_locks().deletion(plan.id, [&] { return _claims.retained(contract::RetentionClass::data, plan.id); });
+      if (!deletion.claimed() && _data.remove(plan.id)) {
+        state.local_drops.fetch_add(1, std::memory_order_relaxed);
+        trace_repair("drop-local " + to_string(plan.id));
+      }
     }
   }
   if (!plan.retrying) ++result.push_examined;
