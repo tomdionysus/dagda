@@ -6,11 +6,11 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (29 December, 02:40Z).** The late claimer is written, proved and reported to the coordinator (29 December). It is on `feature/space-references`, local tip `9cb6b585`, not pushed: 224 ran, 220 passed, 4 failed, all due, and 49 of 49 breaks caught. The whole suite has not run on this tip (last on `d68ae862`). Counts, causes and the design as built are in `COMPLETED.md`.
+**Now (29 December, 02:46Z).** The late claimer is written, proved and reported to the coordinator (29 December). It is on `feature/space-references`, local tip `9cb6b585`, not pushed: 224 ran, 220 passed, 4 failed, all due, and 49 of 49 breaks caught. The whole suite has not run on this tip (last on `d68ae862`). Counts, causes and the design as built are in `COMPLETED.md`.
 
-Nothing runs; no claim held. In progress: **the call's end in the messages** ("Work done after its sender gave up", below). Written in the `feature/space-references` tree, not committed and never compiled: the wire forms (mark `0xfd`, milliseconds left, last in the payload; missing or zero refused by name), the senders, and the `StoreMessages` cases, whose pinned bytes changed (replaced assertions, to be named to the coordinator).
+In progress: **the call's end in the messages** ("Work done after its sender gave up", below). Written in the `feature/space-references` tree, not committed: the wire forms (mark `0xfd`, milliseconds left, last in the payload; missing or zero refused by name), the senders, the `StoreMessages` cases, whose pinned bytes changed (replaced assertions, to be named to the coordinator), the hand-built messages, the late cases for a claim, a claimed put, an offer, a barrier and a delete, and a claim on `put_control_object` refused. That much is on build-host-2, compiling under a claim of 3 cores. The member's check is written on the Mac only and has never been compiled; it is not shipped until the late cases have been seen red without it.
 
-Next, in order: the hand-built messages below get their time left; new red tests (a late remove, offer and barrier; the three "after every bound" cases; a claim on `put_control_object` refused by name); compile as its own step and see the late cases red; then the member's two looks (`claim_put` with a `PutClaimed::late`, `remove_here`, `retain_objects`), each guard proved by a break.
+Next, in order: run the late cases and see them red; ship the member's check, compile, see them green; twelve breaks, one for each guard (`build/scratch/callend/endbreaks.py`, run by `endall.sh` there); the three "after every bound" cases (the delete after a claimed put may be covered already, by `ALateDeleteDoesNotRemoveACopyPutAgainUnderAHold`; look first); then the whole suite on the new tip.
 
 Where it touches (read 29 December):
 - *Forms:* `RetainRequest`, `RemoveRequest`, `BarrierRequest`, `ControlQuestion`, `ObjectPayload` and `ObjectView` in store/messages.h:170-336; `RepeatRequest::time_left` is the pattern.
@@ -67,7 +67,7 @@ In hand on `feature/space-references`, pushed:
   - One field, the same everywhere: the mark `0xfd` and the milliseconds left as a u32, last in the payload. `repeat_claims` and `repeat_object` have theirs already.
   - Carried by all that makes or ends a claim: `retain_objects`, `remove_objects`, and the three puts, `have_control_objects` and `object_durability_barrier` when they carry a put's claim. One of these without its end is refused by name when decoded (400), so none can be sent without it unseen. A plain put or question has none: what it leaves late is an unclaimed copy, room only.
   - The sender fixes it from the call's own deadline when it encodes; the wait in its own send queue is covered by the sender's rule (maybe done until its deadline and that queue's bound have passed).
-  - The member looks twice: after the wait for admission, and again under the object's claim lock just before the claim is made or ended. Past the end it answers 408 `too_late` and has done nothing for the objects not yet reached; a batch already part done says so by the same answer, and the sender keeps the whole debt.
+  - The member looks once, under the object's claim guard, just before the claim is made or ended (see Decisions, 29 December). Past the end it answers 408 `too_late` and has done nothing for the objects not yet reached; a batch already part done says so by the same answer, and the sender keeps the whole debt.
   - Tests: the two red ones, their hand-built messages given the end; a late `remove_objects` that must leave a copy put again since (the loss case of 0.8.6); a late offer and a late barrier with a claim; each message without its end refused; the pinned bytes of `StoreMessages` replaced for the changed forms, named to the coordinator as replaced assertions (no mixed roll, so no old form is read).
 - *The freeing rule's hole* (`f3f3df6b`): `StoreUnkept.AClaimThatPassesToAMemberAlreadyAskedKeepsTheObject` (needs the second round) and `.AClaimThatPassesAtEveryQuestionKeepsTheObject` (needs the watches). By reading, the hole is in today's code for CONTROL: `UnkeptSurvey::unkept` (unkept.cpp:68) asks each peer once, one after another.
 - *The two late paths' red tests* (`3bf6825e`): `NodeDeclaredSpaces.TheWalkOfAMemberBehindMakesNoClaimItsHeadsArePast` and `.ACopyRepairPlacesIsNotClaimedWhereTheHeadsArePastItsClaim`. The second counts messages by `brings()`, which must follow the push when bytes and claim travel in one new message.
@@ -1230,6 +1230,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+- **29 December (Dagda): the member looks at a message's end once, under the object's claim guard, not twice.** The guard is taken after admission, so that look covers both waits; one more straight after admission could not be shown to matter by any break. The count starts when the handler starts. No safety rests on it.
 
 - **29 December (Dagda): a member that says a copy's claims are over there keeps its place among the planned copies until the next survey, and is never a keeper.** So it is not sent the copy again, no node past the owners is sent one instead, and no copy here is dropped on its word. Until the next survey only, because its heads may move on. `1bd78049`.
 
