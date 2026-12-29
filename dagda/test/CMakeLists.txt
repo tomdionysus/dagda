@@ -123,6 +123,7 @@ add_executable(dagda_tests
   scale_test.cpp
   bench_heads_test.cpp
   bench_survey_test.cpp
+  cross_line_test.cpp
   store_local_store_test.cpp
   store_placement_vectors_test.cpp
   store_memory_wait_test.cpp
@@ -163,7 +164,7 @@ endif()
 # runs the tool, which is built beside the tests, and checks the version it prints.
 target_compile_definitions(dagda_tests PRIVATE DAGDA_SOURCE_DIR="${PROJECT_SOURCE_DIR}" DAGDA_BINARY_DIR="${PROJECT_BINARY_DIR}"
                                                DAGDA_PROJECT_VERSION="${PROJECT_VERSION}")
-add_dependencies(dagda_tests dagda-migrate dagda-restamp)
+add_dependencies(dagda_tests dagda-migrate dagda-restamp crossline)
 # Dannan's ChildProcess fixture opens a pseudo-terminal through libutil on
 # Linux.
 if(NOT APPLE)
@@ -178,4 +179,14 @@ target_include_directories(harness-dagda PRIVATE ${PROJECT_SOURCE_DIR} ${PROJECT
 target_link_libraries(harness-dagda PRIVATE dagda dagda_test_fixtures dagda_warnings)
 if(NOT APPLE)
   target_link_libraries(harness-dagda PRIVATE util)
+endif()
+
+# The cross-version program (tools/crossline/): this build's half. The same source is built in
+# the shipped 0.7.0 and 0.8.6 trees, and the cases that need those are told where they are.
+add_executable(crossline ${PROJECT_SOURCE_DIR}/tools/crossline/crossline.cpp)
+target_include_directories(crossline PRIVATE ${PROJECT_SOURCE_DIR})
+target_compile_definitions(crossline PRIVATE DAGDA_CROSSLINE_UPGRADES)
+target_link_libraries(crossline PRIVATE dagda dagda_test_fixtures dagda_warnings)
+if(NOT APPLE)
+  target_link_libraries(crossline PRIVATE util)
 endif()
