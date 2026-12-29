@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -28,6 +29,7 @@
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/reachability.h"
 #include "dagda/test/fixtures/store.h"
+#include "dannan/test/fixtures/gate.h"
 
 namespace dagda::store {
 namespace {
@@ -216,6 +218,33 @@ TEST(StoreUnkept, OneThatCountsAMemberNobodyAskedKeepsThemAll) {
   EXPECT_EQ(at.survey->unkept({id}), std::vector<ObjectId>{id}) << "it counts those that were asked";
   counted.insert(stranger);
   EXPECT_TRUE(at.survey->unkept({id}).empty());
+}
+
+// One that joins while the others are asked may keep the object, and was not asked: the round frees
+// nothing, and the next one asks it too.
+TEST(StoreUnkept, AMemberThatJoinsDuringTheRoundMustAnswerToo) {
+  Members at;
+  ASSERT_NO_FATAL_FAILURE(at.start());
+  dannan::test::Gate gate;
+  for (auto* peer : {&at.b, &at.c})
+    peer->interpose([&gate](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+      if (type == message::unkept_objects) gate.enter_and_wait();
+      return std::nullopt;
+    });
+  const auto id = numbered_id(45);
+  UnkeptSurvey survey(at.a.context(), 60000ms);
+  auto round = std::async(std::launch::async, [&] { return survey.unkept({id}); });
+  const dannan::test::GateOpener opener(gate);
+  ASSERT_TRUE(gate.wait_for_entries(1));
+  auto& late = at.cluster.add("d");
+  late.start();
+  ASSERT_TRUE(at.cluster.converged());
+  ASSERT_NO_FATAL_FAILURE(at.publish(late));
+  gate.open();
+  EXPECT_TRUE(round.get().empty()) << "freed without the answer of the one that joined";
+  EXPECT_EQ(late.calls_of(message::unkept_objects), 0u);
+  EXPECT_EQ(survey.unkept({id}), std::vector<ObjectId>{id});
+  EXPECT_EQ(late.calls_of(message::unkept_objects), 1u);
 }
 
 TEST(StoreUnkept, AMoreThanOneBatchIsAskedInBatches) {

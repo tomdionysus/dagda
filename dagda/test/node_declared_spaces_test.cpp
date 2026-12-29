@@ -2207,6 +2207,103 @@ void a_released_builds_head(bool with_an_earlier_fact) {
 TEST(NodeSpaceCollection, WhatAReleasedBuildsHeadNamesStaysUntilItsSpaceHasBeenListed) { a_released_builds_head(false); }
 TEST(NodeSpaceCollection, AFactOfAnEarlierHeadDoesNotCallASpaceListed) { a_released_builds_head(true); }
 
+// A copy here that only a space on another node names, its claim never made here. From this node alone it looks like one
+// that nobody names, so no wait frees it: the members are asked.
+struct Stranded {
+  Bed bed;
+  ClusterNode& a = bed.cluster.add("a", bed.options());
+  ClusterNode& b = bed.cluster.add("b", bed.options());
+  heads::SpaceId theirs{};
+  heads::SpaceId ours{};
+
+  void open() {
+    bed.cluster.start_all();
+    ASSERT_TRUE(bed.cluster.converged());
+    theirs = open_space(a);
+    ASSERT_TRUE(declare(a, theirs));
+    ours = open_space(b, test::founded_spec("test/another"));
+    ASSERT_TRUE(declare(b, ours));
+    ASSERT_EQ(b.dagda_node().spaces()->find(theirs), nullptr);
+  }
+  // Named by the space `b` does not have. The copy comes to `b` after the commit, and no claim with it.
+  store::ObjectId named_there(const std::string& key, uint64_t n) {
+    const auto id = data_object(a, n);
+    EXPECT_TRUE(put(a, theirs, key, {ref_to(id)}));
+    EXPECT_EQ(data_object(b, n), id);
+    EXPECT_FALSE(b.claims().retained(RetentionClass::data, id)) << "claimed, so nothing is tested";
+    return id;
+  }
+};
+
+TEST(NodeSpaceCollection, ACopyOnlyASpaceElsewhereNamesOutlivesTheGrace) {
+  Stranded at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  const auto named = at.named_there("k", 340);
+  collect(at.b, at.bed.wall);
+  EXPECT_TRUE(at.b.data().has(named)) << "deleted while a space on another member names it";
+  at.b.stop();
+  at.a.stop();
+}
+
+// What nobody names waits for the same answer, and goes once the member is back and has listed its space.
+TEST(NodeSpaceCollection, WithTheMemberThatHasTheSpaceAwayNothingUnclaimedGoes) {
+  Stranded at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  const auto named = at.named_there("k", 341);
+  const auto unnamed = data_object(at.b, 342);
+  at.a.stop();
+  collect(at.b, at.bed.wall);
+  EXPECT_TRUE(at.b.data().has(named)) << "deleted while the member whose space names it is away";
+  EXPECT_TRUE(at.b.data().has(unnamed)) << "deleted while a member that may name it is away";
+
+  at.a.start();
+  ASSERT_TRUE(at.bed.cluster.converged());
+  ASSERT_EQ(open_space(at.a), at.theirs);
+  ASSERT_NO_FATAL_FAILURE(sweep(at.a));
+  collect(at.b, at.bed.wall);
+  EXPECT_TRUE(at.b.data().has(named));
+  EXPECT_FALSE(at.b.data().has(unnamed)) << "kept though every member has answered";
+  at.b.stop();
+  at.a.stop();
+}
+
+TEST(NodeSpaceCollection, WithTheSpaceNotOpenOnItsMemberNothingUnclaimedGoes) {
+  Stranded at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  const auto named = at.named_there("k", 343);
+  const auto unnamed = data_object(at.b, 344);
+  at.a.stop();
+  at.a.start();
+  ASSERT_TRUE(at.bed.cluster.converged());
+  ASSERT_EQ(at.a.dagda_node().spaces()->find(at.theirs), nullptr) << "open already, so nothing is tested";
+  collect(at.b, at.bed.wall);
+  EXPECT_TRUE(at.b.data().has(named)) << "deleted while the space that names it is not open on its member";
+  EXPECT_TRUE(at.b.data().has(unnamed)) << "deleted while a space not open may name it";
+
+  ASSERT_EQ(open_space(at.a), at.theirs);
+  ASSERT_NO_FATAL_FAILURE(sweep(at.a));
+  collect(at.b, at.bed.wall);
+  EXPECT_TRUE(at.b.data().has(named));
+  EXPECT_FALSE(at.b.data().has(unnamed)) << "kept though every member has answered";
+  at.b.stop();
+  at.a.stop();
+}
+
+// A member with no space and no owner has claims, holds and puts to answer from: it stops nothing.
+TEST(NodeSpaceCollection, WhatNobodyNamesGoesWithAMemberThatHasNoSpace) {
+  Stranded at;
+  auto& c = at.bed.cluster.add("c", at.bed.options());
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  const auto named = at.named_there("k", 345);
+  const auto unnamed = data_object(at.b, 346);
+  collect(at.b, at.bed.wall);
+  EXPECT_TRUE(at.b.data().has(named)) << "deleted while a space on another member names it";
+  EXPECT_FALSE(at.b.data().has(unnamed)) << "kept though no member names it";
+  c.stop();
+  at.b.stop();
+  at.a.stop();
+}
+
 // A value names no writer, so a peer's author is proven by that peer's own answer: what the peer
 // replaced goes here too, and what it still names stays.
 TEST(NodeDeclaredSpaces, WhatAPeerReplacedGoesHereToo) {

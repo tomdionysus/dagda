@@ -932,6 +932,54 @@ TEST(LedgerCollector, WhatIsWantedWhileTheMembersAreAskedIsKept) {
   }
 }
 
+// So is what was held or claimed and let go again meanwhile: the claim may have passed to a member that had answered. The
+// round is void, and the object is asked about again.
+TEST(LedgerCollector, WhatWasWantedAndLetGoWhileTheMembersWereAskedIsAskedAboutAgain) {
+  const std::vector<std::function<void(SoonerBed&)>> came_and_ended{
+      [](SoonerBed& gc) {
+        Hold hold(*gc.holds);
+        EXPECT_TRUE(hold.add(std::vector<ObjectId>{gc.id}).empty());
+      },
+      [](SoonerBed& gc) {
+        const auto author = NodeId::random();
+        gc.retention->retain(control, gc.id, {author, 1});
+        EXPECT_EQ(gc.retention->release_observed(control, {gc.id}, {{author, 1}}), 1u);
+      },
+  };
+  for (size_t i = 0; i < came_and_ended.size(); ++i) {
+    SCOPED_TRACE(i);
+    SoonerBed gc;
+    gc.unkept = [&](const std::vector<ObjectId>& ids) {
+      if (gc.asked.size() == 1) came_and_ended[i](gc);
+      return ids;
+    };
+    (void)gc.sweep(10ms);
+    EXPECT_EQ(gc.sweep(2s), 0u) << "freed on answers given before the claim came";
+    EXPECT_EQ(gc.asked.size(), 1u);
+    EXPECT_TRUE(gc.control_store->has(gc.id));
+    // Nothing keeps it, so a round of its own lets it go, well inside the grace.
+    for (int pass = 0; pass < 3; ++pass) (void)gc.sweep(2s);
+    EXPECT_EQ(gc.asked.size(), 2u);
+    EXPECT_FALSE(gc.control_store->has(gc.id));
+  }
+}
+
+// An answer older than the grace says nothing of now, by the node's steady clock: the wall stands still here.
+TEST(LedgerCollector, AnswersOlderThanTheGraceFreeNothingAndAreAskedForAgain) {
+  SoonerBed gc;
+  gc.unkept = [&](const std::vector<ObjectId>& ids) {
+    if (gc.asked.size() == 1) gc.bed.time.advance(61min);
+    return ids;
+  };
+  (void)gc.sweep(10ms);
+  EXPECT_EQ(gc.sweep(2s), 0u) << "freed on answers older than the grace";
+  EXPECT_EQ(gc.asked.size(), 1u);
+  EXPECT_TRUE(gc.control_store->has(gc.id));
+  for (int pass = 0; pass < 3; ++pass) (void)gc.sweep(2s);
+  EXPECT_EQ(gc.asked.size(), 2u);
+  EXPECT_FALSE(gc.control_store->has(gc.id));
+}
+
 // A new epoch begun while the members were asked may have staged the object: it is kept.
 TEST(LedgerCollector, AnEpochBegunWhileTheMembersAreAskedKeepsWhatWasAskedAbout) {
   SoonerBed gc;
