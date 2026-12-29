@@ -13,6 +13,8 @@ Both reds of the whole suite that were not due are settled and committed (`f382a
 The collection rule's red tests 5, 6, 8 (second half), 12, 14 and 15 are written and committed on `feature/space-references`: `NodeSpaceCollection`, 6 cases, run once on build-host-2 (pin `f84d4f5f`, 29 December), **6 of 6 red, each on the line the design predicts**.
 - 5 and 8: another space's garbage is held back; 8 also: an arrival's object is not claimed once its tree is whole. 6: a commit's claim names no space. 12: not claimed by the pass, and the new figure `dagda.gc.named_unclaimed` is not published. 14: an object a standing head names, its claim missing, is deleted before its space is opened. 15: stops at its precondition, no facts file.
 - Already true today, so each needs a break once the code stands: 5 and 8's "its own objects stay", 12's "kept". 15's own assertions have not been reached.
+- In progress, uncommitted in `build/wt-spacerefs`: the rest of test 16, `ShadowOrigin`, 3 cases in `dagda/test/shadow_origin_test.cpp`, with the declaration they need, `dagda/contract/shadow_claim.h` (`shadow_origin`, `draw_author`, which today draws once). Not compiled. To run once on a claimed Pi, all 3 expected red, then commit apart from the unclaimed put's change. After them: the rest of 17 (a copy repair makes, a member retired), then the operator's check.
+- To do with the code: `heads/replica.cpp` (two places) and `heads/own_files.cpp` draw authors by `NodeId::random()`; they take the injected entropy and `draw_author`.
 - Not writable yet: 9 and 10 need the found-over act, which this branch has not; 1, 11 and 13 need the harness with the 0.7.0 and 0.8.6 binaries. 7 is written (`NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes`).
 - **A conflict in the note, to tell the coordinator:** test 14's words let the garbage of a space that has done its list go while another space here has not. The later section "What local state cannot say" (28 December) forbids it: the space not listed may name the same object. The case follows the later section.
 
@@ -1227,6 +1229,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- *Decided (Dagda, 29 December): the shadow claims' reserved origin is the 16 bytes `dagda.shadow.v1` and a zero.* Why: a fixed, readable value is found at once in a dump of the ledger, and a random draw meets it no more often than any other id.
 - **29 December (the coordinator): the late claimer and the end time, as written.** The six changes to the accepted judgement and to the delete's record stand. No safety rests on the end time; the freeing round must hold for a message of any age, with the three late-delivery red tests. The put with no claim, and the debt it can lose over a restart, go in the API text and the guide. The repair's DATA push mend is agreed, once seen red. The whole suite runs on the tip before any landing.
 
 - **29 December (the coordinator): a node-local space refuses a CONTROL object a value or the head names, by name, as it does DATA.** Its commits make no claim in the shared ledger, so nothing would keep the object or release it.
