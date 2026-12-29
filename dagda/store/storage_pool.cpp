@@ -1043,6 +1043,22 @@ bool StoragePool::valid(const ObjectId& id) const {
   return false;
 }
 
+std::optional<bool> StoragePool::look_at(const ObjectId& id) const {
+  bool every_one_said = true;
+  for (const auto& backend : ranked(id)) {
+    std::shared_ptr<LocalStore> store;
+    {
+      Lock lock(backend->mutex);
+      if (backend->online) store = backend->store;
+    }
+    const auto found = store ? store->look_at(id) : LocalStore::CopyState::unread;
+    if (found == LocalStore::CopyState::opens) return true;
+    if (found == LocalStore::CopyState::unread || (found == LocalStore::CopyState::broken && !key_checked(backend))) every_one_said = false;
+  }
+  if (!every_one_said) return std::nullopt;
+  return false;
+}
+
 contract::HeldView StoragePool::held_view() const {
   struct Part {
     NodeId token;

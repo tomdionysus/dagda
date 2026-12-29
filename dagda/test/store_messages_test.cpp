@@ -430,6 +430,21 @@ TEST(StoreMessages, RepairsMessagesAreProtocol23s) {
   EXPECT_EQ(hex(ledger::encode_trie_question(root)), "0000" + std::string(64, '0') + "00000000");
 }
 
+// The check's question: the class, 0 DATA and 1 CONTROL, then the ids as repair asks them, at most 16.
+TEST(StoreMessages, TheChecksQuestionSaysItsClass) {
+  const auto ids = std::string("00000001f110686f239efc75e4b3d14dbfd31600eaa4de19089d633bbea49bfec8740ac7");
+  const CheckQuestion data{contract::RetentionClass::data, {id_a}};
+  const CheckQuestion control{contract::RetentionClass::control, {id_a}};
+  EXPECT_EQ(hex(encode_check(data)), "00" + ids);
+  EXPECT_EQ(hex(encode_check(control)), "01" + ids);
+  EXPECT_EQ(decode_check(encode_check(data)), data);
+  EXPECT_EQ(decode_check(encode_check(control)), control);
+  EXPECT_THROW(decode_check(unhex("02" + ids)), dannan::net::DecodeError);
+  EXPECT_THROW(decode_check({}), dannan::net::DecodeError);
+  EXPECT_THROW(decode_check(unhex("0100000000")), dannan::net::DecodeError);
+  EXPECT_THROW(decode_check(encode_check({contract::RetentionClass::data, std::vector<ObjectId>(17, id_a)})), dannan::net::DecodeError);
+}
+
 // Records the wire rules registered on `table`, as Dannan's node registers them.
 struct RecordingRoutes final : dannan::Routes {
   explicit RecordingRoutes(dannan::net::RouteTable& t) : table(t) {}
@@ -496,8 +511,10 @@ TEST(StoreMessages, EachTypeIsItsNamesNumber) {
       {"dagda/repeat_claims", repeat_claims},
       {"dagda/repeat_object", repeat_object},
       {"dagda/repeat_reply", repeat_reply},
+      {"dagda/check_objects", check_objects},
+      {"dagda/check_objects_reply", check_objects_reply},
   };
-  EXPECT_EQ(named.size(), 34u);
+  EXPECT_EQ(named.size(), 36u);
   std::set<dannan::net::MessageType> seen;
   for (const auto& [name, type] : named) {
     EXPECT_EQ(type, dannan::net::message_type(name)) << name;
@@ -527,7 +544,7 @@ TEST(StoreMessages, EachTypeIsItsNamesNumber) {
   }
   // Repair's: a validated presence and a delete take DATA credit on the
   // peer, so never in the control frame; a trie question in any class.
-  for (const auto type : {delete_object, have_valid_objects}) {
+  for (const auto type : {delete_object, have_valid_objects, check_objects}) {
     EXPECT_TRUE(table.allowed(type, Lane::control, FrameType::speculative)) << table.name(type);
     EXPECT_FALSE(table.allowed(type, Lane::control, FrameType::control)) << table.name(type);
     EXPECT_FALSE(table.allowed(type, Lane::data, FrameType::speculative)) << table.name(type);

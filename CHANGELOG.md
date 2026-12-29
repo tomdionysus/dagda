@@ -221,6 +221,11 @@ Changed:
 
 Added:
 
+- **An operator can ask which heads name an object nobody holds** (`Node::check_heads`, `dagda/heads/head_check.h`).
+  Releases 0.5.0 to 0.8.6 could accept such a commit. The check reads every standing head of every open space, and an
+  owner's state, asks every member, and reports each object as held by nobody or not known, with its space, its head and
+  the members waited for. It changes nothing on any node. A new question between nodes, `dagda/check_objects`.
+  `docs/guide/upgrade.md`.
 - **A space of the host's own can feed the collector.** A space whose codec answers `values_say_references` says that
   its values name every object they use, DATA and CONTROL. The claims its commits made on objects no value names any
   more are then released, as a register space's are, and no owner need be registered. A value that cannot say all it

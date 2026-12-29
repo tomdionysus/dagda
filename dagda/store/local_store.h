@@ -342,6 +342,18 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   /// whole record whose ciphertext is the recorded size: what it can tell
   /// with no key (the digest check is the caller's, held_digest).
   bool valid(const ObjectId&) const noexcept;
+  /// What look_at() found of an object's copy here.
+  enum class CopyState : uint8_t {
+    none,    ///< No copy, or a file with no bytes in it.
+    opens,   ///< A copy that opens to its id (a blind store's: a whole record).
+    broken,  ///< Bytes that are not the object.
+    unread,  ///< The device failed, so nothing is known.
+  };
+  /// The object, read as get() reads it but changing nothing: an empty file stays where it is, and no
+  /// presence is recorded. Nothing when there is no copy. Throws as get() does. Waits as get() does.
+  std::optional<Bytes> look(const ObjectId&) const DANNAN_EXCLUDES(_mutex);
+  /// Whether there is a copy that opens, by the same read. Waits as get() does.
+  CopyState look_at(const ObjectId&) const noexcept DANNAN_EXCLUDES(_mutex);
   /// From the held ledger once seeded. Without a ledger, or before its seed,
   /// the identity is incomplete and `held` answers nothing.
   contract::HeldView held_view() const override;
@@ -529,6 +541,7 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   // Releases _mutex across the read.
   bool get_packed_locked(const ObjectId&, const Destination&, dannan::contract::Lock&) const DANNAN_REQUIRES(_mutex);
   std::optional<Bytes> get_packed_locked(const ObjectId&, dannan::contract::Lock&) const DANNAN_REQUIRES(_mutex);
+  bool get_loose_sized(const ObjectId& id, const std::filesystem::path& file, uint64_t file_size, const Destination& into) const;
   bool get_loose(const ObjectId&, const std::filesystem::path&, const Destination&) const DANNAN_EXCLUDES(_mutex);
   // Opens a loose object's file bytes: integrity-checked plaintext.
   Bytes open_loose(const ObjectId&, std::span<const uint8_t> file) const;

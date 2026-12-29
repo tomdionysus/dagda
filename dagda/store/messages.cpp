@@ -55,6 +55,7 @@ void register_types(dannan::Routes& routes) {
   // device.
   add(routes, delete_object, "dagda/delete_object", Lanes::control, Frames::not_control);
   add(routes, have_valid_objects, "dagda/have_valid_objects", Lanes::control, Frames::not_control);
+  add(routes, check_objects, "dagda/check_objects", Lanes::control, Frames::not_control);
   add(routes, trie_diff, "dagda/trie_diff", Lanes::control, Frames::any);
   // A delete journals claims and unlinks files, never reads an object: the
   // control lane, any class but control.
@@ -83,6 +84,7 @@ void register_types(dannan::Routes& routes) {
   add(routes, have_objects_reply, "dagda/have_objects_reply", Lanes::control, Frames::any);
   add(routes, have_control_objects_reply, "dagda/have_control_objects_reply", Lanes::control, Frames::any);
   add(routes, have_valid_objects_reply, "dagda/have_valid_objects_reply", Lanes::control, Frames::any);
+  add(routes, check_objects_reply, "dagda/check_objects_reply", Lanes::control, Frames::any);
   add(routes, trie_diff_reply, "dagda/trie_diff_reply", Lanes::control, Frames::any);
 }
 
@@ -387,6 +389,19 @@ UnkeptAnswer decode_unkept(std::span<const uint8_t> payload, size_t expected) {
   }
   reader.finish();
   return out;
+}
+
+Bytes encode_check(const CheckQuestion& question) {
+  Writer writer;
+  writer.u8(question.object_class == contract::RetentionClass::control ? 1 : 0);
+  writer.u32(static_cast<uint32_t>(question.ids.size()));
+  for (const auto& id : question.ids) writer.fixed(id.bytes);
+  return writer.take();
+}
+
+CheckQuestion decode_check(std::span<const uint8_t> payload) {
+  if (payload.empty() || payload.front() > 1) throw DecodeError("a check names no class of object");
+  return {payload.front() ? contract::RetentionClass::control : contract::RetentionClass::data, decode_ids(payload.subspan(1), max_valid_batch)};
 }
 
 Bytes encode_validity(const std::vector<Validity>& answers) {

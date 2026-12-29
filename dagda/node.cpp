@@ -803,6 +803,15 @@ void Node::open() {
     dannan::contract::Lock figures(_gc_figures_mutex);
     _local_figures.scrub_due_unix_ms = _scrub_due_unix_ms;
   }
+  {
+    dannan::contract::Lock checking(_head_check_mutex);
+    _head_checker = std::make_unique<heads::HeadChecker>(
+        heads::HeadChecker::Services{_context, _spaces.get(), _register_spaces, *_control,
+                                     [this](contract::RetentionClass object_class, std::span<const contract::ObjectId> ids) {
+                                       return _server->look_at(object_class, ids, dannan::sched::FrameType::speculative);
+                                     },
+                                     [this](const std::function<void()>& pause) { return owners_state(pause); }, _options.state});
+  }
   publish_status();
   arm_status();
   if (_options.maintenance.automatic) {
@@ -843,7 +852,13 @@ void Node::stop() {
   if (_availability) _availability->begin_stop();
   if (_control_availability) _control_availability->begin_stop();
   if (_unkept_survey) _unkept_survey->begin_stop();
+  if (_head_checker) _head_checker->begin_stop();
   stop_maintenance();
+  {
+    // A check under way ends first: it reads the spaces and the stores.
+    dannan::contract::Lock checking(_head_check_mutex);
+    _head_checker.reset();
+  }
   {
     dannan::contract::Lock lock(_health->mutex);
     _health->node = nullptr;
@@ -1748,9 +1763,27 @@ void Node::ledger_verify(LocalTurn& turn) {
 }
 
 heads::HeadCheckReport Node::check_heads(const heads::HeadCheckOptions& options, std::stop_token stop) {
-  (void)options;
-  (void)stop;
-  return {};
+  dannan::contract::Lock checking(_head_check_mutex);
+  if (!_head_checker) throw std::logic_error("the node is not running");
+  return _head_checker->run(options, std::move(stop));
+}
+
+std::optional<heads::HeadChecker::Owner> Node::owners_state(const std::function<void()>& pause) {
+  // An owner is asked under this lock alone, and unregistering one waits for it.
+  dannan::contract::Lock maintenance(_maintenance_mutex);
+  auto* provider = registered_provider();
+  if (!provider) return std::nullopt;
+  heads::HeadChecker::Owner out;
+  out.domain = _options.domain.name;
+  try {
+    out.state = provider->inventory(pause);
+    if (!out.state.complete) out.why = "the owner could not read all of its state";
+  } catch (const contract::MaintenanceStopping&) {
+    throw;
+  } catch (const std::exception& error) {
+    out.why = std::string("the owner could not say its state: ") + error.what();
+  }
+  return out;
 }
 
 MaintenanceReport Node::run_maintenance_once() {

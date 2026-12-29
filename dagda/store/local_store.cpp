@@ -597,6 +597,10 @@ bool LocalStore::get_loose(const ObjectId& id, const std::filesystem::path& file
     throw std::runtime_error("cannot size object: " + sized.message());
   }
   if (file_size == 0 && prune_empty_loose(id, file)) return false;
+  return get_loose_sized(id, file, file_size, into);
+}
+
+bool LocalStore::get_loose_sized(const ObjectId& id, const std::filesystem::path& file, uint64_t file_size, const Destination& into) const {
   // The header, then the ciphertext read where the plaintext is wanted and opened there. A
   // device that fails throws as it is; only bytes that are not the object are corrupt.
   const auto head = _files.read_at(file, 0, std::min<uint64_t>(file_size, local_format::loose_header_size));
@@ -1284,6 +1288,40 @@ bool LocalStore::valid(const ObjectId& id) const noexcept {
     return get(id).has_value();
   } catch (...) {
     return false;
+  }
+}
+
+std::optional<Bytes> LocalStore::look(const ObjectId& id) const {
+  if (_role != domain::Role::member) throw std::logic_error("a blind store holds ciphertext only: get_sealed");
+  ObjectLock object_guard(_object_locks.mutex(id));
+  std::filesystem::path file;
+  {
+    Lock lock(_mutex);
+    if (_packed.contains(id)) return get_packed_locked(id, lock);
+    file = path(id);
+  }
+  std::error_code sized;
+  const auto file_size = std::filesystem::file_size(file, sized);
+  if (sized == std::errc::no_such_file_or_directory) return std::nullopt;
+  if (sized) throw std::runtime_error("cannot size object: " + sized.message());
+  if (file_size == 0) return std::nullopt;
+  std::optional<Bytes> plain;
+  get_loose_sized(id, file, file_size, [&](uint64_t size) { return std::span<uint8_t>(plain.emplace(size)); });
+  return plain;
+}
+
+LocalStore::CopyState LocalStore::look_at(const ObjectId& id) const noexcept {
+  try {
+    if (_role != domain::Role::member) {
+      const auto sealed = get_sealed(id);
+      if (!sealed) return CopyState::none;
+      return sealed->ciphertext.size() == sealed->plain_size ? CopyState::opens : CopyState::broken;
+    }
+    return look(id) ? CopyState::opens : CopyState::none;
+  } catch (const ObjectCorrupt&) {
+    return CopyState::broken;
+  } catch (...) {
+    return CopyState::unread;
   }
 }
 

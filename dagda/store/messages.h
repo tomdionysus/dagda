@@ -92,6 +92,10 @@ inline constexpr MessageType unkept_objects_reply = dannan::net::message_type("d
 inline constexpr MessageType repeat_claims = dannan::net::message_type("dagda/repeat_claims");
 inline constexpr MessageType repeat_object = dannan::net::message_type("dagda/repeat_object");
 inline constexpr MessageType repeat_reply = dannan::net::message_type("dagda/repeat_reply");
+// Whether the peer has copies of some objects, of either class, that open: the operator's check
+// (heads/head_check.h). Answered by a read that changes nothing there, where have_valid_objects may tidy.
+inline constexpr MessageType check_objects = dannan::net::message_type("dagda/check_objects");
+inline constexpr MessageType check_objects_reply = dannan::net::message_type("dagda/check_objects_reply");
 
 // Replies.
 inline constexpr MessageType bool_reply = dannan::net::message_type("dagda/bool_reply");
@@ -278,6 +282,21 @@ DAGDA_EXPORT UnkeptAnswer decode_unkept(std::span<const uint8_t> payload, size_t
 enum class Validity : uint8_t { absent = 0, intact = 1, cannot_say = 2 };
 DAGDA_EXPORT Bytes encode_validity(const std::vector<Validity>& answers);
 DAGDA_EXPORT std::vector<Validity> decode_validity(std::span<const uint8_t> payload, size_t expected);
+
+/// check_objects: a byte for the class, 0 DATA, 1 CONTROL, then as encode_ids, at most max_valid_batch.
+/// The reply, check_objects_reply, is encode_validity.
+struct DAGDA_EXPORT CheckQuestion {
+  /// The class of every one of them.
+  contract::RetentionClass object_class = contract::RetentionClass::data;
+  /// The objects asked about.
+  std::vector<ObjectId> ids;
+  /// Equal when both are.
+  bool operator==(const CheckQuestion&) const = default;
+};
+/// The question's bytes.
+DAGDA_EXPORT Bytes encode_check(const CheckQuestion& question);
+/// Throws dannan::net::DecodeError for a class that is neither, no ids, or more than max_valid_batch.
+DAGDA_EXPORT CheckQuestion decode_check(std::span<const uint8_t> payload);
 
 /// put_object_deferred's reply: the ticket. durability_covered's request is
 /// the same bytes.

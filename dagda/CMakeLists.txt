@@ -31,6 +31,7 @@ add_library(dagda SHARED
   heads/messages.cpp
   heads/record.cpp
   heads/register_map.cpp
+  heads/head_checker.cpp
   heads/register_reachability.cpp
   heads/register_spaces.cpp
   heads/replica.cpp

@@ -296,6 +296,10 @@ class DAGDA_EXPORT StoragePool final : public contract::ObjectStore {
   contract::HeldView held_view() const override;
   /// Whether an online backend holds a copy that reads back (LocalStore::valid).
   bool valid(const ObjectId& id) const;
+  /// Whether a backend holds a copy that opens, by a read that changes nothing (LocalStore::look_at): a
+  /// broken copy and an empty file stay. Nothing when none is found and a backend is offline, failed the
+  /// read, or holds bytes that do not open under a key not yet known to be its own. Waits on the disks.
+  std::optional<bool> look_at(const ObjectId& id) const;
   /// From every online backend that holds it.
   bool remove(const ObjectId& id);
   /// Every id the online backends hold, once each. A full scan: next_object()

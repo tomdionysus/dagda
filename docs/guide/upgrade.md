@@ -157,3 +157,37 @@ const auto evidence = context.claims().retain(dagda::contract::RetentionClass::c
 Each object is sent to every node present and claimed there; a node that is away is owed both. Repeating
 the call is safe. To check the result, ask `Context::Claims::retained` on every node: it reads that node
 alone. `Context::Control::copies` says who holds the object, which is not the same as who claims it.
+
+## Heads that name what nobody holds {#upgrade_head_check}
+
+Releases 0.5.0 to 0.8.6 could accept a commit that named a CONTROL object no node held. From 0.9.0 such a commit is
+refused by name, but a head published before the upgrade may still stand. Once every node is up and
+`dagda.store.control_missing` is 0, run the check on one node that has every space open:
+
+```cpp
+const auto report = node.check_heads();
+if (!report.clean()) {
+  for (const auto& one : report.findings) log(one.space, one.id, one.state);
+  for (const auto& one : report.not_checked) log(one.space, one.why);
+}
+```
+
+It reads every standing head of every open space, and the state of an owner that keeps its own, and asks each
+member for each object they name. It may run while the node serves: it is background work, and it changes nothing on
+any node. It stops when its `std::stop_token` does, or when the node stops.
+
+- **`HeadObjectState::nobody`**: every member answered, twice, and none has a copy that opens. The object is lost
+  unless a node outside the membership, or a backup, still has it: put it again from there. Otherwise the value that
+  names it must be written again without it.
+- **`HeadObjectState::unknown`**: a member was away, silent, or could not read its own copies; `waiting` names them.
+  This is not a loss. Run the check again once they answer.
+- **`tree_node`**: the object is part of the head's own tree, so what lies under it could not be read and is not in the
+  report. `heads_cut_short` counts such heads.
+- **`not_checked`**: a space on this node's disk that is not open, or whose heads could not be read, with the reason. A
+  space not open is given by its id: open it and run the check again.
+- **`spaces` and `heads`**: how many were checked. They count the lease space, which every node opens for itself, beside
+  those the host opened.
+- **`finished` false**: the run was stopped, and its report is not whole.
+
+`clean()` is true only when the run ended, every space was checked and every object is held. A read of an object that is
+reported finds nothing, and says so: it is never answered with something else.

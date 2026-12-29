@@ -179,6 +179,19 @@ const Registration validity(
     },
     [] { return std::vector<Bytes>{message::encode_validity({message::Validity::intact, message::Validity::absent, message::Validity::cannot_say})}; });
 
+const Registration check(
+    "store_check",
+    [](std::span<const uint8_t> data) {
+      try {
+        (void)message::decode_check(data);
+      } catch (const DecodeError&) {
+      }
+    },
+    [] {
+      return std::vector<Bytes>{message::encode_check({contract::RetentionClass::data, {sample_id(1)}}),
+                                message::encode_check({contract::RetentionClass::control, {sample_id(1), sample_id(2)}})};
+    });
+
 const Registration offer_answers(
     "store_offer_answers",
     [](std::span<const uint8_t> data) {

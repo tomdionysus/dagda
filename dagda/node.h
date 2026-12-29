@@ -36,6 +36,7 @@
 #include "dagda/domain/wrap_keys.h"
 #include "dagda/export.h"
 #include "dagda/heads/head_check.h"
+#include "dagda/heads/head_checker.h"
 #include "dagda/heads/own_files.h"
 #include "dagda/heads/register_reachability.h"
 #include "dagda/heads/register_spaces.h"
@@ -827,6 +828,8 @@ class DAGDA_EXPORT Node {
   // (Macha's !metadata_dirty). Whether the collector is settled: its sweep complete
   // with nothing deferred, or nothing to run.
   bool gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_token stop = {}, bool metadata_dirty = false) DANNAN_REQUIRES(_maintenance_mutex);
+  // The registered owner's state for the check; nothing with no owner.
+  std::optional<heads::HeadChecker::Owner> owners_state(const std::function<void()>& pause);
   contract::ReachabilityProvider* registered_provider() const;
   // Whether the collector has anything to ask: an owner's provider, or a register space open.
   // With neither, the claims here decide (Collector::claims_pass).
@@ -966,6 +969,10 @@ class DAGDA_EXPORT Node {
   std::unique_ptr<store::AvailabilityService> _control_availability;
   // Asks the members before a CONTROL object goes sooner than the grace. Outlives the collector.
   std::unique_ptr<store::UnkeptSurvey> _unkept_survey;
+  // The operator's check. A run holds the mutex throughout, so the stop, which ends the run first, takes nothing
+  // from under it. Taken with no other lock held; _maintenance_mutex nests inside it.
+  dannan::contract::IoMutex _head_check_mutex;
+  std::unique_ptr<heads::HeadChecker> _head_checker;
   // The maintenance thread's time beside user access, which the collector, repair and the local
   // stages share, and whose turn it is. Before repair, which is paid from it. Like repair, theirs
   // alone who hold _maintenance_mutex.

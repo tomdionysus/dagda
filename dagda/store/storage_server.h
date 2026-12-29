@@ -188,6 +188,11 @@ class DAGDA_EXPORT StorageServer {
   // follows the dial-back. Copies it holds stay, and repair drains them. Thread-safe.
   void set_hosts_extents(bool hosts);
 
+  /// What this node says of its copies of `ids`, one of `object_class` each: what check_objects answers, and what
+  /// the check asks of its own node. A read that changes nothing, admitted as `frame`; once an admission is
+  /// refused, the rest cannot be said. Waits on the devices. Thread-safe.
+  std::vector<message::Validity> look_at(contract::RetentionClass object_class, std::span<const ObjectId> ids, dannan::sched::FrameType frame);
+
  private:
   // put_object and put_object_deferred: sealed in `writable`, the request's own
   // payload, when the request is the handler's to spend; empty, from a copy.

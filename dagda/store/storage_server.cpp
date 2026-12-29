@@ -58,7 +58,7 @@ const std::vector<dannan::net::MessageType>& StorageServer::served() {
       message::retain_objects,     message::have_objects,       message::have_control_objects, message::have_valid_objects,
       message::trie_diff,          message::durability_covered, message::remove_objects,       message::offer_objects,
       message::get_objects,        message::object_claims,      message::unkept_objects,       message::repeat_claims,
-      message::repeat_object,
+      message::repeat_object,      message::check_objects,
   };
   return types;
 }
@@ -180,6 +180,32 @@ std::optional<Handled> StorageServer::scope_refusal(const dannan::membership::No
   const auto decision = _context.identity().verify(principal, prefix);
   if (decision.allowed) return std::nullopt;
   return Handled::failed(403, "scope_refused", decision.why + " (scope generation " + std::to_string(decision.generation) + ")");
+}
+
+std::vector<message::Validity> StorageServer::look_at(contract::RetentionClass object_class, std::span<const ObjectId> ids, FrameType frame) {
+  using message::Validity;
+  std::vector<Validity> out;
+  out.reserve(ids.size());
+  bool refused = false;
+  for (const auto& id : ids) {
+    auto said = Validity::cannot_say;
+    if (refused) {
+      // Said of the rest at once, so that the answer comes inside the asker's deadline.
+    } else if (object_class == contract::RetentionClass::control) {
+      if (const auto slot = admit_control()) {
+        const auto found = _control.look_at(id);
+        said = found == LocalStore::CopyState::opens ? Validity::intact : found == LocalStore::CopyState::unread ? Validity::cannot_say : Validity::absent;
+      } else {
+        refused = true;
+      }
+    } else if (const auto admitted = admit_data(frame, static_cast<uint64_t>(_options.extent_size), true)) {
+      if (const auto found = _data.look_at(id)) said = *found ? Validity::intact : Validity::absent;
+    } else {
+      refused = true;
+    }
+    out.push_back(said);
+  }
+  return out;
 }
 
 Handled StorageServer::answer_trie(const Message& request) {
@@ -339,6 +365,12 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
         answers.push_back(held);
       }
       return reply(message::have_valid_objects_reply, message::encode_validity(answers));
+    }
+    if (type == message::check_objects) {
+      // The operator's check: every id is looked for on the disks, whatever the index says, and nothing
+      // is tidied. What cannot be admitted or read now is "cannot say", never absent.
+      const auto question = message::decode_check(request.payload);
+      return reply(message::check_objects_reply, message::encode_validity(look_at(question.object_class, question.ids, frame)));
     }
     if (type == message::get_object) {
       const auto id = message::decode_id(request.payload);

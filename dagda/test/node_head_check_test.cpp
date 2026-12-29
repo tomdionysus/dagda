@@ -12,12 +12,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -30,6 +32,7 @@
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
 #include "dagda/node.h"
+#include "dagda/store/messages.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dagda/test/fixtures/heads_merge.h"
@@ -37,6 +40,7 @@
 #include "dagda/test/fixtures/reachability.h"
 #include "dagda/test/fixtures/store.h"
 #include "dagda/test/fixtures/tree.h"
+#include "dannan/test/fixtures/gate.h"
 
 namespace dagda {
 namespace {
@@ -102,6 +106,20 @@ heads::HeadIdentity head_of(ClusterNode& node, const heads::SpaceId& space) {
   return node.dagda_node().spaces()->find(space)->replica().usable_head_identities().front();
 }
 
+// The spaces open on the node and the heads standing in them: the case's own, and the lease space every node opens.
+struct Open {
+  size_t spaces = 0;
+  size_t heads = 0;
+};
+Open open_on(ClusterNode& node) {
+  Open out;
+  for (const auto* exchange : node.dagda_node().spaces()->exchanges()) {
+    ++out.spaces;
+    out.heads += node.dagda_node().spaces()->find(exchange->space_id())->usable_heads().size();
+  }
+  return out;
+}
+
 const heads::HeadObjectFinding* finding(const heads::HeadCheckReport& report, const ObjectId& id) {
   const auto found = std::find_if(report.findings.begin(), report.findings.end(), [&](const auto& one) { return one.id == id; });
   return found == report.findings.end() ? nullptr : &*found;
@@ -117,8 +135,8 @@ TEST(NodeHeadCheck, AHeadWhoseObjectsAreAllHeldIsClean) {
   const auto report = a.dagda_node().check_heads();
   EXPECT_TRUE(report.finished);
   EXPECT_TRUE(report.clean());
-  EXPECT_EQ(report.spaces, 1u);
-  EXPECT_EQ(report.heads, 1u);
+  EXPECT_EQ(report.spaces, open_on(a).spaces);
+  EXPECT_EQ(report.heads, open_on(a).heads);
   EXPECT_GE(report.objects, 3u) << "the two objects and the tree's root";
   a.stop();
 }
@@ -146,6 +164,18 @@ void what_nobody_holds_is_reported(bool control) {
   EXPECT_EQ(found->object_class, control ? RetentionClass::control : RetentionClass::data);
   EXPECT_FALSE(found->tree_node);
   EXPECT_TRUE(found->waiting.empty());
+
+  // What the check reports is refused by name when it is read, never served as something else.
+  if (!control) {
+    ReadOptions reading;
+    reading.settle_absence = true;
+    const auto read = a.api().objects().read(lost, reading, call_deadline);
+    EXPECT_EQ(read.object, nullptr);
+    EXPECT_TRUE(read.settled);
+    EXPECT_EQ(read.absent, std::vector<contract::NodeId>{a.id()}) << "the read does not say who has no copy";
+  } else {
+    EXPECT_FALSE(a.api().control().get(lost));
+  }
   a.stop();
 }
 TEST(NodeHeadCheck, AControlObjectNobodyHoldsIsReportedWithItsSpaceAndHead) { what_nobody_holds_is_reported(true); }
@@ -171,7 +201,7 @@ TEST(NodeHeadCheck, EveryStandingHeadIsCheckedAndNotTheFirstAlone) {
   ASSERT_TRUE(a.data().remove(lost));
 
   const auto report = a.dagda_node().check_heads();
-  EXPECT_EQ(report.heads, 2u);
+  EXPECT_EQ(report.heads, open_on(a).heads);
   const auto* found = finding(report, lost);
   ASSERT_TRUE(found) << "the head that names it was not looked at";
   EXPECT_EQ(found->state, HeadObjectState::nobody);
@@ -291,7 +321,7 @@ TEST(NodeHeadCheck, ASpaceNotOpenIsListedAsNotChecked) {
   (void)open_space(a);
   const auto report = a.dagda_node().check_heads();
   EXPECT_TRUE(report.finished);
-  EXPECT_EQ(report.spaces, 1u);
+  EXPECT_EQ(report.spaces, open_on(a).spaces);
   ASSERT_EQ(report.not_checked.size(), 1u) << "a space on this node's disk was passed over in silence";
   EXPECT_FALSE(report.not_checked.front().why.empty());
   EXPECT_FALSE(report.clean());
@@ -341,6 +371,191 @@ TEST(NodeHeadCheck, AStoppedRunIsNotFinishedAndNoTimeAtAllIsRefused) {
   EXPECT_FALSE(stopped.finished);
   EXPECT_FALSE(stopped.clean());
   EXPECT_THROW((void)a.dagda_node().check_heads({.call = 0ms}), std::invalid_argument);
+  a.stop();
+}
+
+// The file of an object that is in no pack, in whichever store under `root` has it.
+std::filesystem::path file_of(const std::filesystem::path& root, const ObjectId& id) {
+  const auto tail = store::to_string(id).substr(8);
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(root))
+    if (entry.is_regular_file() && entry.path().filename().string().find(tail) != std::string::npos) return entry.path();
+  return {};
+}
+
+// An empty file is what a crash leaves of an object: it holds nothing, and the check says so and leaves it, here
+// and on the member it asks.
+void an_empty_file_is_left(bool control) {
+  Cluster cluster;
+  auto options = one_copy();
+  // Each object in a file of its own, in either store.
+  options.control.pack_threshold = 0;
+  options.control.pack_target_size = 0;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto space = open_space(a);
+  const auto lost = object_on(a, 20, control);
+  ASSERT_EQ(object_on(b, 20, control), lost);
+  put(a, space, "k", {ref_to(lost, control)});
+  std::vector<std::filesystem::path> files;
+  for (auto* node : {&a, &b}) files.push_back(file_of(control ? node->state() : node->backend(), lost));
+  for (const auto& file : files) {
+    ASSERT_FALSE(file.empty()) << "not in a file of its own, so nothing is tested";
+    std::filesystem::resize_file(file, 0);
+  }
+  const auto report = a.dagda_node().check_heads();
+  EXPECT_TRUE(report.finished);
+  const auto* found = finding(report, lost);
+  EXPECT_TRUE(found) << "an empty file was counted as a copy";
+  if (found) {
+    EXPECT_EQ(found->state, HeadObjectState::nobody);
+  }
+  EXPECT_TRUE(std::filesystem::exists(files[0])) << "the check removed the file here";
+  EXPECT_TRUE(std::filesystem::exists(files[1])) << "the check removed the member's file";
+  b.stop();
+  a.stop();
+}
+TEST(NodeHeadCheck, AnEmptyDataFileIsNoCopyAndIsLeftHereAndOnAMember) { an_empty_file_is_left(false); }
+TEST(NodeHeadCheck, AnEmptyControlFileIsNoCopyAndIsLeftHereAndOnAMember) { an_empty_file_is_left(true); }
+
+// Does `then` on `node` each time the check asks it, before it answers.
+void when_asked(ClusterNode& node, std::function<void()> then) {
+  node.interpose([then = std::move(then)](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+                                          const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    if (type == store::message::check_objects) then();
+    return std::nullopt;
+  });
+}
+
+// The one copy moves, during the check, to the node that has already said it has none. It is there all the while.
+TEST(NodeHeadCheck, ACopyThatMovesWhileTheMembersAreAskedIsHeld) {
+  Cluster cluster;
+  auto& a = cluster.add("a", one_copy());
+  auto& b = cluster.add("b", one_copy());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto space = open_space(a);
+  const auto moving = object_on(b, 21, false);
+  put(a, space, "k", {ref_to(moving, false)});
+  ASSERT_FALSE(a.data().has(moving)) << "held here too, so nothing is tested";
+  std::atomic_size_t asked{0};
+  when_asked(b, [&] {
+    if (asked.fetch_add(1)) return;
+    object_on(a, 21, false);
+    EXPECT_TRUE(b.data().remove(moving));
+  });
+  const auto report = a.dagda_node().check_heads();
+  b.interpose({});
+  EXPECT_GE(asked.load(), 1u) << "the member was never asked, so nothing moved";
+  EXPECT_TRUE(report.finished);
+  EXPECT_FALSE(finding(report, moving)) << "an object held throughout was said to be lost";
+  b.stop();
+  a.stop();
+}
+
+// The head that names it is replaced while the members are asked: what only that head named may rightly be gone.
+TEST(NodeHeadCheck, WhatOnlyAHeadReplacedDuringTheCheckNamedIsNotReported) {
+  Cluster cluster;
+  auto& a = cluster.add("a", one_copy());
+  auto& b = cluster.add("b", one_copy());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto space = open_space(a);
+  const auto gone = object_on(a, 22, false);
+  const auto kept = object_on(a, 23, false);
+  put(a, space, "k", {ref_to(gone, false)});
+  ASSERT_TRUE(a.data().remove(gone));
+  std::atomic_size_t asked{0};
+  when_asked(b, [&] {
+    if (!asked.fetch_add(1)) put(a, space, "k", {ref_to(kept, false)});
+  });
+  const auto report = a.dagda_node().check_heads();
+  b.interpose({});
+  EXPECT_GE(asked.load(), 1u) << "the member was never asked, so no head was replaced";
+  EXPECT_TRUE(report.clean()) << "reported against a head that no longer stands";
+  EXPECT_EQ(report.spaces, open_on(a).spaces);
+  EXPECT_EQ(report.heads, open_on(a).heads);
+  b.stop();
+  a.stop();
+}
+
+// A space written to at every question is checked all the same when nothing it names is missing; with something
+// missing under heads that never stand still, it is said not to have been checked.
+void a_space_always_written_to(bool missing) {
+  Cluster cluster;
+  auto& a = cluster.add("a", one_copy());
+  auto& b = cluster.add("b", one_copy());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto space = open_space(a);
+  const auto named = object_on(b, 24, false);
+  put(a, space, "k", {ref_to(named, false)});
+  ASSERT_FALSE(a.data().has(named)) << "held here too, so the member is not asked";
+  if (missing) {
+    ASSERT_TRUE(b.data().remove(named));
+  }
+  std::atomic_size_t asked{0};
+  when_asked(b, [&] { put(a, space, "m" + std::to_string(asked.fetch_add(1)), {}); });
+  const auto report = a.dagda_node().check_heads();
+  b.interpose({});
+  EXPECT_GE(asked.load(), 1u) << "the member was never asked, so nothing was written";
+  EXPECT_TRUE(report.finished);
+  EXPECT_FALSE(finding(report, named));
+  EXPECT_EQ(report.spaces, open_on(a).spaces - (missing ? 1u : 0u));
+  ASSERT_EQ(report.not_checked.size(), missing ? 1u : 0u);
+  if (missing) {
+    EXPECT_EQ(report.not_checked.front().space, space_name);
+  }
+  EXPECT_EQ(report.clean(), !missing);
+  b.stop();
+  a.stop();
+}
+TEST(NodeHeadCheck, ASpaceAlwaysWrittenToThatLacksNothingIsChecked) { a_space_always_written_to(false); }
+TEST(NodeHeadCheck, ASpaceAlwaysWrittenToThatLacksSomethingIsNotChecked) { a_space_always_written_to(true); }
+
+// Two objects of two classes are two questions; a member that never answers is waited for once.
+TEST(NodeHeadCheck, AMemberThatDoesNotAnswerIsWaitedForOnce) {
+  dannan::test::Gate held;
+  Cluster cluster;
+  auto& a = cluster.add("a", one_copy());
+  auto& b = cluster.add("b", one_copy());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto space = open_space(a);
+  const auto data = object_on(a, 25, false);
+  const auto control = object_on(a, 26, true);
+  put(a, space, "k", {ref_to(data, false), ref_to(control, true, 1)});
+  ASSERT_TRUE(a.data().remove(data));
+  ASSERT_TRUE(a.control().remove(control));
+  dannan::test::GateOpener opener(held);
+  when_asked(b, [&] { held.enter_and_wait(); });
+  const auto report = a.dagda_node().check_heads({.call = 300ms});
+  EXPECT_TRUE(report.finished);
+  EXPECT_EQ(b.calls_of(store::message::check_objects), 1u);
+  for (const auto& id : {data, control}) {
+    const auto* found = finding(report, id);
+    EXPECT_TRUE(found);
+    if (found) {
+      EXPECT_EQ(found->state, HeadObjectState::unknown) << "silence was read as an answer";
+      EXPECT_EQ(found->waiting, std::vector<contract::NodeId>{b.id()});
+    }
+  }
+  held.open();
+  b.interpose({});
+  b.stop();
+  a.stop();
+}
+
+// Not running, there is nothing to check.
+TEST(NodeHeadCheck, ANodeThatHasStoppedRefusesTheCheck) {
+  Cluster cluster;
+  auto& a = cluster.add("a", one_copy());
+  a.start();
+  auto& node = a.dagda_node();
+  EXPECT_TRUE(node.check_heads().finished);
+  node.stop();
+  EXPECT_THROW((void)node.check_heads(), std::logic_error);
   a.stop();
 }
 
