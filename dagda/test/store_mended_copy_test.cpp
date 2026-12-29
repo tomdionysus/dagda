@@ -110,5 +110,52 @@ TEST(StoreMendedCopy, AControlCopyFetchedAgainBecauseItWasBadSaysSo) {
   EXPECT_TRUE(test::saw(asker.log(), LogLevel::warn, mended(id)));
 }
 
+// The mend that fails: the copy here is bad and no peer sends a good one. The node's ledger still
+// lists the object, so without a word here nothing tells the operator that it cannot be served.
+// However often it is asked for, one line; and the figure ends when a good copy comes.
+class StoreUnmendedCopy : public ::testing::TestWithParam<const char*> {};
+
+TEST_P(StoreUnmendedCopy, ABadControlCopyThatNoPeerCanReplaceIsNamedOnceAndCountedUntilItIsMended) {
+  test::Cluster cluster;
+  test::ClusterNodeOptions loose;
+  loose.control.pack_threshold = 4096;
+  auto& asker = cluster.add("asker", loose);
+  auto& holder = cluster.add("holder");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto bytes = pattern(256 * 1024, 34);
+  const auto id = object_id(bytes);
+  const auto absent = object_id(pattern(256 * 1024, 35));
+  const auto line = [](const ObjectId& object) { return "a local copy failed its check and no peer sent a good one object=" + to_string(object); };
+
+  ControlObjectFetch fetch(asker.context(), asker.control(), asker.claims(), asker.data().claim_locks());
+  const auto ask = [&](const ObjectId& object) {
+    const std::string form = GetParam();
+    if (form == "pull") return fetch.pull(object, {});
+    if (form == "in_turn") return fetch.pull_in_turn(object, std::chrono::seconds(5), {}).held;
+    return fetch.fetch_within(object, std::chrono::seconds(5), dannan::sched::FrameType::speculative, {}).held;
+  };
+
+  // An object that is not here at all is another matter, and is not called a bad copy.
+  EXPECT_FALSE(ask(absent));
+  EXPECT_EQ(asker.log().count(LogLevel::warn, line(absent)), 0u);
+  EXPECT_EQ(asker.control().diagnostics().bad_copies_held, 0u);
+
+  ASSERT_TRUE(asker.control().put(id, bytes));
+  test::corrupt_object(asker.state() / "metadata-objects", id);
+  EXPECT_FALSE(ask(id));
+  EXPECT_FALSE(ask(id));
+  EXPECT_EQ(asker.log().count(LogLevel::warn, line(id)), 1u);
+  EXPECT_EQ(asker.control().diagnostics().bad_copies_held, 1u);
+
+  ASSERT_TRUE(holder.control().put(id, bytes));
+  EXPECT_TRUE(ask(id));
+  EXPECT_EQ(asker.control().get(id), std::optional<Bytes>{bytes});
+  EXPECT_EQ(asker.control().diagnostics().bad_copies_held, 0u);
+}
+
+INSTANTIATE_TEST_SUITE_P(Forms, StoreUnmendedCopy, ::testing::Values("pull", "in_turn", "within"),
+                         [](const ::testing::TestParamInfo<const char*>& form) { return std::string(form.param); });
+
 }  // namespace
 }  // namespace dagda::store

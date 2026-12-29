@@ -176,6 +176,9 @@ struct DAGDA_EXPORT LocalStoreDiagnostics {
   uint64_t seals = 0;
   /// Local copies that failed their check and were replaced by a put or a fetch.
   uint64_t bad_copies_replaced = 0;
+  /// Local copies found to fail their check and not replaced since: each is an object this node
+  /// lists as held and cannot serve. Back to 0 as they are mended or removed.
+  uint64_t bad_copies_held = 0;
 };
 
 /// Objects in one directory tree on one device (requirements S1 to S9, S16 to
