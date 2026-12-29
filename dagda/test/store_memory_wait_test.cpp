@@ -302,10 +302,11 @@ TEST(StoreMemoryWait, AnOwedCopyWaitingForMemoryDoesNotHoldUpTheDebtsBehindIt) {
   writer.restart();
   ASSERT_EQ(writer.store().owed_count(), 2u);
   ASSERT_TRUE(holder.data().has(object_id(lost)));
-  ASSERT_TRUE(writer.data().remove(object_id(lost)));
-
+  // Filled before the copy goes: the writer's own lane would else bring it back first.
   auto held = fill(writer, WorkClass::speculative);
   const auto before = waits(writer, WorkClass::speculative);
+  ASSERT_TRUE(writer.data().remove(object_id(lost)));
+
   member.start();
   ASSERT_TRUE(wait_until([&] { return waits(writer, WorkClass::speculative) > before; }, 30s)) << "the lost copy's read never waited for memory";
   // The member has the second copy by now, so its debt needs no memory: only the pass's turn.
