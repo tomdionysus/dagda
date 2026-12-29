@@ -475,13 +475,19 @@ TEST(StoreRepair, ACopyWhoseClaimsAreOverThereIsAskedOnceASurvey) {
   std::vector<ClusterNode*> others{&cluster.add("second", options(2)), &cluster.add("third", options(2))};
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  const auto bytes = preferred_for(writer, writer.id(), 64 * 1024, 61);
-  const auto id = object_id(bytes);
+  // An object the writer owns with one other. Which of the two is first is the ids' order, not the object's.
+  auto bytes = pattern(64 * 1024, 61);
+  auto id = object_id(bytes);
+  for (int tried = 1; !writer.store().should_own(id) && tried < 256; ++tried) {
+    bytes[0] = static_cast<uint8_t>(tried);
+    id = object_id(bytes);
+  }
+  ASSERT_TRUE(writer.store().should_own(id));
   ASSERT_TRUE(writer.data().put(id, bytes));
   writer.claims().retain(contract::RetentionClass::data, id, {writer.id(), 1});
   const auto ranked = writer.store().ranked(id);
   ASSERT_EQ(ranked.size(), 3u);
-  if (others.front()->id() != ranked[1].id) std::swap(others[0], others[1]);
+  if (others.front()->id() == ranked[2].id) std::swap(others[0], others[1]);
   auto& owner = *others[0];
   auto& past_the_owners = *others[1];
   owner.interpose([](MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
