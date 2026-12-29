@@ -442,7 +442,7 @@ operator act (test 21). Then an older build opens every space at its true head. 
 part may start once its red tests are written.** And "kept by claim" names the named claims, never the
 shadow (test 22); older builds still list it, so hosts are asked whether they copy that list.
 
-**How tests 3 (the head's half), 21 and 22 are written (`0c280c5a`: `NodeSpaceFacts`, 4 cases; `StoreRemove.TheClaimsThatNameTheirSpaceAreListedAsSuch`; not compiled or run yet, `runredfour.sh` on build-host-4 after the shadow run, 14 ran and 14 failed expected). Test 21 steps the clock by 11 days a pass: to be tightened to the grace itself before the pin is called met.**
+**How tests 3 (the head's half), 21 and 22 are written (`0c280c5a`: `NodeSpaceFacts`, 4 cases; `StoreRemove.TheClaimsThatNameTheirSpaceAreListedAsSuch`; not compiled or run yet, `runredfour.sh` on build-host-4 after the shadow run, 14 ran and 14 failed expected). Test 21 has since been held to one grace, the garbage seen kept at half of it (`b71fa277`).**
 
 - The file is `facts.meta` in the space's directory (`heads::space_directory(state, space)`, beside
   `heads.meta`). Its shape is the next section's.
