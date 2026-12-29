@@ -41,6 +41,8 @@ Handled gave_up() { return Handled::failed(503, "stopping", "DATA resource admis
 // A request that waited its whole data_wait and still has no admission: busy, to be
 // asked again later.
 Handled waited_out() { return Handled::failed(503, "storage_busy", "DATA resource admission busy past its wait; try later"); }
+// A request whose sender stopped waiting before its claims were made or ended.
+Handled too_late() { return Handled::failed(408, "too_late", "the sender no longer waits for this"); }
 // A put the pool did not take: full, or no disk is there to take it, which is no full store.
 Handled put_refused(const StoragePool& data) {
   if (!data.online_backends()) return Handled::failed(503, "storage_unavailable", "no DATA disk is online");
@@ -222,6 +224,10 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
   const auto type = request.type;
   const bool control_frame = dannan::sched::work_class(frame) == dannan::sched::WorkClass::control;
   const uint64_t extent = std::max<uint64_t>(1, _options.extent_size);
+  const auto& source = _context.time().source();
+  const auto asked = source.now();
+  // Past the end the request gives: its sender may have done something else about the objects since.
+  const auto ends = [&](std::chrono::milliseconds time_left) { return [&source, end = asked + time_left] { return source.now() >= end; }; };
   try {
     if (type == message::have_object) {
       const auto id = message::decode_id(request.payload);
@@ -250,14 +256,16 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
         // Asked for a put: every id is claimed for it, held or not, and then no delete can begin on one, so
         // the answer holds. The slot is held, so a delete under way is not waited for.
         if (question.claim) {
-          const auto& source = _context.time().source();
-          switch (claim_put(_data.claim_locks(), _claims, contract::RetentionClass::control, ids, *question.claim, source, source.now())) {
+          switch (claim_put(_data.claim_locks(), _claims, contract::RetentionClass::control, ids, *question.claim, source, source.now(), false,
+                            ends(question.time_left))) {
             case PutClaimed::stands:
               break;
             case PutClaimed::closed:
               return Handled::failed(409, "put_closed", "the put's number is closed here");
             case PutClaimed::deleting:
               return Handled::failed(503, "storage_busy", "a delete has one of the objects");
+            case PutClaimed::late:
+              return too_late();
           }
         }
         for (const auto& id : ids) present.push_back(_control.has(id));
@@ -450,6 +458,8 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
     if (type == message::put_object || type == message::put_object_deferred) return handle_put(peer, frame, request, {});
     if (type == message::put_control_object) {
       const auto object = message::decode_object(request.payload);
+      // No sender says one, for a put's CONTROL objects are offered: stored, it would seem to have been claimed.
+      if (object.claim) return Handled::failed(400, "invalid_request", "a CONTROL put is not made under a claim; offer the object");
       if (auto refused = scope_refusal(peer, object.principal)) return std::move(*refused);
       const auto slot = admit_control();
       if (!slot) return busy();
@@ -492,17 +502,21 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
         std::vector<ObjectId> claimed;
         if (barrier.claim) {
           if (auto refused = scope_refusal(peer, std::nullopt)) return std::move(*refused);
-          const auto& source = _context.time().source();
+          bool late = false;
           const auto stands = [&](std::span<const ObjectId> ids) {
-            return claim_put(_data.claim_locks(), _claims, contract::RetentionClass::data, ids, *barrier.claim, source, source.now()) == PutClaimed::stands;
+            const auto made = claim_put(_data.claim_locks(), _claims, contract::RetentionClass::data, ids, *barrier.claim, source, source.now(), false,
+                                        ends(barrier.time_left));
+            late = late || made == PutClaimed::late;
+            return made == PutClaimed::stands;
           };
           try {
             if (stands(barrier.probe)) {
               claimed = barrier.probe;
             } else {
               for (const auto& id : barrier.probe)
-                if (stands(std::span<const ObjectId>(&id, 1))) claimed.push_back(id);
+                if (!late && stands(std::span<const ObjectId>(&id, 1))) claimed.push_back(id);
             }
+            if (late) return too_late();
           } catch (const std::exception& error) {
             return Handled::failed(500, "barrier_failed", std::string("the claims cannot be made durable: ") + error.what());
           }
@@ -551,7 +565,12 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
       // marked is not present.
       const auto slot = admit_control();
       if (!slot) return busy();
-      const auto claim = [&](std::span<const ObjectId> part) {
+      bool given_up = false;
+      const auto claim = [&, late = ends(retain.time_left)](std::span<const ObjectId> part) {
+        if (late()) {
+          given_up = true;
+          return false;
+        }
         for (const auto& id : part)
           if (_data.claim_locks().deleting(id)) return false;
         try {
@@ -563,7 +582,8 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
         _claims.retain_batch(retain.object_class, std::vector<ObjectId>(part.begin(), part.end()), retain.dot);
         return true;
       };
-      if (!_data.claim_locks().in_batches(retain.ids, claim)) return Handled::failed(409, "not_present", "retention object is not durably present");
+      if (!_data.claim_locks().in_batches(retain.ids, claim))
+        return given_up ? too_late() : Handled::failed(409, "not_present", "retention object is not durably present");
       return Handled::processed();
     }
     if (type == message::repeat_claims || type == message::repeat_object) return handle_repeat(peer, frame, request);
@@ -596,10 +616,12 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
         return reply(message::remove_objects_reply, message::encode_removal(answer));
       }
       // The claims' journal and the unlinks: DATA device work.
-      const auto asked = _context.time().source().now();
       const auto admitted = admit_data(frame, extent, true);
       if (!admitted) return refused_after_wait(asked);
-      answer.objects = remove_here({_data, _claims, _ledger, _cache, _currency, _deletes}, std::move(remove.ids), remove.observed, &answer.why);
+      const bool named = !remove.ids.empty();
+      answer.objects =
+          remove_here({_data, _claims, _ledger, _cache, _currency, _deletes}, std::move(remove.ids), remove.observed, &answer.why, ends(remove.time_left));
+      if (named && answer.objects.empty()) return too_late();
       advertise();
       return reply(message::remove_objects_reply, message::encode_removal(answer));
     }
@@ -643,7 +665,7 @@ Handled StorageServer::handle_repeat(const dannan::membership::NodeRecord& peer,
   }
   switch (made.end) {
     case RepeatHere::End::late:
-      return Handled::failed(408, "too_late", "the sender no longer waits for these claims");
+      return too_late();
     case RepeatHere::End::no_room:
       return is_data ? put_refused(_data) : Handled::failed(507, "storage_full", "control storage limit reached");
     case RepeatHere::End::done:
@@ -654,6 +676,8 @@ Handled StorageServer::handle_repeat(const dannan::membership::NodeRecord& peer,
 
 Handled StorageServer::handle_put(const dannan::membership::NodeRecord& peer, FrameType frame, const Message& request, std::span<uint8_t> writable) {
   const auto type = request.type;
+  const auto& source = _context.time().source();
+  const auto asked = source.now();
   try {
     // Stored from the request's own bytes, and sealed in them when the request is
     // this handler's to spend: no second buffer of an extent.
@@ -664,20 +688,21 @@ Handled StorageServer::handle_put(const dannan::membership::NodeRecord& peer, Fr
     // Checked before the device is asked for anything: a refused writer
     // costs no admission.
     if (auto refused = scope_refusal(peer, object.principal)) return std::move(*refused);
-    const auto asked = _context.time().source().now();
     const auto admitted = admit_data(frame, object.data.size(), true);
     if (!admitted) return refused_after_wait(asked);
     // Claimed before the bytes, so no delete takes them between the two.
     if (object.claim) {
-      const auto& source = _context.time().source();
+      const auto late = [&source, end = asked + object.time_left] { return source.now() >= end; };
       switch (claim_put(_data.claim_locks(), _claims, contract::RetentionClass::data, object.id, *object.claim, source, asked + _options.data_wait,
-                        type == message::put_object_deferred)) {
+                        type == message::put_object_deferred, late)) {
         case PutClaimed::stands:
           break;
         case PutClaimed::closed:
           return Handled::failed(409, "put_closed", "the put's number is closed here");
         case PutClaimed::deleting:
           return refused_after_wait(asked);
+        case PutClaimed::late:
+          return too_late();
       }
     }
     _activity.note(frame, object.data.size());

@@ -8,6 +8,7 @@
 #include "dagda/store/put_claim.h"
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -16,10 +17,16 @@
 namespace dagda::store {
 
 PutClaimed claim_put(ClaimLocks& locks, contract::ClaimStore& claims, contract::RetentionClass object_class, std::span<const ObjectId> ids,
-                     const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end, bool deferred) {
+                     const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end, bool deferred,
+                     const std::function<bool()>& late) {
   for (;;) {
     std::optional<ObjectId> deleting;
+    bool given_up = false;
     const bool stands = locks.in_batches(ids, [&](std::span<const ObjectId> part) {
+      if (late && late()) {
+        given_up = true;
+        return false;
+      }
       const auto marked = std::find_if(part.begin(), part.end(), [&](const ObjectId& id) { return locks.deleting(id); });
       if (marked != part.end()) {
         deleting = *marked;
@@ -29,6 +36,7 @@ PutClaimed claim_put(ClaimLocks& locks, contract::ClaimStore& claims, contract::
       return (deferred ? claims.retain_named_deferred(object_class, asked) : claims.retain_named(object_class, asked)).empty();
     });
     if (stands) return PutClaimed::stands;
+    if (given_up) return PutClaimed::late;
     if (!deleting) return PutClaimed::closed;
     // Waited for without the guard, which the next delete's check needs; another may mark it meanwhile.
     // What is claimed already is not written again.
@@ -37,8 +45,9 @@ PutClaimed claim_put(ClaimLocks& locks, contract::ClaimStore& claims, contract::
 }
 
 PutClaimed claim_put(ClaimLocks& locks, contract::ClaimStore& claims, contract::RetentionClass object_class, const ObjectId& id,
-                     const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end, bool deferred) {
-  return claim_put(locks, claims, object_class, std::span<const ObjectId>(&id, 1), claim, time, end, deferred);
+                     const contract::PutClaim& claim, const dannan::contract::TimeSource& time, dannan::contract::TimePoint end, bool deferred,
+                     const std::function<bool()>& late) {
+  return claim_put(locks, claims, object_class, std::span<const ObjectId>(&id, 1), claim, time, end, deferred, late);
 }
 
 }  // namespace dagda::store

@@ -714,6 +714,8 @@ struct LateWork {
     EXPECT_FALSE(taken(ask(type, std::move(late), 300ms)));
     ASSERT_EQ(b.calls_of(type), calls + 1) << "the late request never reached b";
     ASSERT_GT(waits(), waited) << "the late request did not wait for a slot";
+    // b counts the time left from when it took the request up, a little after its sender began to wait.
+    std::this_thread::sleep_for(1s);
     slots.pop_back();
     EXPECT_TRUE(taken(ask(type, std::move(next), 10s)));
     slots.clear();

@@ -8,6 +8,7 @@
 #include "dagda/store/remove.h"
 
 #include <algorithm>
+#include <functional>
 #include <utility>
 
 #include "dagda/ledger/delete_records.h"
@@ -58,7 +59,8 @@ size_t RemoveEvidence::removed() const noexcept {
   return out;
 }
 
-std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector<ObjectId> ids, const contract::RetentionClock& observed, std::string* why) {
+std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector<ObjectId> ids, const contract::RetentionClock& observed, std::string* why,
+                                       const std::function<bool()>& late) {
   std::sort(ids.begin(), ids.end());
   ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
   std::vector<RemovedObject> out;
@@ -73,6 +75,7 @@ std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector
   bool by_claims = false;
   {
     const auto guard = replica.data.claim_locks().lock(ids);
+    if (late && late()) return {};
     // First: once a claim is released, one made before this delete may come again.
     if (replica.deletes.records)
       replica.deletes.records->note(ids, observed, replica.ledger ? replica.ledger->release() : nullptr, replica.deletes.wall->unix_ms());

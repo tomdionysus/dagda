@@ -1582,6 +1582,7 @@ ControlPut Context::Control::put(heads::OperationHold& hold, const ObjectId& id,
         out.put_closed = true;
         out.why = "the hold's put number is closed here: put again under a new hold";
         return out;
+      case store::PutClaimed::late:
       case store::PutClaimed::deleting:
         out.why = "a delete had the object until the deadline";
         return out;

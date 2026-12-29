@@ -54,8 +54,8 @@ struct DAGDA_EXPORT StorageServerOptions {
   std::chrono::milliseconds admission_wait{30000};
   // How long a served read or write of DATA (get_object, get_objects, put_object,
   // remove_objects) waits for credit and a device slot before it is refused 503
-  // storage_busy, to be asked again later. The request carries no deadline of its own
-  // (Dannan's Message names none), so this is the server's: 120 s, Macha's no-progress
+  // storage_busy, to be asked again later. A plain one carries no deadline of its
+  // own (one that makes or ends a claim does, above), so this is the server's: 120 s, Macha's no-progress
   // window, which is 180 s inside the asker's bound on a call that moves no byte
   // (DistributedStoreOptions::call_no_progress, 300 s), so the refusal reaches the asker
   // before it gives the call up. Without it the wait had only the no-progress window,
@@ -116,7 +116,10 @@ struct DAGDA_EXPORT StorageServerAdmission {
 //
 // A claim made again (repeat_claims, repeat_object) is made only while it may still be needed
 // (repeated_claim.h), and answered for each object. One whose sender has given up is refused 408
-// too_late; what was made before that stands.
+// too_late; what was made before that stands. So is every message that makes a claim (retain_objects, a put, an offer
+// or a barrier under a put's claim) or ends one (remove_objects): each says how long its sender still waits, counted
+// from when its handler began, and that end is looked at under the objects' claim guard, just before the claim is made or
+// ended. It keeps such work rare; nothing's safety rests on it, for the wait before the handler began is not counted.
 //
 // The trie questions (requirement L7): a root question pins the node's
 // current held union under its hash, at most four, each dropped two minutes

@@ -2874,6 +2874,7 @@ DistributedStore::ClaimedOn DistributedStore::claimed_on(const NodeRecord& targe
     switch (claim_put(_data.claim_locks(), _claims, contract::RetentionClass::data, id, claim, _time, _time.now() + _options.control_call)) {
       case PutClaimed::closed:
         return ClaimedOn::closed;
+      case PutClaimed::late:
       case PutClaimed::deleting:
         return ClaimedOn::silent;
       case PutClaimed::stands:

@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -159,9 +160,10 @@ inline constexpr dannan::sched::Waits remove_here_waits = dannan::sched::Waits::
 /// one entry per distinct id, in id order. An inventory `currency` says is behind the owner's state
 /// keeps every copy, asked once before deciding and again, with the deletions marked, before any
 /// goes; `why`, when given, says so. While it answers by_claims(), asked at the same two points, no
-/// inventory is read: a copy goes when it was claimed here and every claim is released. Idempotent. Waits as remove_here_waits says; the caller holds
+/// inventory is read: a copy goes when it was claimed here and every claim is released. Idempotent. `late`, when given, is asked once under the
+/// guard before anything is done: true, and nothing is, the answer being empty. It must not wait. Waits as remove_here_waits says; the caller holds
 /// the device's admission. Thread-safe.
 DAGDA_EXPORT std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector<ObjectId> ids, const contract::RetentionClock& observed,
-                                                    std::string* why = nullptr);
+                                                    std::string* why = nullptr, const std::function<bool()>& late = {});
 
 }  // namespace dagda::store
