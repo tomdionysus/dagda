@@ -11,7 +11,11 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
   - *Found by the run:* a DATA copy never claimed on a node with no owner is not lost today, it is kept for ever. So the three are red on the leak, and their "a named copy stays" halves are true today. Those halves, `ACopyOnlyASpaceElsewhereNamesOutlivesTheGrace` and `StoreUnkept.AMemberThatJoinsDuringTheRoundMustAnswerToo` each need a break before they count; the last can have it now.
   - *Not valid yet, uncommitted:* `ACopyLetGoHereAndNamedByASpaceElsewhereStays` fails on its own setup (the copy is not released on `b` after two sweeps; cause not known). Find it, then see the case red on its last line. Copy: `build/scratch/perspace/full_with_letgo.cpp`, with group A.
   - *Still to write for DATA:* the race at the free, once DATA asks the members.
-  - Then the cross-version harness.
+  - Then the cross-version harness (tests 1, 11, 13), found by reading, 29 December, not built:
+    - *One source, three builds.* A small program over `dagda/test/fixtures/cluster.h`, compiled in the 0.7.0, 0.8.6 and current trees, each against its own fixtures and its own Dannan. All three have `Cluster(kept, dead_after)` (a directory kept between processes, the same keys), `ClusterNodeOptions::wall`, `run_maintenance_once`, `founded_spec` and `neutral_mutation`.
+    - *What it does:* one step for each run, over a kept directory and a wall time it is given: write, commit, collect past the grace, or report. It prints the ids held and claimed, one to a line. The cases run it as a child process and judge the lines.
+    - *To mind:* `values_say_references` is in neither released tree, so there only register spaces release; test 1 needs one. Whether today's Dannan opens the node directory an older one wrote is not known: look first. No host has a 0.7.0 or 0.8.6 tree or prefix now; both must be shipped and built.
+    - With no older program given, the cases skip and say so; in a gate run a skip is a run fault.
 
 Due red until their steps: `NodeDeclaredSpaces.WhatAMergeBringsStaysWithThePeersHeadThePrimary` (the arrival walk) and two `StoreUnkept` cases (the freeing round).
 
