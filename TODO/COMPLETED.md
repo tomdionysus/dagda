@@ -5,6 +5,17 @@ shipped and the gate counts.
 
 
 
+## 29 December: the whole suite on `825873c6` and the unclaimed put's words
+
+Pin `f84d4f5f`, build-host-2, release build, one process, 05:49Z to 06:37Z. The tree was `825873c6` with three uncommitted files (the
+unclaimed put's words, and the replaced assertion of its two cases), checked by checksum.
+
+- 2452 listed (10 disabled), 2442 ran, 2415 passed, 27 failed, none skipped. The last whole run, on `d68ae862`, had 48 failed of 2357.
+- 25 are due: `LedgerShadowClaims` 17, `StoreMendedCopy` 3, `StoreUnkept` 2, `NodeSpaceFacts.FactsMissingOr...`,
+  `StoreLocalStore.APutRefusedForRoom...` and `NodeDeclaredSpaces.WhatAMergeBringsStaysWithThePeersHeadThePrimary`.
+- Two are not: `SimStore.ACopyPlacedByANodeStoppedBeforeItsClaim...` and `StoreMemoryWait.AnOwedCopyWaitingForMemory...`, in `ACTIVE.md`.
+- The unclaimed put, before it: `NodeDeclaredSpaces.*:StoreRepeat*`, 95 ran, 94 passed, the one red due; under the break both cases go red.
+
 ## 29 December: a node-local commit that names a CONTROL object, and the repair push (`26c466d6`, `825873c6`)
 
 Pin `f84d4f5f`, build-host-2, release build. A commit to a node-local space that names a CONTROL object afresh is refused by
