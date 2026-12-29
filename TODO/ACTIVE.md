@@ -6,22 +6,15 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (29 December, 01:57Z).** The late claimer is written whole on `feature/space-references` (local tip `04160cdc`, not pushed). All 47 breaks are caught, three of them after their tests were strengthened (`2842705e`). What stays red is the six due. Counts and causes in `COMPLETED.md`.
+**Now (29 December, 02:26Z).** The late claimer is written whole on `feature/space-references` (local, not pushed), with the repair mend (`1bd78049`) and its two tests. All 49 breaks are caught. What stays red is the six due. Counts and causes in `COMPLETED.md`.
 
-Running (claim `lanes`, build-host-2, 3 cores): `repair.sh red`, the re-send case without its mend. Results in `breaks-out/repair-red.out`, `repair-red.exit` at the end.
-
-Next, in order:
-1. Read that red at its own assertion; commit the mend; ship it; `repair.sh green` (`StoreRepair.*`, `NodeDeclaredSpaces.*`, `StoreRepeat*`, then the two breaks). Release the claim.
-2. The full report on the late claimer to the coordinator.
-3. The call's end in the messages, red tests first (below).
+Nothing runs; no claim held. Next, in order:
+1. The full report on the late claimer to the coordinator.
+2. The call's end in the messages, red tests first (below).
 
 Waiting: on the coordinator, the node-local space's CONTROL refusal (no code before its word) and what to do about the public disclosure (nothing is pushed until then); on Dannan, the commit id for the pin.
 
 *Who it touches (searched 28 December, the trees as checked out, other branches not):* no code of Lugh, Lir, Macha, Mimir, Ilmarinen, Tir ML, Fintan or Epona opens a node-local space; Lugh plans two (its audit log, its replay caches) and Mimir a log. Put to the coordinator with the proposed refusal, 23:44Z; no code before the answer.
-
-*Repair sends a copy again at every step to a member that said its claims are over (found by reading, 28 December).* `over` marked the plan `failed`, so the whole object went again next step, for as long as a copy is here. Bytes for nothing, nothing unsafe; no release has it.
-- *Test:* `StoreRepair.ACopyWhoseClaimsAreOverThereIsAskedOnceASurvey` (`892b0575`). Its first red (01:55Z) was its own setup and does not count: with two copies, placement takes the first owners in the ids' order, so the node with the highest id is never first. `04160cdc` asks only that the writer is an owner. **Its true red is running.**
-- *Mend, written in `build/wt-spacerefs`, not committed until that red is read:* `RepairState::let_go`, pairs of member and object with the life of `pushed`; such a member counts toward the planned copies (`RepairPlan::let_go`), so no node past the owners is sent one, but is no keeper, so no copy here is dropped for it. Guide text in docs/guide/background-work.md, in the same tree. Breaks `r-over`, `r-place` in `build/scratch/lateb/breaks.py`.
 
 *Latent, found on the way:* `ObjectTrie::build` can write a leaf at depth 32 that `decode` then refuses. Hashed object ids never reach it. A refusal by name at the write would not change the format; not scheduled.
 
@@ -1289,6 +1282,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build-host-3 and live-a removed 2026-12-07.)
 
 ## Decisions
+
+- **29 December (Dagda): a member that says a copy's claims are over there keeps its place among the planned copies until the next survey, and is never a keeper.** So it is not sent the copy again, no node past the owners is sent one instead, and no copy here is dropped on its word. Until the next survey only, because its heads may move on. `1bd78049`.
 
 - **28 December, going back to v18 keeps the record of deletes.** It is re-sealed with the other ledgers and not a cause to refuse, unlike claims that name their space: v18 never reads it, so nothing is lost by it, and a delete it records is still true when the state comes forward again.
 

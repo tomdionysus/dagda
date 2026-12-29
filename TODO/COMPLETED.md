@@ -21,6 +21,11 @@ build-host-2, arm64, release, three cores, pin `f84d4f5f`; 23:39Z to 01:46Z. Eac
 - `m-deleting`, `m-late`: no case drove `RepeatHere::make` there. New: `StoreRepeatHere.MakesNoClaimOnACopyMarkedForDeletion`, `.MakesNothingOnceItsSenderHasGivenUp`.
 - `p-made`: `NodeDeclaredSpaces.TheClaimsMadeWithAPlacedCopyAreNotSentAgain` could pass before the copy was settled, since `claims_owed().behind` never names a member whose claim is still on its way. It now waits for a claim made here while the copy was on the wire, which must follow alone.
 
+**The repair re-send, and its two breaks (29 December, build-host-2, pin `f84d4f5f`).** Repair sent a copy again at every step to a member that had said its claims are over: bytes for nothing, nothing unsafe, in no release.
+- `StoreRepair.ACopyWhoseClaimsAreOverThereIsAskedOnceASurvey` without the mend (01:59Z): 1 ran, red at its own assertions, 10 sends where 1 is due, 20 where 2, and the pass never ends.
+- With the mend `1bd78049` (02:18Z), `StoreRepair.*`, `NodeDeclaredSpaces.*`, `StoreRepeat*`: 224 ran, 220 passed, 4 failed, all due (`WhatAMergeBringsStaysWithThePeersHeadThePrimary`, `ALateDeleteDoesNotRemoveACopyPutAgain`, `ADeleteThatAPutOvertookDoesNotRemoveItsCopy`, `AClaimMadeWhileASurplusCopyWaitsToBeDroppedKeepsIt`). Break `r-over` caught; **`r-place` not**: the case never plans an object twice in one survey.
+- New: `StoreRepair.AnOwnerThatWantsNoCopyKeepsItsPlaceWhenAnothersFails` (02:25Z): 2 ran, 2 passed; under `r-place`, 2 ran, 1 failed, the new one, at "sent past the object's owners". **All 49 breaks are caught.**
+
 ## 28 December: the fourteen mended, their names run again (`73edb694`)
 
 build-host-2, arm64, release, three cores, pin `f84d4f5f`; compiled clean. Read 23:28Z: **103 listed, 103 ran, 96 passed, 7 failed, 0 skipped** (the 20 names with `NodeDeclaredSpaces.*` and `LedgerDeleteRecords.*`).
