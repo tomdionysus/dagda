@@ -19,6 +19,11 @@ Pin `f84d4f5f`, build-host-2, release build, ended 07:39Z. Not pushed.
   whole suite: the writer's own owed lane could bring the lost copy back before the memory was full. Proved by forcing that order,
   which fails at the same line. The memory is now filled first. `StoreMemoryWait.*`: 9 ran, 9 passed; red with the background
   read's deadline taken away.
+- **`da43c949`, a fault of the test, and a gap.** `SimStore.ACopyPlacedByANodeStoppedBeforeItsClaimIsClaimedAfterTheRestart` raced the
+  claim that follows the copy. It now starts the node again on `claim-debts.bin` as it was when the copy left, so only a mark made
+  before the copy counts. New: `SimStore.AClaimLostAfterItsCopyWasPlacedIsMadeAgain`, since a failed claim settled as made turned
+  no case of the group red. `SimStore.*Claim*:SimStore.*Cop*:SimStore.*Owed*`: 28 ran, 28 passed; no mark before the copy turns
+  only the first red, a failed claim settled as made only the second (08:04Z).
 
 ## 29 December: the whole suite on `825873c6` and the unclaimed put's words
 
