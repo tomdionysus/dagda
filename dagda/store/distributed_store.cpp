@@ -614,6 +614,8 @@ struct DistributedStore::RepairPlan {
   // another holder's copy is on its way. Offered again on the retry's backoff.
   bool deferred = false;
   bool unreadable = false;
+  // Owners that said every claim the copy came with is over there: asked, not keepers.
+  size_t let_go = 0;
   // A copy did not arrive: the object is sent again.
   bool failed = false;
   // A retry, which counts for nothing examined.
@@ -631,6 +633,8 @@ struct DistributedStore::RepairLanded {
   bool pull = false;
   // The copy is on the peer, or stored here.
   bool ok = false;
+  // The peer did not take the copy, since the claims it came with are over there.
+  bool over = false;
   uint64_t bytes = 0;
   // A push's peer and plan.
   NodeId peer{};
@@ -692,6 +696,9 @@ struct DistributedStore::RepairState {
   // Copies pushed, or an offer answered held, since the lacks were surveyed:
   // known held since.
   std::set<std::pair<NodeId, ObjectId>> pushed;
+  // Copies a peer let go since then, every claim they came with being over there: not sent
+  // again over these lists. A claim made since reaches the peer by itself, with the copy if it lacks it.
+  std::set<std::pair<NodeId, ObjectId>> let_go;
   // Objects a peer could not settle now, each asked again after its own
   // delay, doubling from a second to ten minutes; every one is due at once
   // when the reachable set changes (discipline 2). Past retries_max an
@@ -6186,11 +6193,14 @@ void DistributedStore::settle_repair(RepairResult& result) {
       continue;
     }
     auto& plan = *item.plan;
-    trace_repair("push " + to_string(plan.id) + " to " + dannan::identity::to_string(item.peer) + (item.ok ? " delivered" : " failed"));
+    trace_repair("push " + to_string(plan.id) + " to " + dannan::identity::to_string(item.peer) + (item.ok ? " delivered" : item.over ? " over" : " failed"));
     if (item.ok) {
       result.bytes_transferred += item.bytes;
       state.pushed.insert({item.peer, plan.id});
       plan.keepers.insert(item.peer);
+    } else if (item.over) {
+      state.let_go.insert({item.peer, plan.id});
+      ++plan.let_go;
     } else {
       plan.failed = true;
     }
@@ -6209,7 +6219,7 @@ void DistributedStore::finish_push(RepairPlan& plan, RepairResult& result) {
     if (std::find(state.redo.begin(), state.redo.end(), plan.id) == state.redo.end()) state.redo.push_back(plan.id);
     return;
   }
-  if ((plan.undecided || plan.deferred) && plan.keepers.size() < plan.target)
+  if ((plan.undecided || plan.deferred) && plan.keepers.size() + plan.let_go < plan.target)
     state.retry_later(state.push_retries, plan.id, _time.now());
   else
     state.push_retries.erase(plan.id);
@@ -6448,7 +6458,10 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     }
     state.requeue = false;
     // Lists of everything held stand whatever the inventory's generation: what was sent since is still known held.
-    if (lists.lacks != state.push_source || everything != state.push_everything || (!everything && generation != state.push_generation)) state.pushed.clear();
+    if (lists.lacks != state.push_source || everything != state.push_everything || (!everything && generation != state.push_generation)) {
+      state.pushed.clear();
+      state.let_go.clear();
+    }
     state.push_source = lists.lacks;
     state.push_generation = generation;
     state.push_everything = everything;
@@ -6596,8 +6609,13 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       plan.target = std::min(_options.replication, nodes.size());
       std::vector<NodeRecord> lacking;
       for (const auto& peer : nodes) {
-        if (plan.keepers.size() + lacking.size() >= plan.target) break;
+        if (plan.keepers.size() + plan.let_go + lacking.size() >= plan.target) break;
         if (!has_room(peer)) continue;
+        if (state.let_go.contains({peer.id, plan.id})) {
+          // Its place is not another's: past the owners, no node is to have a copy the claims are over for.
+          ++plan.let_go;
+          continue;
+        }
         bool present = false;
         if (peer.id == _self) {
           // Index presence: a corrupt local copy is found and removed by
@@ -6711,20 +6729,22 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
             ReadLock alive(shared->alive);
             auto* store = shared->store;
             if (!store) return;
-            const bool ok = store->note_placed(sent, outcome) == Copied::held;
+            const auto copied = store->note_placed(sent, outcome);
+            const bool ok = copied == Copied::held;
             store->time_repair("push " + to_string(id).substr(0, 8) + " answered " + (ok ? "1" : "0"));
             if (ok) {
               // The copy reaches every ticket that names the peer pending, and the
               // figures, as it lands.
               store->_repair->pushed_copies.fetch_add(1, std::memory_order_relaxed);
               store->note_acknowledged(id, peer);
-            } else {
+            } else if (copied != Copied::over) {
               store->_logger.debug("repair push peer=" + host + " error=" + outcome_text(outcome));
             }
             RepairLanded landed;
             landed.seq = seq;
             landed.id = id;
             landed.ok = ok;
+            landed.over = copied == Copied::over;
             landed.bytes = bytes;
             landed.peer = peer;
             landed.plan = plan;

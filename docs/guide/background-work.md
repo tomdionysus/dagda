@@ -56,8 +56,8 @@ an owner says what is referenced:
 
 A copy brings its claims with it, so it goes from its new node when they are released. The node it is sent to judges
 them first: where every one is over there, the copy is not stored
-(@ref registers_claims_owed). A node's own copy beyond the
-copies the store keeps is dropped only of what the inventory names.
+(@ref registers_claims_owed), and repair does not send it there again, nor to another node in its place, until the next
+survey. A node's own copy beyond the copies the store keeps is dropped only of what the inventory names.
 
 CONTROL objects belong on every node. Of the nodes that hold one that a peer lacks, only the one whose id is nearest the
 object's sends it, so a new node is not sent the same object by all of them. What the peer still lacks five to ten
