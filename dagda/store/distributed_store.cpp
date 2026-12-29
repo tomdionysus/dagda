@@ -1793,7 +1793,9 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
     }
     // A call runs on past the write while it moves, so a slow peer's answer still
     // reaches the ticket.
-    if (!payload) payload = message::encode_object(id, data, writer, _context.buffers()->take(data.size() + message::object_overhead), classes, options.claim);
+    if (!payload)
+      payload = message::encode_object(id, data, writer, _context.buffers()->take(data.size() + message::object_overhead), classes, options.claim,
+                                       _options.object_transfer_call);
     auto handle = _context.routes().call(
         node, type, *payload, options.frame, _options.object_transfer_call, _executor,
         [run, index, weak = std::weak_ptr<Shared>(_shared), peer = node.id, id,
@@ -2204,12 +2206,13 @@ bool DistributedStore::put_on(const NodeRecord& target, const ObjectId& id, std:
   }
   // No lease here across the peer's admission: two nodes replicating to each
   // other would each wait on the other's slot.
-  auto payload =
-      message::encode_object(id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead), said_or_known(id, classes), claim);
+  const auto bound = within ? std::min(_options.object_transfer_call, *within) : _options.object_transfer_call;
+  if (bound.count() <= 0) return false;
+  auto payload = message::encode_object(id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead), said_or_known(id, classes),
+                                        claim, bound);
   const auto claims = owe_placed(target.id, contract::RetentionClass::data, id);
   const auto started = _time.now();
-  const auto outcome = call_and_wait(target, message::put_object, std::move(payload), frame,
-                                     within ? std::min(_options.object_transfer_call, *within) : _options.object_transfer_call, peer_call_watch());
+  const auto outcome = call_and_wait(target, message::put_object, std::move(payload), frame, bound, peer_call_watch());
   note_placed(target.id, contract::RetentionClass::data, id, claims, outcome);
   const bool ok = outcome.reply && outcome.reply->type == dannan::net::message::ok;
   if (put_closed && refused_as(outcome, "put_closed")) *put_closed = true;
@@ -2649,7 +2652,7 @@ void DistributedStore::run_barriers(const std::vector<std::shared_ptr<TicketReco
             if (parts->fetch_sub(1) == 1) place_done();
           };
           for (const auto& [claim, part] : asks) {
-            message::BarrierRequest probe{asked->ticket, {}, claim};
+            message::BarrierRequest probe{asked->ticket, {}, claim, remaining};
             for (const auto& record : part) probe.probe.push_back(record->id);
             _context.routes().call(peer, message::object_durability_barrier, message::encode_barrier(probe), asked->frame, remaining, _executor,
                                    [part = part, node = asked->node, transient, refuse, each, in_round, round, part_done](CallOutcome answer) {
@@ -2880,7 +2883,7 @@ DistributedStore::ClaimedOn DistributedStore::claimed_on(const NodeRecord& targe
   }
   // The barrier's probe with nobody's epoch, which no process can hold: answered from disk, the claim made first.
   // Background work, and a type the control frame refuses.
-  message::BarrierRequest probe{DurabilityTicket{}, {id}, claim};
+  message::BarrierRequest probe{DurabilityTicket{}, {id}, claim, _options.control_call};
   const auto outcome = call_and_wait(target, message::object_durability_barrier, message::encode_barrier(probe), FrameType::speculative, _options.control_call);
   if (silent && !outcome.reply) *silent = true;
   if (!outcome.reply || outcome.reply->type != dannan::net::message::ok) return ClaimedOn::silent;
@@ -4951,7 +4954,8 @@ bool DistributedStore::retain_on(const NodeRecord& target, contract::RetentionCl
       if (silent) *silent = true;
       return false;
     }
-    const auto outcome = call_and_wait(target, message::retain_objects, message::encode_retain({object_class, dot, batch, writer}), FrameType::loader, bound);
+    const auto outcome =
+        call_and_wait(target, message::retain_objects, message::encode_retain({object_class, dot, batch, writer, bound}), FrameType::loader, bound);
     if (silent && !outcome.reply) *silent = true;
     if (!outcome.reply || outcome.reply->type != dannan::net::message::ok) {
       _logger.debug("retention claim peer=" + target.host + " ids=" + std::to_string(batch.size()) + " error=" + outcome_text(outcome));
@@ -5164,7 +5168,7 @@ bool DistributedStore::offer_control_on(const NodeRecord& target, const std::vec
     const std::span<const ObjectId> chunk(ids.data() + offset, end - offset);
     const auto bound = remaining ? std::min(_options.control_call, remaining()) : _options.control_call;
     if (bound.count() <= 0) return false;
-    const auto outcome = call_and_wait(target, message::have_control_objects, message::encode_control_question(chunk, claim), FrameType::control, bound);
+    const auto outcome = call_and_wait(target, message::have_control_objects, message::encode_control_question(chunk, claim, bound), FrameType::control, bound);
     try {
       if (!outcome.reply || outcome.reply->type != message::have_control_objects_reply) throw std::runtime_error(outcome_text(outcome));
       const auto present = message::decode_presence(outcome.reply->payload, chunk.size());
@@ -5342,11 +5346,14 @@ ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input,
       constexpr size_t probe_batch = 4096;
       std::vector<Request> requests;
       std::vector<std::pair<size_t, size_t>> asked;
+      // All go at once. With nothing left call_all sends none of them.
+      const auto bound = std::max(std::chrono::milliseconds(1), std::min(_options.control_call, remaining()));
       for (size_t p = 0; p < peers.size(); ++p)
         for (size_t offset = 0; offset < ids.size(); offset += probe_batch) {
           const auto end = std::min(ids.size(), offset + probe_batch);
           requests.push_back({peers[p], message::have_control_objects,
-                              message::encode_control_question(std::span<const ObjectId>(ids.data() + offset, end - offset), claim), FrameType::control});
+                              message::encode_control_question(std::span<const ObjectId>(ids.data() + offset, end - offset), claim, bound),
+                              FrameType::control});
           asked.emplace_back(p, offset);
         }
       const auto outcomes =
@@ -5687,7 +5694,7 @@ RemoveEvidence DistributedStore::remove(const std::vector<ObjectId>& input, cons
     for (size_t begin = 0; begin < ids.size(); begin += message::max_remove_batch) {
       const auto end = std::min(ids.size(), begin + message::max_remove_batch);
       std::vector<ObjectId> part(ids.begin() + static_cast<std::ptrdiff_t>(begin), ids.begin() + static_cast<std::ptrdiff_t>(end));
-      requests.push_back({peers[p], message::remove_objects, message::encode_remove({observed, std::move(part), writer}), FrameType::loader});
+      requests.push_back({peers[p], message::remove_objects, message::encode_remove({observed, std::move(part), writer, call_deadline}), FrameType::loader});
       parts.push_back({p, begin, end});
     }
   const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), 16, call_deadline, {}, &_calls);

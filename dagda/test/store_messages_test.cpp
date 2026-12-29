@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -223,8 +224,12 @@ TEST(StoreMessages, ABarrierProbeAndItsAnswer) {
                dannan::net::DecodeError);
 }
 
-// A probe for objects put under a claim says it after the ids, as a put does; without one the bytes are
-// what they were.
+// What ends every message that makes or ends a claim: its mark, and the milliseconds its sender still waits.
+constexpr std::chrono::milliseconds waits{5000};
+const std::string waits_said = "fd00001388";
+
+// A probe for objects put under a claim says it after the ids, as a put does, with how long the asker
+// waits; without one the bytes are what they were.
 TEST(StoreMessages, ABarrierProbeCarriesTheClaimItsObjectsWerePutUnder) {
   contract::PutClaim claim;
   claim.space.bytes.fill(0x51);
@@ -233,7 +238,9 @@ TEST(StoreMessages, ABarrierProbeCarriesTheClaimItsObjectsWerePutUnder) {
   BarrierRequest request{ticket_of(0, 3, 7, 2), {id_a, id_b}};
   const auto without = hex(encode_barrier(request));
   request.claim = claim;
-  const auto with = without + "fe" + hex(claim.space.bytes) + hex(claim.author.bytes) + "0000000000000007";
+  request.time_left = waits;
+  const auto unnumbered = without + "fe" + hex(claim.space.bytes) + hex(claim.author.bytes);
+  const auto with = unnumbered + "0000000000000007" + waits_said;
   EXPECT_EQ(hex(encode_barrier(request)), with);
   EXPECT_FALSE(decode_barrier(unhex(without)).claim);
   std::optional<BarrierRequest> back;
@@ -241,32 +248,35 @@ TEST(StoreMessages, ABarrierProbeCarriesTheClaimItsObjectsWerePutUnder) {
   EXPECT_EQ(back->ticket, request.ticket);
   EXPECT_EQ(back->probe, request.probe);
   EXPECT_EQ(back->claim, std::optional(claim));
+  EXPECT_EQ(back->time_left, waits);
 
   EXPECT_THROW(decode_barrier(unhex(with + "00")), dannan::net::DecodeError);
   EXPECT_THROW(decode_barrier(unhex(with.substr(0, with.size() - 2))), dannan::net::DecodeError);
   EXPECT_THROW(decode_barrier(unhex(without + "01")), dannan::net::DecodeError);
   // A number of zero, on either side.
-  EXPECT_THROW(decode_barrier(unhex(with.substr(0, with.size() - 1) + "0")), dannan::net::DecodeError);
+  EXPECT_THROW(decode_barrier(unhex(unnumbered + "0000000000000000" + waits_said)), dannan::net::DecodeError);
   request.claim->number = 0;
   EXPECT_THROW(encode_barrier(request), std::invalid_argument);
   // A first ask names no object, so it has no claim to make.
-  EXPECT_THROW(encode_barrier({request.ticket, {}, claim}), std::invalid_argument);
+  EXPECT_THROW(encode_barrier({request.ticket, {}, claim, waits}), std::invalid_argument);
   EXPECT_THROW(decode_barrier(unhex(hex(encode_ticket(request.ticket)) + "00000000" + with.substr(without.size()))), dannan::net::DecodeError);
 }
 
-// retain_objects: class, origin, sequence, count, ids.
+// retain_objects: class, origin, sequence, count, ids, the end.
 TEST(StoreMessages, AClaimIsClassDotThenIds) {
   RetainRequest request;
   request.object_class = contract::RetentionClass::control;
   request.dot.origin.bytes.fill(0xaa);
   request.dot.sequence = 42;
   request.ids = {id_a, id_b};
-  const auto expected = "02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000000000000002a00000002" + to_string(id_a) + to_string(id_b);
+  request.time_left = waits;
+  const auto expected = "02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000000000000002a00000002" + to_string(id_a) + to_string(id_b) + waits_said;
   EXPECT_EQ(hex(encode_retain(request)), expected);
   const auto back = decode_retain(unhex(expected));
   EXPECT_EQ(back.object_class, contract::RetentionClass::control);
   EXPECT_EQ(back.dot, request.dot);
   EXPECT_EQ(back.ids, request.ids);
+  EXPECT_EQ(back.time_left, waits);
   auto bad_class = unhex(expected);
   bad_class[0] = 3;
   EXPECT_THROW(decode_retain(bad_class), dannan::net::DecodeError);
@@ -377,6 +387,7 @@ TEST(StoreMessages, ARepeatThatDoesNotSayAllItMustIsRefused) {
   old.object_class = contract::RetentionClass::data;
   old.dot = claim.dot;
   old.ids = {id_a};
+  old.time_left = waits;
   EXPECT_THROW(decode_repeat(encode_retain(old)), dannan::net::DecodeError);
 }
 
@@ -570,9 +581,10 @@ TEST(StoreMessages, APutOrAClaimCarriesItsPrincipalAfterMachasFields) {
   contract::RetentionDot dot;
   dot.origin.bytes.fill(0x11);
   dot.sequence = 5;
-  const auto claim = encode_retain({contract::RetentionClass::data, dot, {id_a}, std::nullopt});
-  const auto claim_with = encode_retain({contract::RetentionClass::data, dot, {id_a}, alice});
-  EXPECT_EQ(hex(claim_with), hex(claim) + "01" + "00000005616c696365" + "0000000c6c7567682f73656372657473");
+  const auto claim = encode_retain({contract::RetentionClass::data, dot, {id_a}, std::nullopt, waits});
+  const auto claim_with = encode_retain({contract::RetentionClass::data, dot, {id_a}, alice, waits});
+  const auto unended = hex(claim).substr(0, hex(claim).size() - waits_said.size());
+  EXPECT_EQ(hex(claim_with), unended + "01" + "00000005616c696365" + "0000000c6c7567682f73656372657473" + waits_said);
   EXPECT_FALSE(decode_retain(claim).principal.has_value());
   const auto decoded_claim = decode_retain(claim_with);
   EXPECT_EQ(decoded_claim.ids, std::vector<ObjectId>{id_a});
@@ -594,7 +606,7 @@ contract::PutClaim claim_of(uint8_t space, uint8_t author, uint64_t number) {
 // what it said before. One that says none is the payload it always was.
 TEST(StoreMessages, APutCarriesTheClaimItIsMadeUnder) {
   const auto claim = claim_of(0x22, 0x33, 0x0102030405060708);
-  const auto said = "fe" + std::string(64, '2') + std::string(32, '3') + "0102030405060708";
+  const auto said = "fe" + std::string(64, '2') + std::string(32, '3') + "0102030405060708" + waits_said;
   const WritePrincipal alice{{dannan::contract::Principal::Kind::directory, "alice"}, "lugh/secrets"};
   ledger::PutClasses classes;
   classes.said = ledger::PutClasses::Said::writer;
@@ -607,7 +619,7 @@ TEST(StoreMessages, APutCarriesTheClaimItIsMadeUnder) {
       const auto given = with_classes ? classes : ledger::PutClasses{};
       const auto plain = encode_object(id_a, dagda_bytes, principal, {}, given);
       EXPECT_FALSE(decode_object(plain).claim.has_value());
-      const auto with = encode_object(id_a, dagda_bytes, principal, {}, given, claim);
+      const auto with = encode_object(id_a, dagda_bytes, principal, {}, given, claim, waits);
       EXPECT_EQ(hex(with), hex(plain) + said);
       EXPECT_EQ(with.capacity(), with.size());
 
@@ -615,11 +627,13 @@ TEST(StoreMessages, APutCarriesTheClaimItIsMadeUnder) {
       ObjectPayload owned;
       ASSERT_NO_THROW(owned = decode_object(wire));
       EXPECT_EQ(owned.claim, std::optional(claim));
+      EXPECT_EQ(owned.time_left, waits);
       EXPECT_EQ(owned.data, dagda_bytes);
       EXPECT_EQ(owned.principal, principal);
       EXPECT_EQ(owned.classes.has_value(), with_classes);
       const auto view = decode_object_view(wire);
       EXPECT_EQ(view.claim, std::optional(claim));
+      EXPECT_EQ(view.time_left, waits);
       EXPECT_EQ(view.principal, principal);
       EXPECT_EQ(view.classes.has_value(), with_classes);
     }
@@ -635,30 +649,93 @@ TEST(StoreMessages, AControlQuestionCarriesThePutItIsAskedFor) {
   EXPECT_FALSE(plain.claim);
 
   const auto claim = claim_of(0x51, 0xa1, 7);
-  const auto bytes = message::encode_control_question(ids, claim);
+  const auto bytes = message::encode_control_question(ids, claim, waits);
   const auto asked = message::decode_control_question(bytes);
   EXPECT_EQ(asked.ids, ids);
   EXPECT_EQ(asked.claim, claim);
-  EXPECT_THROW(message::encode_control_question(ids, contract::PutClaim{}), std::invalid_argument);
+  EXPECT_EQ(asked.time_left, waits);
+  EXPECT_THROW(message::encode_control_question(ids, contract::PutClaim{}, waits), std::invalid_argument);
   for (size_t cut = message::encode_ids(ids).size() + 1; cut < bytes.size(); ++cut)
     EXPECT_THROW(message::decode_control_question(std::span(bytes).first(cut)), dannan::net::DecodeError) << cut;
 }
 
 TEST(StoreMessages, APutsClaimIsWholeOrRefused) {
   const auto plain = hex(encode_object(id_a, dagda_bytes));
-  const auto wire = [&](const contract::PutClaim& claim) { return plain + "fe" + hex(claim.space.bytes) + hex(claim.author.bytes) + "0000000000000007"; };
+  const auto wire = [&](const contract::PutClaim& claim) {
+    return plain + "fe" + hex(claim.space.bytes) + hex(claim.author.bytes) + "0000000000000007" + waits_said;
+  };
   const auto whole = wire(claim_of(1, 2, 7));
   ASSERT_NO_THROW((void)decode_object(unhex(whole)));
 
   for (const auto& claim : {claim_of(0, 2, 7), claim_of(1, 0, 7), claim_of(1, 2, 0)})
-    EXPECT_THROW((void)encode_object(id_a, dagda_bytes, std::nullopt, {}, {}, claim), std::invalid_argument);
+    EXPECT_THROW((void)encode_object(id_a, dagda_bytes, std::nullopt, {}, {}, claim, waits), std::invalid_argument);
   EXPECT_THROW((void)decode_object(unhex(wire(claim_of(0, 2, 7)))), dannan::net::DecodeError);
   EXPECT_THROW((void)decode_object(unhex(wire(claim_of(1, 0, 7)))), dannan::net::DecodeError);
-  EXPECT_THROW((void)decode_object(unhex(whole.substr(0, whole.size() - 16) + "0000000000000000")), dannan::net::DecodeError);
+  EXPECT_THROW((void)decode_object(unhex(whole.substr(0, whole.size() - 16 - waits_said.size()) + "0000000000000000" + waits_said)), dannan::net::DecodeError);
   EXPECT_THROW((void)decode_object(unhex(whole.substr(0, whole.size() - 2))), dannan::net::DecodeError);
   EXPECT_THROW((void)decode_object(unhex(whole + whole.substr(plain.size()))), dannan::net::DecodeError);
   // The principal comes before it.
   EXPECT_THROW((void)decode_object(unhex(whole + "01" + "00000005616c696365" + "00000000")), dannan::net::DecodeError);
+}
+
+// The end of a call is said by everything that makes or ends a claim: one without it comes from a node
+// that would not notice its work done after it gave up, so it is refused for that, never read as endless.
+TEST(StoreMessages, WhatMakesOrEndsAClaimSaysHowLongItsSenderWaits) {
+  using std::chrono::milliseconds;
+  const auto claim = claim_of(1, 2, 7);
+  contract::RetentionDot dot;
+  dot.origin.bytes.fill(0x11);
+  dot.sequence = 5;
+  const WritePrincipal alice{{dannan::contract::Principal::Kind::directory, "alice"}, "lugh/secrets"};
+  const std::vector<ObjectId> ids{id_a, id_b};
+  struct Form {
+    std::string name;
+    std::function<Bytes(milliseconds)> encode;
+    std::function<milliseconds(const Bytes&)> decode;
+  };
+  const std::vector<Form> forms{
+      {"a put", [&](milliseconds left) { return encode_object(id_a, dagda_bytes, alice, {}, {}, claim, left); },
+       [](const Bytes& bytes) { return decode_object(bytes).time_left; }},
+      {"a put, viewed", [&](milliseconds left) { return encode_object(id_a, dagda_bytes, std::nullopt, {}, {}, claim, left); },
+       [](const Bytes& bytes) { return decode_object_view(bytes).time_left; }},
+      {"an offer", [&](milliseconds left) { return encode_control_question(ids, claim, left); },
+       [](const Bytes& bytes) { return decode_control_question(bytes).time_left; }},
+      {"a probe", [&](milliseconds left) { return encode_barrier({ticket_of(0, 3, 7, 2), ids, claim, left}); },
+       [](const Bytes& bytes) { return decode_barrier(bytes).time_left; }},
+      {"a claim", [&](milliseconds left) { return encode_retain({contract::RetentionClass::data, dot, ids, std::nullopt, left}); },
+       [](const Bytes& bytes) { return decode_retain(bytes).time_left; }},
+      {"a claim for a principal", [&](milliseconds left) { return encode_retain({contract::RetentionClass::data, dot, ids, alice, left}); },
+       [](const Bytes& bytes) { return decode_retain(bytes).time_left; }},
+      {"a delete", [&](milliseconds left) { return encode_remove({{{dot.origin, 5}}, ids, alice, left}); },
+       [](const Bytes& bytes) { return decode_remove(bytes).time_left; }},
+  };
+  for (const auto& form : forms) {
+    SCOPED_TRACE(form.name);
+    const auto bytes = form.encode(waits);
+    ASSERT_GT(bytes.size(), 5u);
+    EXPECT_EQ(hex(bytes).substr(hex(bytes).size() - waits_said.size()), waits_said);
+    EXPECT_EQ(form.decode(bytes), waits);
+    EXPECT_EQ(form.decode(form.encode(milliseconds(0xffffffff))), milliseconds(0xffffffff));
+
+    const Bytes unended(bytes.begin(), bytes.end() - 5);
+    try {
+      (void)form.decode(unended);
+      ADD_FAILURE() << "taken with no end";
+    } catch (const dannan::net::DecodeError& error) {
+      EXPECT_NE(std::string(error.what()).find("how long its sender waits"), std::string::npos) << error.what();
+    }
+    auto over = bytes;
+    std::fill(over.end() - 4, over.end(), uint8_t{0});
+    EXPECT_THROW((void)form.decode(over), dannan::net::DecodeError);
+    auto more = bytes;
+    more.push_back(0);
+    EXPECT_THROW((void)form.decode(more), dannan::net::DecodeError);
+    for (const auto left : {milliseconds(0), milliseconds(-1), milliseconds(0x100000000)})
+      EXPECT_THROW((void)form.encode(left), std::invalid_argument) << left.count();
+  }
+  // Without a claim there is nothing to be late for, and the bytes are what they always were.
+  EXPECT_EQ(encode_object(id_a, dagda_bytes, alice, {}, {}, std::nullopt, waits), encode_object(id_a, dagda_bytes, alice));
+  EXPECT_EQ(encode_control_question(ids, std::nullopt, waits), encode_ids(ids));
 }
 
 // A buffer taken for an object and object_overhead more never grows, whatever the put says.
@@ -671,7 +748,7 @@ TEST(StoreMessages, ThePutThatSaysTheMostFitsTheOverhead) {
     name.resize(ledger::HeldLedger::max_class_name, 'c');
     classes.classes.names.insert(name);
   }
-  const auto payload = encode_object(id_a, dagda_bytes, longest, {}, classes, claim_of(1, 2, 7));
+  const auto payload = encode_object(id_a, dagda_bytes, longest, {}, classes, claim_of(1, 2, 7), waits);
   EXPECT_EQ(payload.size(), dagda_bytes.size() + object_overhead);
   EXPECT_TRUE(decode_object(payload).claim.has_value());
 }
@@ -686,16 +763,17 @@ TEST(StoreMessages, ADeleteCarriesItsClockIdsAndWriterAndItsAnswerEachObjectsSta
   const WritePrincipal alice{{dannan::contract::Principal::Kind::directory, "alice"}, "lugh/secrets"};
   contract::NodeId origin;
   origin.bytes.fill(0x11);
-  const auto request = encode_remove({{{origin, 5}}, {id_a}, alice});
-  const auto expected =
-      "00000001" + std::string(32, '1') + "0000000000000005" + "00000001" + to_string(id_a) + "01" + "00000005616c696365" + "0000000c6c7567682f73656372657473";
+  const auto request = encode_remove({{{origin, 5}}, {id_a}, alice, waits});
+  const auto expected = "00000001" + std::string(32, '1') + "0000000000000005" + "00000001" + to_string(id_a) + "01" + "00000005616c696365" +
+                        "0000000c6c7567682f73656372657473" + waits_said;
   EXPECT_EQ(hex(request), expected);
   const auto back = decode_remove(request);
   EXPECT_EQ(back.observed, (contract::RetentionClock{{origin, 5}}));
   EXPECT_EQ(back.ids, std::vector<ObjectId>{id_a});
   EXPECT_EQ(back.writer, alice);
-  EXPECT_THROW(decode_remove(encode_remove({{{origin, 0}}, {id_a}, alice})), dannan::net::DecodeError);
-  EXPECT_THROW(decode_remove(encode_remove({{}, {}, alice})), dannan::net::DecodeError);
+  EXPECT_EQ(back.time_left, waits);
+  EXPECT_THROW(decode_remove(encode_remove({{{origin, 0}}, {id_a}, alice, waits})), dannan::net::DecodeError);
+  EXPECT_THROW(decode_remove(encode_remove({{}, {}, alice, waits})), dannan::net::DecodeError);
   // A clock names every author its space has had, and has nothing to do with
   // how many objects one request may name: as long as a head's, it is read.
   contract::RetentionClock every_author;
@@ -706,11 +784,11 @@ TEST(StoreMessages, ADeleteCarriesItsClockIdsAndWriterAndItsAnswerEachObjectsSta
     node.bytes[15] = static_cast<uint8_t>(i);
     every_author[node] = 1;
   }
-  EXPECT_EQ(decode_remove(encode_remove({every_author, {id_a}, alice})).observed, every_author);
+  EXPECT_EQ(decode_remove(encode_remove({every_author, {id_a}, alice, waits})).observed, every_author);
   every_author[origin] = 1;
-  EXPECT_THROW(decode_remove(encode_remove({every_author, {id_a}, alice})), dannan::net::DecodeError);
+  EXPECT_THROW(decode_remove(encode_remove({every_author, {id_a}, alice, waits})), dannan::net::DecodeError);
   auto unwritten = request;
-  unwritten.resize(unwritten.size() - 31);
+  unwritten.resize(unwritten.size() - 31 - waits_said.size() / 2);
   EXPECT_THROW(decode_remove(unwritten), dannan::net::DecodeError);
 
   ReplicaRemoval answer;

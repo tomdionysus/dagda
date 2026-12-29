@@ -14,11 +14,14 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <functional>
 #include <future>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "dagda/store/distributed_store.h"
@@ -396,6 +399,7 @@ TEST(StorePutClaim, AProbeMakesTheClaimAgainBeforeTheObjectCounts) {
   probe.ticket.epoch.bytes.fill(0xee);
   probe.probe = {object_id(unclaimed), object_id(closed)};
   probe.claim = claim;
+  probe.time_left = 10s;
   const auto outcome =
       a.context().routes().call_and_wait(*peer, message::object_durability_barrier, message::encode_barrier(probe), dannan::sched::FrameType::loader, 10s);
   ASSERT_TRUE(outcome.reply) << outcome.failure;
@@ -694,8 +698,10 @@ struct LateWork {
   uint64_t waits() { return b.io()->stats().control_waits + b.io()->stats().data_waits; }
 
   dannan::net::CallOutcome ask(dannan::net::MessageType type, Bytes payload, std::chrono::milliseconds end) {
+    // As the store sends each: a question about CONTROL objects is control work, and no other frame may carry it.
+    const auto frame = type == message::have_control_objects ? dannan::sched::FrameType::control : dannan::sched::FrameType::loader;
     for (const auto& record : a.context().nodes().active())
-      if (record.id == b.id()) return a.context().routes().call_and_wait(record, type, std::move(payload), dannan::sched::FrameType::loader, end);
+      if (record.id == b.id()) return a.context().routes().call_and_wait(record, type, std::move(payload), frame, end);
     throw std::runtime_error("a does not see b");
   }
   static bool taken(const dannan::net::CallOutcome& outcome) { return outcome.reply && outcome.reply->type == dannan::net::message::ok; }
@@ -713,6 +719,24 @@ struct LateWork {
     slots.clear();
   }
 
+  // Sends a request whose sender's end passes while another holds the guard of the object it is about, and
+  // gives b's refusal: its status and its name. The call itself waits on, so that the answer is seen.
+  std::optional<std::pair<uint16_t, std::string>> outlast(dannan::net::MessageType type, const std::function<Bytes(std::chrono::milliseconds)>& request,
+                                                          const ObjectId& id) {
+    std::optional<ClaimLocks::Guard> guard(b.data().claim_locks().lock(std::span<const ObjectId>(&id, 1)));
+    const auto calls = b.calls_of(type);
+    auto asked = std::async(std::launch::async, [&] { return ask(type, request(100ms), 20s); });
+    EXPECT_TRUE(test::wait_until([&] { return b.calls_of(type) == calls + 1; }, 10s)) << "the request never reached b";
+    // The end is the real clock's, and it is counted from when b took the request up.
+    std::this_thread::sleep_for(1s);
+    guard.reset();
+    const auto outcome = asked.get();
+    if (!outcome.reply) throw std::runtime_error("no answer: " + outcome.failure);
+    const auto refusal = dannan::net::refusal_of(*outcome.reply);
+    if (!refusal) return std::nullopt;
+    return std::pair<uint16_t, std::string>{refusal->status, refusal->code};
+  }
+
   Cluster cluster;
   test::ClusterNode& a;
   test::ClusterNode& b;
@@ -727,8 +751,10 @@ TEST(StoreLateWork, AClaimIsNotMadeOnceItsSenderHasGivenUp) {
   const auto next = object_id(other);
   ASSERT_TRUE(late.b.control().put(id, bytes));
   ASSERT_TRUE(late.b.control().put(next, other));
-  const auto claim = [&](const ObjectId& named) { return message::encode_retain({RetentionClass::control, {late.a.id(), 9}, {named}, std::nullopt}); };
-  late.run(message::retain_objects, claim(id), claim(next));
+  const auto claim = [&](const ObjectId& named, std::chrono::milliseconds left) {
+    return message::encode_retain({RetentionClass::control, {late.a.id(), 9}, {named}, std::nullopt, left});
+  };
+  late.run(message::retain_objects, claim(id, 300ms), claim(next, 10s));
   EXPECT_TRUE(late.b.claims().retained(RetentionClass::control, next));
   EXPECT_FALSE(late.b.claims().retained(RetentionClass::control, id)) << "a claim was made after its sender's deadline";
 }
@@ -739,14 +765,139 @@ TEST(StoreLateWork, AClaimedPutIsNotStoredOnceItsSenderHasGivenUp) {
   const auto other = pattern(4096, 74);
   const auto id = object_id(bytes);
   const auto next = object_id(other);
-  const auto put = [](const ObjectId& named, const Bytes& data, uint64_t number) {
-    return message::encode_object(named, data, std::nullopt, {}, {}, claim_of(number));
+  const auto put = [](const ObjectId& named, const Bytes& data, uint64_t number, std::chrono::milliseconds left) {
+    return message::encode_object(named, data, std::nullopt, {}, {}, claim_of(number), left);
   };
-  late.run(message::put_object, put(id, bytes, 1), put(next, other, 2));
+  late.run(message::put_object, put(id, bytes, 1, 300ms), put(next, other, 2, 10s));
   EXPECT_TRUE(claimed(late.b.claims(), RetentionClass::data, next));
   EXPECT_TRUE(late.b.data().has(next));
   EXPECT_TRUE(late.b.claims().named_claims(RetentionClass::data, id).empty()) << "a put's claim was made after its sender's deadline";
   EXPECT_FALSE(late.b.data().has(id)) << "a put was stored after its sender's deadline";
+}
+
+// The end is looked at again under the object's claim guard, where a request can wait once it has its slot.
+const std::pair<uint16_t, std::string> given_up{408, "too_late"};
+
+TEST(StoreLateWork, AClaimThatWaitedForTheObjectsGuardPastItsEndIsNotMade) {
+  LateWork late;
+  const auto bytes = pattern(4096, 75);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(late.b.control().put(id, bytes));
+  const auto claim = [&](std::chrono::milliseconds left) {
+    return message::encode_retain({RetentionClass::control, {late.a.id(), 9}, {id}, std::nullopt, left});
+  };
+  EXPECT_EQ(late.outlast(message::retain_objects, claim, id), given_up);
+  EXPECT_FALSE(late.b.claims().retained(RetentionClass::control, id));
+  EXPECT_TRUE(LateWork::taken(late.ask(message::retain_objects, claim(10s), 10s)));
+  EXPECT_TRUE(late.b.claims().retained(RetentionClass::control, id));
+}
+
+TEST(StoreLateWork, AClaimedPutThatWaitedForTheObjectsGuardPastItsEndIsNotStored) {
+  LateWork late;
+  const auto bytes = pattern(4096, 76);
+  const auto id = object_id(bytes);
+  for (const auto type : {message::put_object, message::put_object_deferred}) {
+    const auto put = [&](std::chrono::milliseconds left) { return message::encode_object(id, bytes, std::nullopt, {}, {}, claim_of(1), left); };
+    EXPECT_EQ(late.outlast(type, put, id), given_up);
+    EXPECT_TRUE(late.b.claims().named_claims(RetentionClass::data, id).empty());
+    EXPECT_FALSE(late.b.data().has(id));
+  }
+  EXPECT_TRUE(LateWork::taken(late.ask(message::put_object, message::encode_object(id, bytes, std::nullopt, {}, {}, claim_of(1), 10s), 10s)));
+  EXPECT_TRUE(claimed(late.b.claims(), RetentionClass::data, id));
+}
+
+// A sender that offered its CONTROL objects and gave up may close the put's number: no claim is to come after.
+TEST(StoreLateWork, AnOfferClaimsNothingOnceItsSenderHasGivenUp) {
+  LateWork late;
+  const auto bytes = pattern(4096, 77);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(late.b.control().put(id, bytes));
+  const std::vector<ObjectId> sought{id};
+  const auto offer = [&](std::chrono::milliseconds left) { return message::encode_control_question(sought, claim_of(2), left); };
+  EXPECT_EQ(late.outlast(message::have_control_objects, offer, id), given_up);
+  EXPECT_TRUE(late.b.claims().named_claims(RetentionClass::control, id).empty()) << "an offer's claim was made after its sender's deadline";
+  const auto answered = late.ask(message::have_control_objects, offer(10s), 10s);
+  ASSERT_TRUE(answered.reply);
+  EXPECT_EQ(answered.reply->type, message::have_control_objects_reply);
+  EXPECT_TRUE(claimed(late.b.claims(), RetentionClass::control, id));
+}
+
+// The barrier of a process that is gone makes the put's claim again before it answers for the bytes.
+TEST(StoreLateWork, ABarrierClaimsNothingOnceItsSenderHasGivenUp) {
+  LateWork late;
+  const auto bytes = pattern(4096, 78);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(late.b.data().put(id, bytes));
+  const auto probe = [&](std::chrono::milliseconds left) {
+    message::BarrierRequest out;
+    out.ticket.epoch.bytes.fill(0xee);
+    out.probe = {id};
+    out.claim = claim_of(3);
+    out.time_left = left;
+    return message::encode_barrier(out);
+  };
+  EXPECT_EQ(late.outlast(message::object_durability_barrier, probe, id), given_up);
+  EXPECT_TRUE(late.b.claims().named_claims(RetentionClass::data, id).empty()) << "a barrier's claim was made after its sender's deadline";
+  EXPECT_TRUE(LateWork::taken(late.ask(message::object_durability_barrier, probe(10s), 10s)));
+  EXPECT_TRUE(claimed(late.b.claims(), RetentionClass::data, id));
+}
+
+// A delete that outlived its caller's wait: the caller may have put the object again since, and its
+// clock would end the claim that keeps it.
+TEST(StoreLateWork, ADeleteReleasesNothingOnceItsSenderHasGivenUp) {
+  LateWork late;
+  const auto bytes = pattern(4096, 79);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(late.b.data().put(id, bytes));
+  late.b.claims().retain(RetentionClass::data, id, {late.a.id(), 4});
+  const message::WritePrincipal writer{{dannan::contract::Principal::Kind::node, dannan::identity::to_string(late.a.id())}, "test"};
+  const auto remove = [&](std::chrono::milliseconds left) { return message::encode_remove({{{late.a.id(), 4}}, {id}, writer, left}); };
+  EXPECT_EQ(late.outlast(message::remove_objects, remove, id), given_up);
+  EXPECT_TRUE(late.b.claims().retained(RetentionClass::data, id)) << "a delete released a claim after its sender's deadline";
+  EXPECT_TRUE(late.b.data().has(id));
+  const auto answered = late.ask(message::remove_objects, remove(10s), 10s);
+  ASSERT_TRUE(answered.reply);
+  EXPECT_EQ(answered.reply->type, message::remove_objects_reply);
+  EXPECT_FALSE(late.b.claims().retained(RetentionClass::data, id));
+}
+
+// No end bounds how late a claim can come: what makes one harmless is the check where it is made. One that
+// lands after the object was freed is refused by name, so no commit counts a copy that is gone.
+TEST(StoreLateWork, AClaimThatLandsAfterTheObjectWasFreedIsRefusedByName) {
+  LateWork late;
+  const auto bytes = pattern(4096, 81);
+  const auto id = object_id(bytes);
+  const std::pair<uint16_t, std::string> gone{409, "not_present"};
+  ASSERT_TRUE(late.b.data().put(id, bytes));
+  ASSERT_TRUE(late.b.control().put(id, bytes));
+  (void)late.b.data().remove(id);
+  (void)late.b.control().remove(id);
+  ASSERT_FALSE(late.b.data().has(id));
+  ASSERT_FALSE(late.b.control().has(id));
+  for (const auto object_class : {RetentionClass::data, RetentionClass::control}) {
+    const auto outcome = late.ask(message::retain_objects, message::encode_retain({object_class, {late.a.id(), 9}, {id}, std::nullopt, 10s}), 10s);
+    ASSERT_TRUE(outcome.reply) << outcome.failure;
+    const auto refusal = dannan::net::refusal_of(*outcome.reply);
+    ASSERT_TRUE(refusal.has_value()) << "a claim was made on nothing";
+    EXPECT_EQ((std::pair<uint16_t, std::string>{refusal->status, refusal->code}), gone);
+    EXPECT_FALSE(late.b.claims().retained(object_class, id));
+  }
+}
+
+// No sender puts a CONTROL object under a claim this way: it offers them. One that did would be told
+// "stored" with no claim made.
+TEST(StorePutClaim, AControlPutThatNamesAClaimIsRefused) {
+  LateWork nodes;
+  const auto bytes = pattern(4096, 80);
+  const auto id = object_id(bytes);
+  const auto outcome = nodes.ask(message::put_control_object, message::encode_object(id, bytes, std::nullopt, {}, {}, claim_of(4), 10s), 10s);
+  ASSERT_TRUE(outcome.reply) << outcome.failure;
+  const auto refusal = dannan::net::refusal_of(*outcome.reply);
+  ASSERT_TRUE(refusal.has_value());
+  EXPECT_EQ(refusal->status, 400);
+  EXPECT_FALSE(nodes.b.control().has(id));
+  EXPECT_TRUE(LateWork::taken(nodes.ask(message::put_control_object, message::encode_object(id, bytes), 10s)));
+  EXPECT_TRUE(nodes.b.control().has(id));
 }
 
 }  // namespace

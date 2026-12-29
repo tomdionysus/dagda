@@ -124,6 +124,7 @@ namespace {
 // No principal's kind, so what follows an object's bytes is told from its first byte.
 constexpr uint8_t classes_mark = 0xff;
 constexpr uint8_t claim_mark = 0xfe;
+constexpr uint8_t end_mark = 0xfd;
 constexpr uint8_t class_unknown = 1;
 constexpr uint8_t class_of_stored_kind = 2;
 constexpr uint8_t class_said_by_holder = 4;
@@ -179,8 +180,26 @@ contract::PutClaim decode_claim(Reader& reader) {
   return out;
 }
 
+// Whether a message can say it: some time, and no more than its four bytes hold.
+bool sayable(std::chrono::milliseconds time_left) { return time_left.count() > 0 && time_left.count() <= 0xffffffffll; }
+
+void encode_end(Writer& writer, std::chrono::milliseconds time_left) {
+  if (!sayable(time_left)) throw std::invalid_argument("a claim made or ended with no time left, or more than its message can say");
+  writer.u8(end_mark);
+  writer.u32(static_cast<uint32_t>(time_left.count()));
+}
+
+// The mark and what follows it: nothing that makes or ends a claim is taken without it.
+std::chrono::milliseconds decode_end(Reader& reader) {
+  if (!reader.remaining() || reader.u8() != end_mark)
+    throw DecodeError("a claim is made or ended with no word of how long its sender waits: the message's form is older than this node's");
+  const std::chrono::milliseconds out(reader.u32());
+  if (!sayable(out)) throw DecodeError("a claim made or ended with no time left");
+  return out;
+}
+
 // What follows an object's bytes in a payload of its own: a principal, its classes and the claim it is
-// put under, in that order, each there or not.
+// put under with the time its sender waits, in that order, each there or not.
 template <typename Object>
 void decode_trailer(std::span<const uint8_t> payload, Reader& reader, Object& out) {
   const auto next = [&] { return payload[payload.size() - reader.remaining()]; };
@@ -192,6 +211,7 @@ void decode_trailer(std::span<const uint8_t> payload, Reader& reader, Object& ou
   if (reader.remaining() && next() == claim_mark) {
     (void)reader.u8();
     out.claim = decode_claim(reader);
+    out.time_left = decode_end(reader);
   }
   reader.finish();
 }
@@ -205,14 +225,17 @@ void append_classes(Bytes& payload, const ledger::PutClasses& classes) {
 }
 
 Bytes encode_object(const ObjectId& id, std::span<const uint8_t> data, const std::optional<WritePrincipal>& principal, Bytes into,
-                    const ledger::PutClasses& classes, const std::optional<contract::PutClaim>& claim) {
+                    const ledger::PutClasses& classes, const std::optional<contract::PutClaim>& claim, std::chrono::milliseconds time_left) {
   // The writer's bytes, laid out in one allocation of the exact size: an extent
   // written through a growing buffer is copied and its pages zeroed again.
   if (data.size() > 0xffffffffull) throw std::length_error("encoded blob too large");
   Writer tail;
   if (principal) encode_principal(tail, *principal);
   encode_classes(tail, classes);
-  if (claim) encode_claim(tail, *claim);
+  if (claim) {
+    encode_claim(tail, *claim);
+    encode_end(tail, time_left);
+  }
   const auto& trailer = tail.data();
   Bytes out = std::move(into);
   out.clear();
@@ -235,11 +258,12 @@ void put_length(Bytes& out, uint64_t size) {
 
 }  // namespace
 
-Bytes encode_control_question(std::span<const ObjectId> ids, const std::optional<contract::PutClaim>& claim) {
+Bytes encode_control_question(std::span<const ObjectId> ids, const std::optional<contract::PutClaim>& claim, std::chrono::milliseconds time_left) {
   auto out = encode_ids(ids);
   if (!claim) return out;
   Writer tail;
   encode_claim(tail, *claim);
+  encode_end(tail, time_left);
   out.insert(out.end(), tail.data().begin(), tail.data().end());
   return out;
 }
@@ -255,6 +279,7 @@ ControlQuestion decode_control_question(std::span<const uint8_t> payload) {
   Reader reader(payload.subspan(listed));
   if (reader.u8() != claim_mark) throw DecodeError("a question's ids are followed by something other than a put's claim");
   out.claim = decode_claim(reader);
+  out.time_left = decode_end(reader);
   reader.finish();
   return out;
 }
@@ -404,7 +429,10 @@ Bytes encode_barrier(const BarrierRequest& request) {
   if (!request.probe.empty()) {
     writer.u32(static_cast<uint32_t>(request.probe.size()));
     for (const auto& id : request.probe) writer.fixed(id.bytes);
-    if (request.claim) encode_claim(writer, *request.claim);
+    if (request.claim) {
+      encode_claim(writer, *request.claim);
+      encode_end(writer, request.time_left);
+    }
   }
   return writer.take();
 }
@@ -413,7 +441,7 @@ BarrierRequest decode_barrier(std::span<const uint8_t> payload) {
   Reader reader(payload);
   BarrierRequest out;
   out.ticket = decode_durability_ticket(reader);
-  // An optional trailing id list turns a refusal into a probe; the claim its objects were put under follows it.
+  // An optional trailing id list turns a refusal into a probe; the claim its objects were put under follows it, with its end.
   if (reader.remaining()) {
     const auto count = reader.u32();
     if (count > max_barrier_probe) throw DecodeError("too many durability probe ids");
@@ -423,6 +451,7 @@ BarrierRequest decode_barrier(std::span<const uint8_t> payload) {
     if (reader.remaining()) {
       if (!count || reader.u8() != claim_mark) throw DecodeError("durability probe size does not match its count");
       out.claim = decode_claim(reader);
+      out.time_left = decode_end(reader);
     }
   }
   reader.finish();
@@ -471,6 +500,7 @@ Bytes encode_retain(const RetainRequest& request) {
   writer.u32(static_cast<uint32_t>(request.ids.size()));
   for (const auto& id : request.ids) writer.fixed(id.bytes);
   if (request.principal) encode_principal(writer, *request.principal);
+  encode_end(writer, request.time_left);
   return writer.take();
 }
 
@@ -488,7 +518,8 @@ RetainRequest decode_retain(std::span<const uint8_t> payload) {
   if (reader.remaining() < static_cast<size_t>(count) * 32) throw DecodeError("retention batch size does not match its count");
   out.ids.reserve(count);
   for (uint32_t i = 0; i < count; ++i) out.ids.push_back(read_id(reader));
-  if (reader.remaining()) out.principal = decode_principal(reader);
+  if (reader.remaining() && payload[payload.size() - reader.remaining()] != end_mark) out.principal = decode_principal(reader);
+  out.time_left = decode_end(reader);
   reader.finish();
   return out;
 }
@@ -503,6 +534,7 @@ Bytes encode_remove(const RemoveRequest& request) {
   writer.u32(static_cast<uint32_t>(request.ids.size()));
   for (const auto& id : request.ids) writer.fixed(id.bytes);
   encode_principal(writer, request.writer);
+  encode_end(writer, request.time_left);
   return writer.take();
 }
 
@@ -522,6 +554,7 @@ RemoveRequest decode_remove(std::span<const uint8_t> payload) {
   out.ids.reserve(count);
   for (uint32_t i = 0; i < count; ++i) out.ids.push_back(read_id(reader));
   out.writer = decode_principal(reader);
+  out.time_left = decode_end(reader);
   reader.finish();
   return out;
 }
@@ -761,7 +794,7 @@ namespace {
 const char* repeat_fault(const RepeatRequest& request) {
   if (request.object_class != contract::RetentionClass::data && request.object_class != contract::RetentionClass::control)
     return "invalid object class in a repeated claim";
-  if (request.time_left.count() <= 0 || request.time_left.count() > 0xffffffffll) return "a repeated claim with no time left, or more than it can say";
+  if (!sayable(request.time_left)) return "a repeated claim with no time left, or more than it can say";
   if (request.claims.empty()) return "a repeat of no claims";
   size_t ids = 0;
   bool one_object = true;

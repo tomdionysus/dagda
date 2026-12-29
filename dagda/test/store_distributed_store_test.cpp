@@ -2289,7 +2289,7 @@ dannan::net::CallOutcome ask_claim(ClusterNode& asker, ClusterNode& asked, contr
   for (const auto& record : asker.context().nodes().active())
     if (record.id == asked.id())
       return asker.context().routes().call_and_wait(record, message::retain_objects,
-                                                    message::encode_retain({object_class, {asker.id(), 9}, {id}, std::nullopt}), FrameType::loader, 10s);
+                                                    message::encode_retain({object_class, {asker.id(), 9}, {id}, std::nullopt, 10s}), FrameType::loader, 10s);
   throw std::runtime_error("the asker does not see that node");
 }
 

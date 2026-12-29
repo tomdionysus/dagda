@@ -2649,8 +2649,9 @@ std::optional<store::RemoveState> delete_on(ClusterNode& asker, ClusterNode& nod
   const store::message::WritePrincipal writer{{dannan::contract::Principal::Kind::node, dannan::identity::to_string(asker.id())}, "test"};
   for (const auto& record : asker.context().nodes().active()) {
     if (record.id != node.id()) continue;
-    const auto outcome = asker.context().routes().call_and_wait(record, store::message::remove_objects, store::message::encode_remove({observed, {id}, writer}),
-                                                                dannan::sched::FrameType::loader, call_deadline);
+    const auto outcome =
+        asker.context().routes().call_and_wait(record, store::message::remove_objects, store::message::encode_remove({observed, {id}, writer, call_deadline}),
+                                               dannan::sched::FrameType::loader, call_deadline);
     if (!outcome.reply || outcome.reply->type != store::message::remove_objects_reply) return std::nullopt;
     const auto removal = store::message::decode_removal(outcome.reply->payload);
     if (removal.refused || removal.objects.size() != 1) return std::nullopt;
@@ -3054,8 +3055,9 @@ struct DeleteAcrossAPut : RepeatPair {
     const store::message::WritePrincipal writer{{dannan::contract::Principal::Kind::node, dannan::identity::to_string(a.id())}, "test"};
     for (const auto& record : a.context().nodes().active()) {
       if (record.id != b.id()) continue;
-      const auto outcome = a.context().routes().call_and_wait(
-          record, store::message::remove_objects, store::message::encode_remove({observed, {id, marker}, writer}), dannan::sched::FrameType::loader, within);
+      const auto outcome =
+          a.context().routes().call_and_wait(record, store::message::remove_objects, store::message::encode_remove({observed, {id, marker}, writer, within}),
+                                             dannan::sched::FrameType::loader, within);
       return outcome.reply && outcome.reply->type == store::message::remove_objects_reply;
     }
     return false;

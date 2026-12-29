@@ -76,10 +76,11 @@ const Registration object(
       claim.space.bytes.fill(1);
       claim.author.bytes.fill(2);
       claim.number = 3;
-      return std::vector<Bytes>{message::encode_object(sample_id(1), bytes),
-                                message::encode_object(sample_id(2), bytes, sample_principal(dannan::contract::Principal::Kind::directory)),
-                                message::encode_object(sample_id(3), none, sample_principal(dannan::contract::Principal::Kind::node)),
-                                message::encode_object(sample_id(4), bytes, std::nullopt, {}, ledger::PutClasses::written("packs"), claim)};
+      return std::vector<Bytes>{
+          message::encode_object(sample_id(1), bytes),
+          message::encode_object(sample_id(2), bytes, sample_principal(dannan::contract::Principal::Kind::directory)),
+          message::encode_object(sample_id(3), none, sample_principal(dannan::contract::Principal::Kind::node)),
+          message::encode_object(sample_id(4), bytes, std::nullopt, {}, ledger::PutClasses::written("packs"), claim, std::chrono::milliseconds(30000))};
     });
 
 const Registration control_object(
@@ -145,7 +146,7 @@ const Registration ids(
       claim.space.bytes.fill(1);
       claim.author.bytes.fill(2);
       claim.number = 3;
-      return std::vector<Bytes>{message::encode_ids(sought), message::encode_control_question(sought, claim)};
+      return std::vector<Bytes>{message::encode_ids(sought), message::encode_control_question(sought, claim, std::chrono::milliseconds(30000))};
     });
 
 const Registration presence(
@@ -235,6 +236,7 @@ const Registration barrier(
       claimed.claim->space.bytes.fill(0x51);
       claimed.claim->author.bytes.fill(0xa1);
       claimed.claim->number = 7;
+      claimed.time_left = std::chrono::milliseconds(30000);
       return std::vector<Bytes>{message::encode_barrier(plain), message::encode_barrier(probe), message::encode_barrier(claimed)};
     });
 
@@ -267,6 +269,7 @@ const Registration retain(
       plain.object_class = contract::RetentionClass::control;
       plain.dot = {sample_node(2), 9};
       plain.ids = {sample_id(1), sample_id(2)};
+      plain.time_left = std::chrono::milliseconds(30000);
       message::RetainRequest written = plain;
       written.object_class = contract::RetentionClass::data;
       written.principal = sample_principal(dannan::contract::Principal::Kind::directory);
@@ -320,6 +323,7 @@ const Registration remove_request(
       request.observed = {{sample_node(1), 4}, {sample_node(2), 5}};
       request.ids = {sample_id(1), sample_id(2)};
       request.writer = sample_principal(dannan::contract::Principal::Kind::node);
+      request.time_left = std::chrono::milliseconds(30000);
       return std::vector<Bytes>{message::encode_remove(request)};
     });
 

@@ -166,7 +166,8 @@ DAGDA_EXPORT void append_classes(Bytes& payload, const ledger::PutClasses& class
 /// the id, then the bytes as a blob; for the two puts,
 /// the principal when given; for the two puts and object_reply, the classes when said; for the three
 /// puts, the claim when there is one: the byte 0xfe (no principal's kind), the space, the author, and
-/// the number as a u64, none of them zero.
+/// the number as a u64, none of them zero; then its end: the byte 0xfd and the milliseconds the sender
+/// still waits as a u32, not zero. A claim with no end is refused.
 struct DAGDA_EXPORT ObjectPayload {
   /// The object.
   ObjectId id{};
@@ -178,21 +179,26 @@ struct DAGDA_EXPORT ObjectPayload {
   std::optional<ledger::PutClasses> classes = std::nullopt;
   /// The claim it is put under; nothing for bytes no space's head will name.
   std::optional<contract::PutClaim> claim = std::nullopt;
+  /// How long the sender still waits, from when it wrote this: past it the peer makes no claim and says
+  /// so (408 too_late). Said only with a claim.
+  std::chrono::milliseconds time_left{0};
 };
 /// The most append_classes adds: the mark, the flags, the count and as many of the longest names as a record keeps.
 inline constexpr size_t classes_overhead = 1 + 1 + 4 + ledger::HeldLedger::max_classes * (4 + ledger::HeldLedger::max_class_name);
-/// What a put's claim adds: its mark, the space, the author and the number.
-inline constexpr size_t claim_overhead = 1 + 32 + 16 + 8;
+/// What a put's claim adds: its mark, the space, the author and the number, then the end's mark and time.
+inline constexpr size_t claim_overhead = 1 + 32 + 16 + 8 + 1 + 4;
 /// The most encode_object adds to an object's bytes: the id, the length, a principal
 /// of the longest id and prefix decode_principal takes, the classes and the claim. A buffer this much
 /// larger than the object is never grown.
 inline constexpr size_t object_overhead = 32 + 4 + 1 + (4 + 4096) + (4 + 4096) + classes_overhead + claim_overhead;
 /// Written into `into` (its bytes replaced, its capacity kept): a buffer taken from the node's
 /// transfer pool (Context::buffers), which Dannan gives back once the message is written. Throws
-/// std::invalid_argument for a claim with no space, author or number.
+/// std::invalid_argument for a claim with no space, author or number, or with no `time_left`, which is
+/// how long the sender still waits and is said only with a claim.
 DAGDA_EXPORT Bytes encode_object(const ObjectId& id, std::span<const uint8_t> data, const std::optional<WritePrincipal>& principal = std::nullopt,
-                                 Bytes into = {}, const ledger::PutClasses& classes = {}, const std::optional<contract::PutClaim>& claim = std::nullopt);
-/// Throws dannan::net::DecodeError past max_object_bytes.
+                                 Bytes into = {}, const ledger::PutClasses& classes = {}, const std::optional<contract::PutClaim>& claim = std::nullopt,
+                                 std::chrono::milliseconds time_left = {});
+/// Throws dannan::net::DecodeError past max_object_bytes, and for a claim with no end.
 DAGDA_EXPORT ObjectPayload decode_object(std::span<const uint8_t> payload);
 /// The same, the bytes borrowed from `payload` rather than copied: an extent received is
 /// stored from the message that carried it, never from a second buffer of its size.
@@ -207,6 +213,9 @@ struct DAGDA_EXPORT ObjectView {
   std::optional<ledger::PutClasses> classes = std::nullopt;
   /// The claim it is put under; nothing for bytes no space's head will name.
   std::optional<contract::PutClaim> claim = std::nullopt;
+  /// How long the sender still waits, from when it wrote this: past it the peer makes no claim and says
+  /// so (408 too_late). Said only with a claim.
+  std::chrono::milliseconds time_left{0};
 };
 DAGDA_EXPORT ObjectView decode_object_view(std::span<const uint8_t> payload);
 /// object_reply laid out for its bytes to be read straight into it: `payload` is
@@ -230,11 +239,15 @@ struct DAGDA_EXPORT ControlQuestion {
   std::vector<ObjectId> ids;
   /// The put they are for; nothing when the question is only whether they are held.
   std::optional<contract::PutClaim> claim = std::nullopt;
+  /// How long the sender still waits, from when it wrote this: past it the peer makes no claim and says
+  /// so (408 too_late). Said only with a claim.
+  std::chrono::milliseconds time_left{0};
 };
-/// As encode_ids, then the claim as encode_object says one; with none, encode_ids(ids) exactly. Throws
-/// std::invalid_argument for a claim with no space, author or number.
-DAGDA_EXPORT Bytes encode_control_question(std::span<const ObjectId> ids, const std::optional<contract::PutClaim>& claim = std::nullopt);
-/// Throws dannan::net::DecodeError as decode_ids does, and for a claim that is not whole.
+/// As encode_ids, then the claim and its end as encode_object says them; with none, encode_ids(ids)
+/// exactly. Throws std::invalid_argument for a claim with no space, author or number, or no time left.
+DAGDA_EXPORT Bytes encode_control_question(std::span<const ObjectId> ids, const std::optional<contract::PutClaim>& claim = std::nullopt,
+                                           std::chrono::milliseconds time_left = {});
+/// Throws dannan::net::DecodeError as decode_ids does, and for a claim that is not whole or has no end.
 DAGDA_EXPORT ControlQuestion decode_control_question(std::span<const uint8_t> payload);
 
 /// have_objects_reply, have_control_objects_reply: u32 count, then a byte
@@ -273,7 +286,7 @@ DAGDA_EXPORT DurabilityTicket decode_ticket(std::span<const uint8_t> payload);
 
 /// object_durability_barrier: the ticket, then, to ask again after the
 /// peer's process changed, u32 count and the ids (at most max_barrier_probe),
-/// then, when they were put under a claim, that claim as encode_object says one.
+/// then, when they were put under a claim, that claim and its end as encode_object says them.
 struct DAGDA_EXPORT BarrierRequest {
   /// What the barrier is to cover.
   DurabilityTicket ticket;
@@ -282,12 +295,15 @@ struct DAGDA_EXPORT BarrierRequest {
   /// The claim every one of them was put under, which the peer makes again, durably, before it says it
   /// holds one: a restart can keep the bytes and lose the claim. Nothing for objects put under none.
   std::optional<contract::PutClaim> claim = std::nullopt;
+  /// How long the sender still waits, from when it wrote this: past it the peer makes no claim and says
+  /// so (408 too_late). Said only with a claim.
+  std::chrono::milliseconds time_left{0};
 };
 /// With no claim the bytes are what they were before a probe could carry one. Throws
-/// std::invalid_argument for a claim with no ids, or with no space, author or number.
+/// std::invalid_argument for a claim with no ids, with no space, author or number, or no time left.
 DAGDA_EXPORT Bytes encode_barrier(const BarrierRequest& request);
-/// Throws dannan::net::DecodeError for too many ids, fewer than the count, a claim with no ids or one
-/// that is not whole, and anything after it.
+/// Throws dannan::net::DecodeError for too many ids, fewer than the count, a claim with no ids, one
+/// that is not whole or one with no end, and anything after it.
 DAGDA_EXPORT BarrierRequest decode_barrier(std::span<const uint8_t> payload);
 
 /// The reply to a probe: the peer's current epoch, u32 count, then each id it
@@ -303,7 +319,7 @@ DAGDA_EXPORT Bytes encode_probe_answer(const BarrierProbeAnswer& answer);
 DAGDA_EXPORT BarrierProbeAnswer decode_probe_answer(std::span<const uint8_t> payload);
 
 /// retain_objects: u8 class, the dot's origin (16) and sequence (u64), u32
-/// count, then the ids; then the principal when given.
+/// count, then the ids; then the principal when given; then the end, as encode_object says one.
 struct DAGDA_EXPORT RetainRequest {
   /// DATA or CONTROL.
   contract::RetentionClass object_class = contract::RetentionClass::data;
@@ -313,15 +329,19 @@ struct DAGDA_EXPORT RetainRequest {
   std::vector<ObjectId> ids;
   /// Who they are claimed for, when the sender named one.
   std::optional<WritePrincipal> principal;
+  /// How long the sender still waits, from when it wrote this: past it the peer claims nothing more and
+  /// says so (408 too_late).
+  std::chrono::milliseconds time_left{0};
 };
+/// Throws std::invalid_argument for no time left, or more than a u32 of milliseconds holds.
 DAGDA_EXPORT Bytes encode_retain(const RetainRequest& request);
-/// Throws dannan::net::DecodeError for a class out of range, or no ids or
-/// more than max_retain_batch.
+/// Throws dannan::net::DecodeError for a class out of range, no ids or
+/// more than max_retain_batch, or no end.
 DAGDA_EXPORT RetainRequest decode_retain(std::span<const uint8_t> payload);
 
 /// remove_objects: u32 n, then (node 16, u64 sequence) x n, the caller's
 /// observed clock as the claims' release frame carries it; u32 count and the
-/// ids; the writer (always present).
+/// ids; the writer (always present); the end, as encode_object says one.
 struct DAGDA_EXPORT RemoveRequest {
   /// The claims the caller has seen, which are those removed.
   contract::RetentionClock observed;
@@ -329,10 +349,14 @@ struct DAGDA_EXPORT RemoveRequest {
   std::vector<ObjectId> ids;
   /// Who asks.
   WritePrincipal writer;
+  /// How long the sender still waits, from when it wrote this: past it the peer removes nothing more
+  /// and says so (408 too_late).
+  std::chrono::milliseconds time_left{0};
 };
+/// Throws std::invalid_argument for no time left, or more than a u32 of milliseconds holds.
 DAGDA_EXPORT Bytes encode_remove(const RemoveRequest& request);
 /// Throws dannan::net::DecodeError for a clock entry with no node or
-/// sequence, a repeated node, no ids or more than max_remove_batch.
+/// sequence, a repeated node, no ids or more than max_remove_batch, or no end.
 DAGDA_EXPORT RemoveRequest decode_remove(std::span<const uint8_t> payload);
 
 /// remove_objects_reply: u8 refused; refused, u64 scope generation and the
