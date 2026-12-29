@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Now (29 December, 02:05Z).** The late claimer is written whole on `feature/space-references` (local tip `04160cdc`, not pushed). All 47 breaks are caught, three of them after their tests were strengthened (`2842705e`). What stays red is the six due. Counts and causes in `COMPLETED.md`.
+**Now (29 December, 01:57Z).** The late claimer is written whole on `feature/space-references` (local tip `04160cdc`, not pushed). All 47 breaks are caught, three of them after their tests were strengthened (`2842705e`). What stays red is the six due. Counts and causes in `COMPLETED.md`.
 
 Running (claim `lanes`, build-host-2, 3 cores): `repair.sh red`, the re-send case without its mend. Results in `breaks-out/repair-red.out`, `repair-red.exit` at the end.
 
@@ -25,11 +25,6 @@ Waiting: on the coordinator, the node-local space's CONTROL refusal (no code bef
 
 *Latent, found on the way:* `ObjectTrie::build` can write a leaf at depth 32 that `decode` then refuses. Hashed object ids never reach it. A refusal by name at the write would not change the format; not scheduled.
 
-Then the breaks, `build/scratch/lateb/` (`breaks.py`, 47, all matching the tree; `lateb.sh`), in four runs by filter:
-- the default filter: `j-*`, `m-*`, `d-*`, `p-owed`, `p-made`, `p-prompt`, `p-control`, `c-*`, `u-*`. Cases 98, 99 and 102 guard what must still be paid, and are to be seen red under `j-anynumber`, `j-names` and `d-anynumber`;
-- `StoreMemoryWait.*`: `w-*`;
-- `OwedPast*`: `p-silent`;
-- `Migrate*`: `g-keep`, `g-lost`, `g-changed`.
 No break yet for the error at the open where a class never fits (node.cpp ~:606).
 
 *A finding by reading, no test yet (28 December): a node-local space takes a commit that names a CONTROL object nobody holds.* `NodeLocalClaimBarrier` (heads/spaces.h:76-88) answers every DATA object unheld, so a commit naming one is refused, but answers every CONTROL claim "recorded, none absent" (:85). That is right for the tree's own nodes, which are in the space's pack; it is wrong for a CONTROL object that a value or the head itself names, which gets neither a presence check nor a claim (heads/space.cpp:916-925). *Read since (28 December, 23:25Z), by reading only:* a node-local space's commits make no claim in the shared ledger at all, so nothing there holds a CONTROL object its values name, held here or not. The barrier's own comment gives the reason DATA is refused: a claim under a node-local dot would have nothing to release it. The same holds for CONTROL. So the mend is not a presence check: **any CONTROL object a value or the head names beside the tree is refused by name, held or not**, telling those (`introduced.brought`) from the tree's own nodes, which the space's pack keeps. Red tests first: one object held here, one held by nobody, and a plain commit of tree nodes alone still taken. Still to read: that `brought` never lists a tree node; whether any user's codec names CONTROL in a node-local space. To the coordinator before code.
