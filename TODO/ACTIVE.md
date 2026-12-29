@@ -759,10 +759,10 @@ the stop: the law text; Ilmarinen's held-token question; `durable` after a clean
   condition on 110 agreed: an old store answers nothing for the set's REGISTERS only.
 - `UserStore` is on Dannan's develop at `0b4bde6e` (Dannan, 2026-12-27; its hosted CI had not ended): read the header there before the adapter, which comes after step 7.
 - Dagda waits on Dannan: the 4.7 model
-  (29 December: a store carried into the opening after its seat ended is now modelled. Over wA,xA the rule holds to the end, and records dropped without waiting for the ended seat are found broken. The model as a whole has not passed yet.)
   (step 12 only) and its result for entry 92; `registers.h`'s final shape; whether Dannan at Macha's pin opens over a
   binding file. On LDC: Lugh's view of the UserStore
   adapter.
+  29 December: a store carried into the opening after its seat ended is now modelled. Over wA,xA the rule holds to the end, and records dropped without waiting for the ended seat are found broken. The model as a whole has not passed yet.
 - Entry 110, ANSWERED to Dannan 2026-12-26 (LDC to be told): yes for a restored member, with three collisions. (1)
   Stores found whole and carried (4.8): their contents count as state in a close only where the opening has no
   deciding half without them, and a removal's record is not dropped between the decision that ends a seat and the end
