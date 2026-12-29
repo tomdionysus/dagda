@@ -3405,10 +3405,31 @@ struct DeleteAcrossAPut : RepeatPair {
     if (!late) {
       ASSERT_TRUE(sent.get()) << "the sender had stopped waiting, which is the other case";
     }
-    EXPECT_TRUE(b.data().has(id)) << "a copy answered as stored was removed by a delete sent before it";
+    if (claimed)
+      EXPECT_TRUE(b.data().has(id)) << "a copy answered as stored was removed by a delete sent before it";
+    else
+      ASSERT_NO_FATAL_FAILURE(the_next_commit_is_not_short());
     hold.reset();
     a.stop();
     b.stop();
+  }
+
+  // Context::Objects, of a put that takes no hold: "The commit that names the object is then refused by name, or the
+  // copies are paid back to the full count: it is never accepted silently short."
+  void the_next_commit_is_not_short() {
+    ASSERT_FALSE(b.data().has(id)) << "the delete left the copy, so nothing is tested";
+    const auto said = a.api().heads().mutate_delta(space, test::neutral_mutation([&](test::NeutralEditing& editing) {
+                                                     auto item = test::make_group(1);
+                                                     item.refs = {ref_to(id)};
+                                                     editing.delta.upsert_keys["k"] = item;
+                                                   }),
+                                                   call_deadline);
+    if (!said.finished) {
+      EXPECT_NE(said.why.find(store::to_string(id)), std::string::npos) << "refused, and not by the object's name: " << said.why;
+      return;
+    }
+    EXPECT_TRUE(test::wait_until([&] { return b.data().has(id) && b.claims().retained(RetentionClass::data, id); }))
+        << "a commit was accepted a copy short, and the copy was never paid back";
   }
 
   // The delete of both objects, sent to `b` alone; whether it answered inside `within`.
@@ -3435,7 +3456,7 @@ TEST(NodeDeclaredSpaces, ADeleteThatAPutUnderAHoldOvertookDoesNotRemoveItsCopy) 
   at.cross(true, false);
 }
 
-// The same with no hold.
+// The same with no hold: the delete may take the copy, and the commit that names the object finds that out.
 TEST(NodeDeclaredSpaces, ALateDeleteDoesNotRemoveACopyPutAgain) {
   DeleteAcrossAPut at;
   at.cross(false, true);

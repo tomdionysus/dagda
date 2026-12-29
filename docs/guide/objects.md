@@ -144,7 +144,11 @@ sent with the claim too.
 - `put_closed` in an answer means that a holder has seen this number closed. The object is not claimed there: put it
   again under a new hold.
 - With no number to be had nothing is sent, and `why` says so.
-- A put without a hold has the grace and no more.
+- A put without a hold has the grace and no more, and two things can still take a copy of it before a commit names the
+  object. A delete of the same object, sent before the put, may reach a member after it. And a copy owed to a member that
+  was away may be forgotten when the writer restarts, if that member has yet to hear that the object's older claims are
+  over. The commit that names the object is then refused by name, or the copies are paid back to the full count; it is
+  never accepted silently short. So after such a refusal put the object again, and commit again.
 
 **A commit that brings in an object nobody present has is refused, and says which.** For each DATA or CONTROL object that
 a commit names and its parent did not, a node present must hold the object, or the commit is not made: the refusal

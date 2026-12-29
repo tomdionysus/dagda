@@ -456,6 +456,13 @@ class DAGDA_EXPORT Context {
   /// when unset) and waits for options.ack_level; its evidence names every node
   /// and carries the ticket that outlives the call. A read is local, then
   /// the cache, then remote owners in latency order.
+  ///
+  /// A put that takes no hold makes no claim. Until a commit that names the object is accepted, a delete
+  /// of the same object sent before the put may reach a member after it and take the copy, and a debt of a
+  /// copy may be lost when the writer restarts, where the member it is owed to still has the end of the
+  /// object's older claims to hear of. The commit that names the object is then refused by name, or the
+  /// copies are paid back to the full count: it is never accepted silently short. Put an object that a
+  /// value will name under the writer's hold (Heads::hold), and neither can happen.
   class Objects {
    public:
     /// A write's completion, with its evidence.
@@ -468,7 +475,8 @@ class DAGDA_EXPORT Context {
         dannan::sched::Waits::state_device | dannan::sched::Waits::data_device | dannan::sched::Waits::network | dannan::sched::Waits::locks;
     /// A read waits as a write does: local, the cache, then remote owners.
     static constexpr dannan::sched::Waits read_waits = write_waits;
-    /// Writes `data` under its SHA-256, the deadline replacing options.deadline, and
+    /// Writes `data` under its SHA-256, with no claim (see the class's words) unless options.claim is set, the
+    /// deadline replacing options.deadline, and
     /// completes on `executor` with the evidence. Throws std::invalid_argument for a
     /// deadline that is not positive, and std::runtime_error for bytes larger than an extent.
     /// The executor must outlive stop(): calls in flight at stop are answered on it.
@@ -484,7 +492,7 @@ class DAGDA_EXPORT Context {
     ReadResult read(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline);
 
     /// Contract version 2, Macha's forms (the maintainer, 2026-11-14). A write naming its id,
-    /// which is checked against the bytes, hashed once; throws std::runtime_error
+    /// which is checked against the bytes, hashed once, and which takes no hold either; throws std::runtime_error
     /// when they differ or the bytes are larger than an extent. The blocking forms
     /// run on the caller's own thread, no worker hop, and take their deadline from
     /// the options: zero is none of its own, as Macha's, admission's window and
@@ -518,7 +526,7 @@ class DAGDA_EXPORT Context {
     /// and returned at once, the further copies owed to prompt replication; a
     /// put() on a node that hosts no extents. put_deferred_here: written here, made
     /// durable by a wait on the evidence's ticket. Both throw std::runtime_error
-    /// when the bytes are not the id's.
+    /// when the bytes are not the id's. Neither makes a claim: see the class's words.
     /// @deprecated The form with a deadline: this one has none of its own.
     bool put_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame = dannan::sched::FrameType::loader);
     /// The same ended by `deadline`, across admission here and a put elsewhere (contract
@@ -1226,7 +1234,8 @@ class DAGDA_EXPORT Context {
     /// Durable here before it returns; nothing offered, nothing claimed. Throws
     /// std::runtime_error when the bytes are not the id's. False when this node's
     /// store could not take it. An object this node's claims know, held or released, is
-    /// recorded as put again, and waits the whole deletion grace from now.
+    /// recorded as put again, and waits the whole deletion grace from now. Until a commit names
+    /// it, a delete sent before this put may still take it (Objects, on a put with no hold).
     bool put(const ObjectId& id, std::span<const uint8_t> data);
     /// The same under a writer's hold (contract version 10): the object is the hold's, and this node claims
     /// it for the hold's number before the bytes, so it stays here until the commit given the hold has closed
