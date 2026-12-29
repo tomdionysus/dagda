@@ -5,6 +5,20 @@ shipped and the gate counts.
 
 
 
+## 29 December: the check of the heads for what no member holds (`caad26d9`)
+
+Pin `f84d4f5f`, build-host-2, release build. Not pushed. `Node::check_heads`, `heads/head_checker.h`, one new message
+(`dagda/check_objects`), a read of a copy that changes nothing; the guide's "Heads that name what nobody holds".
+
+- `NodeHeadCheck.*:StoreMessages.*`: 53 ran, 53 passed (10:39Z), 19 of them `NodeHeadCheck`. Red before: 11 of the 19 against the
+  stub; the 8 written with the code are proved by breaks alone.
+- 14 breaks, 14 caught (10:52Z), each by the case that names what it guards. One of them has the check open a second `LocalStore`
+  on the node's root: `WhatIsHalfWrittenInTheStoresIsLeftByteForByte` goes red, as the coordinator asked to see.
+- The first run had 7 red, all faults of the tests: six counted only the case's own space, and every node also opens the lease space,
+  which the check rightly reads; one emptied a CONTROL object's file while CONTROL objects are packed by default. The counts now come
+  from the spaces open on the node, and that case runs with packing off.
+- Owed: the joint upgrade run's case, a head published over a missing object by the old line. The whole suite has not run on this tip.
+
 ## 29 December: a CONTROL copy written back by the claim made here, and a raced memory case (`f382aa6f`, `d12b51a0`)
 
 Pin `f84d4f5f`, build-host-2, release build, ended 07:39Z. Not pushed.
