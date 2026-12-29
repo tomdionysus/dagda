@@ -2571,6 +2571,34 @@ TEST(StoreDistributedStore, ARenewalHereAnswersWhatIsNotHereAndClaimsNothing) {
   EXPECT_FALSE(node.claims().retained(contract::RetentionClass::control, object_id(held)));
 }
 
+// A claim makes the copy here young and writes none: one removed as the claim is made stays gone, is claimed by
+// nobody, and is named as not here.
+TEST(StoreDistributedStore, AClaimHereDoesNotBringBackACopyRemovedAsItIsMade) {
+  auto with = options(1);
+  ClusterNode* self = nullptr;
+  std::optional<ObjectId> removed;
+  with.store.claim_repeat_trace = [&](const NodeId&, const ObjectId& id) {
+    if (self && removed == id) {
+      EXPECT_TRUE(self->control().remove(id));
+    }
+  };
+  Cluster cluster;
+  auto& node = cluster.add("node", with);
+  cluster.start_all();
+  const auto going = pattern(4096, 86);
+  const auto staying = pattern(4096, 87);
+  for (const auto& bytes : {going, staying}) ASSERT_TRUE(node.control().put(object_id(bytes), bytes));
+  self = &node;
+  removed = object_id(going);
+  const contract::RetentionDot dot{node.id(), 7};
+  const auto claim = node.store().retain_control({object_id(going), object_id(staying)}, dot, DistributedStore::ClaimScope::every_node, {}, 10s);
+  EXPECT_FALSE(node.control().has(object_id(going))) << "written back by the claim";
+  EXPECT_FALSE(node.claims().retained(contract::RetentionClass::control, object_id(going)));
+  EXPECT_EQ(claim.not_local, std::vector<ObjectId>{object_id(going)});
+  EXPECT_TRUE(claim.held_here);
+  EXPECT_TRUE(node.claims().retained(contract::RetentionClass::control, object_id(staying)));
+}
+
 // What this node can reach changed: a peer gone, or a disk.
 TEST(StoreDistributedStore, TheReachabilityEpochMovesWithMembershipAndDisks) {
   Cluster cluster;

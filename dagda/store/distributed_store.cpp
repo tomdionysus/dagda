@@ -5506,15 +5506,15 @@ ControlClaim DistributedStore::retain_control(const std::vector<ObjectId>& input
   };
   const auto put_graph_on = [&](const NodeRecord& target) {
     if (target.id == _self) {
-      // Not filtered by presence: a put refreshes an existing object's age,
-      // so collection cannot race a commit that reuses an old orphan.
+      // Made young, so collection cannot race a commit that reuses an old orphan, and never written: a
+      // copy removed since it was found here stays gone, and is claimed no more than one never found.
       const auto slot = admit_control();
       if (!slot) return false;
-      for (const auto& id : ids) {
-        const auto bytes = _control.get(id);
-        repeating(target, id);
-        if (!bytes || !_control.put(id, *bytes)) return false;
-      }
+      for (const auto& id : ids) repeating(target, id);
+      const auto gone = renew_control_here(ids);
+      std::erase_if(ids, [&](const ObjectId& id) { return std::binary_search(gone.begin(), gone.end(), id); });
+      out.not_local.insert(out.not_local.end(), gone.begin(), gone.end());
+      std::sort(out.not_local.begin(), out.not_local.end());
       return true;
     }
     for (const auto& id : ids) repeating(target, id);
