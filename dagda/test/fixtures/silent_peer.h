@@ -26,8 +26,8 @@ namespace dagda::test {
 /// A peer that is present and answers none of the store calls chosen, as one node sees it. Such a
 /// call is lost on the way: the simulated network is handed it for an address nobody has, so it
 /// never arrives, and the call's own no-progress watch or its caller's deadline is all that ends
-/// it. The peer is the first one asked after arm(), so whichever the store asks first is the
-/// silent one. The seam is Ilmarinen's (2026-12-21).
+/// it. The peer is the one named(), or else the first one asked after arm(), so whichever the store
+/// asks first is the silent one. The seam is Ilmarinen's (2026-12-21).
 ///
 /// Not thread-safe: used on the world's thread, by the test and by the transport it wraps, which
 /// WorldBoundTransport calls there.
@@ -38,11 +38,15 @@ class SilentPeer {
 
   /// From now on the first peer sent a call of a held type is silent to all of them.
   void arm() { _armed = true; }
+  /// `peer` is the silent one, whoever is asked first. Before arm().
+  void named(const dannan::identity::NodeId& peer) { _peer = peer; }
   /// Only calls whose payload holds `needle` are lost, and the first peer sent one is the silent one.
   void only(dannan::net::Bytes needle) { _needle = std::move(needle); }
+  /// `told` is called before each call of a held or watched type leaves for the silent peer.
+  void before_each(std::function<void(dannan::net::MessageType)> told) { _told = std::move(told); }
   /// The peer answers again, from its next call on; those already lost end at their deadline.
   void release() { _armed = false; }
-  /// The silent peer, or none until it is asked something.
+  /// The silent peer: the one named, or none until one is asked something.
   const std::optional<dannan::identity::NodeId>& peer() const { return _peer; }
   /// How many `type` calls were made to the silent peer since it fell silent, held or not.
   size_t asked(dannan::net::MessageType type) const {
@@ -71,6 +75,7 @@ class SilentPeer {
     if (holds || _watched.contains(type)) {
       ++_asked[type];
       _payloads.push_back(payload);
+      if (_told) _told(type);
     }
     return holds;
   }
@@ -128,6 +133,7 @@ class SilentPeer {
   const std::set<dannan::net::MessageType> _watched;
   // Empty: every call of a held type.
   dannan::net::Bytes _needle;
+  std::function<void(dannan::net::MessageType)> _told;
   bool _armed = false;
   std::optional<dannan::identity::NodeId> _peer;
   std::map<dannan::net::MessageType, size_t> _asked;

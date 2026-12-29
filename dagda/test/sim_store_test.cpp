@@ -17,7 +17,9 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <future>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -3012,7 +3014,7 @@ TEST(SimStore, AMemberThatRunsNoStoreIsOwedNothing) {
 // Three nodes whose stores keep DATA, node 2 the one that writes and commits, for the claims it owes.
 struct ClaimsOwed {
   explicit ClaimsOwed(uint64_t seed, test::SimStoreOptions given = {}, size_t retain_batch = 0, bool every_node = true, size_t placed_claims = 0)
-      : world(seed), nodes(world, 3, faults(), 0, 0, false), stores(nodes, options(std::move(given), retain_batch, placed_claims)) {
+      : world(seed), nodes(world, 3, faults(), 0, 0, false), stores(over_silence(), options(std::move(given), retain_batch, placed_claims)) {
     if (every_node) {
       nodes.start_all();
     } else {
@@ -3026,6 +3028,14 @@ struct ClaimsOwed {
     NetworkFaults out;
     out.max_delay_ms = 10;
     return out;
+  }
+  // The nodes, with what node 2 sends going through `silent`: set before the stores take their hooks.
+  SimNodes& over_silence() {
+    nodes.configure = [this](size_t i, dannan::NodeConfig& config) {
+      if (i != 2) return;
+      config.transport = [this, transport = config.transport](dannan::net::TransportHooks hooks) { return silent.over(transport(std::move(hooks))); };
+    };
+    return nodes;
   }
   static test::SimStoreOptions options(test::SimStoreOptions out, size_t retain_batch, size_t placed_claims) {
     out.keeps_backend = true;
@@ -3097,6 +3107,13 @@ struct ClaimsOwed {
     return out;
   }
 
+  // The calls that make a claim, sent to the silent member and lost.
+  size_t claims_lost() const {
+    return silent.asked(store::message::retain_objects) + silent.asked(store::message::repeat_claims) + silent.asked(store::message::repeat_object);
+  }
+
+  // Unarmed, it loses nothing. Armed, the member named never gets a claim from node 2.
+  test::SilentPeer silent{{store::message::retain_objects, store::message::repeat_claims, store::message::repeat_object}, {store::message::put_object}};
   World world;
   SimNodes nodes;
   test::SimStore stores;
@@ -3281,16 +3298,47 @@ TEST(SimStore, CopiesPlacedPastTheBoundOnThoseToClaimAreClaimedByTheWalk) {
 
 // The member is marked before the copy goes, so a node stopped between the copy and its claim still owes it.
 // The copy is a durable write's own, which goes without the object's older claims: a copy the node sends of its own accord carries them.
+// The node starts again on the record as it was when the copy left: a mark made later, as the claim is sent, does not count.
 TEST(SimStore, ACopyPlacedByANodeStoppedBeforeItsClaimIsClaimedAfterTheRestart) {
   ClaimsOwed c(84, {}, 0, false);
   const auto ids = c.named_before_node_0_joins(1);
+  const auto record = c.stores.state(2) / "ledger" / "claim-debts.bin";
+  std::optional<std::string> as_the_copy_left;
+  // The other member's claims may go first, and are not what is tested.
+  c.silent.named(c.nodes.id(0));
+  c.silent.before_each([&](dannan::net::MessageType type) {
+    if (type != store::message::put_object || as_the_copy_left) return;
+    std::ifstream in(record, std::ios::binary);
+    as_the_copy_left.emplace(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  });
+  c.silent.arm();
   (void)write_persisted(c.world, c.stores, 2, ClaimsOwed::before_the_join(0), Durability::durable);
   ASSERT_TRUE(c.until([&] { return c.held_on(0, ids) == 1; })) << "the write placed no copy on the new member";
-  ASSERT_EQ(c.claimed_on(0, ids), 0u) << "claimed before the node could be stopped";
+  ASSERT_TRUE(as_the_copy_left && !as_the_copy_left->empty()) << "there was no record when the copy left";
   c.nodes.stop(2);
-  ASSERT_EQ(c.claimed_on(0, ids), 0u) << "claimed as the node stopped";
+  ASSERT_EQ(c.claimed_on(0, ids), 0u) << "claimed before the node could be stopped";
+  {
+    std::ofstream out(record, std::ios::binary | std::ios::trunc);
+    out << *as_the_copy_left;
+    ASSERT_TRUE(out.flush());
+  }
+  c.silent.release();
   c.nodes.start(2);
   EXPECT_TRUE(c.until([&] { return c.claimed_on(0, ids) == 1; })) << "the claim was lost with the restart";
+}
+
+// The claim that follows a copy is lost on its way: the member stays owed, and gets it with no restart.
+TEST(SimStore, AClaimLostAfterItsCopyWasPlacedIsMadeAgain) {
+  ClaimsOwed c(88, {}, 0, false);
+  const auto ids = c.named_before_node_0_joins(1);
+  c.silent.named(c.nodes.id(0));
+  c.silent.arm();
+  (void)write_persisted(c.world, c.stores, 2, ClaimsOwed::before_the_join(0), Durability::durable);
+  ASSERT_TRUE(c.until([&] { return c.held_on(0, ids) == 1 && c.claims_lost() > 0; })) << "the copy's claim was never sent";
+  ASSERT_EQ(c.claimed_on(0, ids), 0u) << "the claim was not lost";
+  c.silent.release();
+  EXPECT_TRUE(c.until([&] { return c.claimed_on(0, ids) == 1; })) << "the lost claim was never made again";
+  EXPECT_TRUE(c.until([&] { return c.status("claims_behind").empty(); })) << c.status("claims_behind");
 }
 
 // Three nodes and a space whose values name CONTROL objects, for what becomes of the CONTROL objects a commit
