@@ -73,12 +73,14 @@ const char* offer_answer_name(message::OfferAnswer answer) {
 }
 
 // A refusal that stands: the node answered and asking again will not change
-// it now. Anything else (no reply, a busy peer) is a call that came to
-// nothing this time.
+// it now. Anything else (no reply, a busy peer, a full one) is a call that came
+// to nothing this time, and its copy stays owed to that node: a node out of
+// room (507) may have room later (G8 (1), the coordinator's ruling, 2026-12-29:
+// no copy short of R is owed by nobody).
 bool refused(const CallOutcome& outcome) {
   if (!outcome.reply) return false;
   const auto refusal = dannan::net::refusal_of(*outcome.reply);
-  return refusal && !dannan::net::try_later(*refusal);
+  return refusal && !dannan::net::try_later(*refusal) && refusal->status != 507;
 }
 
 bool refused_with(const CallOutcome& outcome, uint16_t status) {
@@ -1737,7 +1739,9 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
     }
     if (node.id == _self) {
       bool ok = false;
-      bool busy = false;
+      // A refusal that can pass (busy, stopping, full, no disk) leaves the copy
+      // owed to this node, as a peer's would.
+      bool passing = false;
       std::string why;
       std::optional<DurabilityTicket> durability;
       try {
@@ -1756,14 +1760,14 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
         if (refusal) {
           why = *refusal;
         } else if (!admitted) {
-          busy = true;
+          passing = true;
           why = own_deadline ? "503 storage_busy: DATA resource admission busy or stopping" : "503 stopping: DATA resource admission stopping";
         } else if (const auto claimed = options.claim ? claim_put(_data.claim_locks(), _claims, contract::RetentionClass::data, id, *options.claim, _time,
                                                                   own_deadline ? deadline : _time.now() + _options.call_no_progress, deferred)
                                                       : PutClaimed::stands;
                    claimed != PutClaimed::stands) {
-          busy = claimed == PutClaimed::deleting;
-          why = busy ? "503 storage_busy: a delete has the object" : "409 put_closed: the put's number is closed here";
+          passing = claimed == PutClaimed::deleting;
+          why = passing ? "503 storage_busy: a delete has the object" : "409 put_closed: the put's number is closed here";
         } else {
           const bool held = _data.has(id);
           if (deferred) {
@@ -1775,6 +1779,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
           if (ok && !held) _context.events().notify(_storage_event);
           // With no disk online nothing was measured, so the store is not called full.
           if (!ok) why = _data.online_backends() ? "507 storage_full: storage limit reached" : "503 storage_unavailable: no DATA disk is online";
+          passing = !ok;
         }
       } catch (const std::exception& error) {
         why = error.what();
@@ -1784,7 +1789,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
         auto& call = run->calls[index];
         call.done = true;
         call.ok = ok;
-        call.refused = !ok && !busy;
+        call.refused = !ok && !passing;
         call.why = why;
         call.durability = durability;
         call.took = std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - call.started);
@@ -1952,7 +1957,9 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
           replica.awaiting = Awaiting::barrier;
         } else if (call.ok) {
           acknowledge(replica);
-        } else if (call.refused) {
+        } else if (call.refused || !success) {
+          // A write that landed nowhere is lost and owes nothing: what it was
+          // refused, of whatever kind, is a refusal.
           replica.evidence.state = ReplicaState::refused;
           replica.evidence.why = call.why;
         } else {

@@ -1320,7 +1320,10 @@ TEST(DistributedStore, WriteCopiesTwoUsesAFallbackWhenAPreferredOwnerIsFull) {
   EXPECT_TRUE(evidence.met);
   EXPECT_FALSE(a.data().has(id));
   EXPECT_EQ(static_cast<unsigned>(b.data().has(id)) + static_cast<unsigned>(c.data().has(id)), 2u);
-  EXPECT_EQ(evidence.on(a.id())->state, ReplicaState::refused);
+  // A full owner's 507 can pass: its copy is owed to it, not refused for good (G8 (1), the
+  // coordinator's ruling, 2026-12-29).
+  EXPECT_EQ(evidence.on(a.id())->state, ReplicaState::pending);
+  EXPECT_NE(evidence.on(a.id())->why.find("507"), std::string::npos) << evidence.on(a.id())->why;
 }
 
 // test_min_write_two_uses_fallback_when_preferred_replica_is_full as Macha wrote
