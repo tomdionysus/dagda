@@ -1763,6 +1763,39 @@ TEST(DistributedStore, AnOwedCopyIsNotSentToAMemberThatDoesNotSayItLacksIt) {
   }
 }
 
+// G8 (1): a refusal that can pass is owed to the member that gave it. A member whose store is full
+// answers 507, which asking again soon will not change but freeing room will: the write records the
+// copy as owed, the evidence says why, and once the member takes copies again it is paid. Before,
+// 507 counted as a lasting refusal and the copy was owed by nobody (the coordinator's ruling,
+// 2026-12-29: no copy short of R is owed by nobody).
+TEST(DistributedStore, ACopyAFullMemberRefusesIsOwedToItAndPaidOnceItHasRoom) {
+  std::atomic<bool> full{true};
+  Cluster cluster;
+  auto quick = options(2);
+  quick.store.owed_retry = 200ms;
+  auto& writer = cluster.add("writer", quick);
+  auto& member = cluster.add("member", quick);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  member.interpose([&](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (full && (seen == message::put_object || seen == message::put_object_deferred)) return Handled::failed(507, "storage_full", "storage limit reached");
+    return std::nullopt;
+  });
+
+  const auto data = pattern(32 * 1024, 58);
+  const auto id = object_id(data);
+  const auto evidence = writer.store().write(id, data, WriteOptions{});
+  ASSERT_NE(evidence.on(member.id()), nullptr);
+  EXPECT_NE(evidence.on(member.id())->why.find("507"), std::string::npos) << evidence.on(member.id())->why;
+  EXPECT_NE(evidence.on(member.id())->state, ReplicaState::acknowledged);
+  EXPECT_FALSE(member.data().has(id));
+  EXPECT_EQ(writer.store().owed_count(), 1u) << "a copy refused for want of room is owed to that member";
+
+  full = false;
+  EXPECT_TRUE(wait_until([&] { return writer.store().owed_count() == 0; }));
+  EXPECT_TRUE(member.data().has(id));
+}
+
 // Durable with a live member that does not answer: waited on to the
 // deadline, never longer; the evidence says pending, and the ticket reports
 // once the member's copy lands.
