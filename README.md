@@ -45,7 +45,7 @@ another time daemon) on every machine and order the hosted system after `time-sy
 
 Dagda needs a C++20 compiler, CMake 3.24 or later, the stack's Boost 1.92.0 (Asio; the
 package `dannan-boost1.92-dev`, which installs it under `/opt/dannan/boost-1.92.0`), OpenSSL 3,
-and an installed Dannan of the pinned minor (`find_package(dannan 0.14.0 CONFIG)`);
+and an installed Dannan of the pinned minor (`find_package(dannan 0.16.0 CONFIG)`);
 GoogleTest for the tests. Dannan is packaged for Debian 13; see
 [its README](https://github.com/tomdionysus/dannan#install).
 

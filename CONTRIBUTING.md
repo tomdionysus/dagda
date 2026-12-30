@@ -80,9 +80,10 @@ cmake --build build -j8
 
 Add your OpenSSL prefix to `CMAKE_PREFIX_PATH` where it is not on the default
 path; Dannan's package configuration finds the stack's Boost. Run the test binary rather than `ctest`. GitHub CI
-(`tools/ci.sh`) runs the format check, the Release suite on x86-64 and arm64,
-ASan/UBSan, TSan, clang-tidy and coverage on every push and pull request.
-Sanitizers also run before a release. Multi-node beds (`test/compose/`) are run
+(`tools/ci.sh`) runs only on a push to `develop` or `main`, never on a pull
+request or a feature branch, and not on a push that touches only `TODO/`. It
+runs the format check, the Release suite on x86-64 and arm64, clang-tidy and
+coverage; ASan/UBSan and TSan run only on a push to `main`, once for a release. Multi-node beds (`test/compose/`) are run
 by hand, never in the per-commit gate.
 
 A gate of record skips nothing. The cases that read Macha's real state (`Macha093*`,

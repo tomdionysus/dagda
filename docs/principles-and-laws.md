@@ -19,9 +19,11 @@ told is a guess. A write is acknowledged only once the durability it names holds
 it names accept it. A node says it is caught up only when its head covers what its peers have, and it reports itself
 ready only when its stores are.
 
-It is built to an elite standard of engineering practice. It recovers by itself from a node lost, a disk lost, a
-split healed or a restart part-way through a write, without an operator's hand: copies are repaired, heads merge
-alike on every node, and the collector frees what nothing names. It proves what it claims: tests are written from
+It is built to an elite standard of engineering practice. It is designed to recover by itself from a node lost, a
+disk lost, a split healed or a restart part-way through a write, without an operator's hand: copies are repaired,
+heads merge alike on every node, and the collector frees what nothing names. Not all of that is proven yet: no case
+yet loses a holder for good on more nodes than the replication count and has repair restore every copy elsewhere.
+Those cases are the distribution gate's, and 0.9.0 does not ship without them. It proves what it claims: tests are written from
 the design and the laws, never from the current behaviour, and each hosted system's needs are named gates. It is
 bounded in every resource and every wait: every decoder of what a peer or a disk hands it, every queue, window,
 buffer and retry, and every call's deadline.

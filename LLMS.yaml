@@ -23,8 +23,9 @@ project:
     nodes, sealed at rest.
   purpose: >-
     Give the systems hosted on one cluster a single store with no leader, which
-    repairs itself after a lost node, a lost disk or a split, and which says of
-    every write which nodes hold it.
+    is designed to repair itself after a lost node, a lost disk or a split, and
+    which says of every write which nodes hold it. The multi-node repair cases
+    that prove it are 0.9.0's.
   kind: library
   status: alpha
   license: GPL-3.0-only
@@ -75,8 +76,8 @@ project:
         retry past 4096. What is dropped is made good only by repair. It is a fault, to be removed in 0.9.0.
       - A write principal's id and its prefix are each at most 4096 bytes, and a lease's name at most 4096 bytes.
       - >-
-        Each release is its own ABI, and a host built against another contract version is refused. The CMake package
-        accepts only the exact version asked for.
+        Each minor release is its own ABI and its patches keep it: the CMake package accepts any patch of the minor
+        asked for, at least the one asked for. A host built against another contract version is refused.
       - >-
         A lease needs a majority of the nodes that are active, as each node sees them, so both sides of a long split
         can come to hold one name, even at the same epoch. From 0.9.0 the majority is of the members as each node counts
@@ -330,7 +331,7 @@ dependencies:
     kind: project
     relationship: requires
     needed_for: [build, runtime]
-    version: ">=0.15.0 <0.16.0"
+    version: ">=0.14.0 <0.15.0"
     url: https://github.com/tomdionysus/dannan
     description: Membership, calls between nodes, key custody, cryptography, time, durable files and logging. Its simulated network carries the tests.
   - name: Boost

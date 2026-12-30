@@ -194,9 +194,11 @@ Changed:
   custody; `StorageKey::derive_node_local(custody, kdf_v1)` makes it, through the suite's `kdf_v1`. An operator
   runs `dannan-custody upgrade` before `dagda-migrate` on a node whose custody is still v1
   (`DomainStorageKey.TheNodeLocalKeyOutlivesTheCustodyUpgradeOnTheBridge`).
-- **Every clock, file system and store device is the root's (Dannan 0.15's ports).** Nothing in the library makes a
-  clock, reads one it was not handed or names the POSIX file system (`contract_ioc_check_test.cpp` fails on any that
-  does); the program's root makes them once and hands them on, and they outlive what they are handed to. **`NodeOptions::wall`, `files` and `store_files` are required** (null until set, and a node
+- **Every clock, file system and store device is the root's (Dannan 0.15's ports).** The program's
+  root makes the clocks, the file system and the store files. `contract_ioc_check_test.cpp` fails when the library
+  reads a clock's `now()` or `time()`, names Dannan's real clocks or environment, or names the POSIX adapters
+  (`PosixFileSystem`, `PosixLocalStoreFiles`) outside their own files. It does not yet catch a direct POSIX file call;
+  widening it is 0.9.0's IoC work. The root makes them once and hands them on, and they outlive what they are handed to. **`NodeOptions::wall`, `files` and `store_files` are required** (null until set, and a node
   given none refuses to open, naming it); so are `LocalStore::Services::store_files`, `ReplicaOptions::files`, `MigrationOptions::files` and
   `ManifestOptions::files`.
   `heads::RegisterMap` takes the wall clock and the steady time source it stamps by. `store::posix_local_store_files()`
@@ -497,7 +499,8 @@ Fixed:
   then and `absent` the nodes known but not present, all of them owed as before. `offer(ids)` stays, now bounded by
   `control_call` and `metadata_call` together for all peers at once, and is **deprecated**: new code takes the
   deadline form, and existing callers move to it
-  (`SimStore.AControlOfferUnderAOneWayCutAnswersByItsDeadlineNamingThePeersGivenUpOn`).
+  (`SimStore.AControlOfferUnderAOneWayCutAnswersByItsDeadlineNamingThePeersGivenUpOn`). It is removed at the next
+  contract version change.
 - **A CONTROL claim's deadline bounds its work, not only its answer (contract version 9).** `Context::Claims::retain`
   answered the caller at its deadline while the store went on claiming, each peer in turn within its own call bounds, on
   one of the store's workers. The deadline now reaches the store: the peers the claim needs are asked side by side, every
