@@ -283,11 +283,12 @@ struct DAGDA_EXPORT HeadChanges {
 /// that the deadline passed. `at` is the head it read.
 template <class Value>
 struct HeadLookup {
-  bool finished = false;       ///< The key could be read.
-  std::optional<Value> value;  ///< The key's value; none when absent.
-  heads::HeadIdentity at;      ///< The head it was read at.
-  std::string why;             ///< Why not, or that the deadline passed.
-  bool read_again = false;     ///< Not finished, as HeadChanges::read_again: never an answer that the key is absent.
+  bool finished = false;                         ///< The key could be read.
+  std::optional<Value> value;                    ///< The key's value; none when absent.
+  heads::HeadIdentity at;                        ///< The head it was read at.
+  heads::ViewFrom from = heads::ViewFrom::held;  ///< Where the answer came from: the view it read's (contract version 10).
+  std::string why;                               ///< Why not, or that the deadline passed.
+  bool read_again = false;                       ///< Not finished, as HeadChanges::read_again: never an answer that the key is absent.
 };
 
 /// A page of an owner's tree under a prefix, read through Context::Heads::list, with
@@ -298,6 +299,7 @@ struct HeadListing {
   bool finished = false;                                                 ///< The page could be read.
   dannan::sched::Page<std::pair<std::string, Value>, std::string> page;  ///< The entries, in key order.
   heads::HeadIdentity at;                                                ///< The head it was read at.
+  heads::ViewFrom from = heads::ViewFrom::held;                          ///< As HeadLookup::from.
   std::string why;                                                       ///< Why not, or that the deadline passed.
   bool read_again = false;                                               ///< Not finished, as HeadChanges::read_again: drop the pages read already.
 };
@@ -387,16 +389,20 @@ struct DAGDA_EXPORT RegisterEvidence {
 /// for nothing; otherwise `why` says why not, or that the deadline passed. `at` is the head
 /// it read, so a host that loads at the current view chains watch notices on from there.
 ///
-/// No peer is asked: a node cut off or behind answers from the head it holds, and nothing here says
-/// so. A host that refuses on finding nothing reads the space converged first (HeadRead::converged),
-/// then the key at that head.
+/// No peer is asked: a node cut off or behind answers from the head it holds, and `from` says which
+/// view that was: `held` for one no converged read has stood on, `converged`, or
+/// `own_head_after_failure` when the last converged read could not merge the heads. A host that
+/// refuses on finding nothing reads the space converged first (HeadRead::converged), then the key
+/// at that head.
 struct DAGDA_EXPORT RegisterRead {
   bool finished = false;                 ///< The read could happen.
   std::optional<heads::Register> value;  ///< What it found; none for nothing.
   /// The key's other registers, in a space that keeps both of two writes neither of which had
   /// seen the other: held until the owner settles them. Empty for nearly every key.
   std::vector<heads::Register> siblings;
-  heads::HeadIdentity at;   ///< The head it read.
+  heads::HeadIdentity at;  ///< The head it read.
+  /// Where the answer came from: the view it read's (contract version 10). `named` for a read at a head the caller named.
+  heads::ViewFrom from = heads::ViewFrom::held;
   std::string why;          ///< Why not, or that the deadline passed.
   bool read_again = false;  ///< Not finished, as HeadChanges::read_again: never an answer that the key is absent.
 };
@@ -406,6 +412,7 @@ struct DAGDA_EXPORT RegisterList {
   bool finished = false;                                                           ///< As RegisterRead::finished.
   dannan::sched::Page<std::pair<std::string, heads::Register>, std::string> page;  ///< The live registers, key and register, in key order.
   heads::HeadIdentity at;                                                          ///< The head it read.
+  heads::ViewFrom from = heads::ViewFrom::held;                                    ///< As RegisterRead::from.
   std::string why;                                                                 ///< As RegisterRead::why.
   bool read_again = false;                                                         ///< Not finished, as HeadChanges::read_again: drop the pages read already.
 };
@@ -1010,6 +1017,7 @@ class DAGDA_EXPORT Context {
     struct TreeRead {
       bool finished = false;
       heads::HeadIdentity at;
+      heads::ViewFrom from = heads::ViewFrom::held;
       std::string why;
       bool read_again = false;
     };
@@ -1035,6 +1043,7 @@ class DAGDA_EXPORT Context {
       Result out = std::move(filled);
       out.finished = true;
       out.at = read.at;
+      out.from = read.from;
       return out;
     }
     // This node's open space, or none with `why` saying so. Only under the node's alive guard.

@@ -13,6 +13,7 @@
 #include <limits>
 #include <set>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 #include "dagda/contract/stopping.h"
@@ -22,6 +23,9 @@ namespace {
 
 using contract::MaintenanceStopping;
 using dannan::contract::Lock;
+
+// What a view served while a head stands aside says, when nothing else cut it short.
+const std::string set_aside_why = "this node's own head: a merge of the heads failed, and the other stands aside until membership changes";
 
 // Nanoseconds, from a wall clock that keeps milliseconds.
 int64_t wall_ns(const dannan::contract::WallClock& wall) { return static_cast<int64_t>(wall.unix_ms()) * 1000000; }
@@ -130,7 +134,9 @@ std::optional<SpaceView> Space::current() const {
   // Nothing is read here: a state already decoded, under a lock nothing does I/O on.
   Lock lock(_view_mutex);
   if (!_view_state) return std::nullopt;
-  return SpaceView{_view_generation, _view_revision, _view_hash, _view_state, _view_short};
+  SpaceView view{_view_generation, _view_revision, _view_hash, _view_state, _view_short};
+  view.from = _view_from;
+  return view;
 }
 
 std::optional<SpaceView> Space::current(const dannan::sched::WorkContext& work) const {
@@ -245,18 +251,64 @@ std::vector<NodeId> Space::unheard_of(const std::set<NodeId>& heard) const {
 }
 
 Space::HeardView Space::converged_view() {
-  if (auto cached = cached_view()) return *cached;
+  // The cached view, while it stands, is the converged answer; one a commit here installed says so from now.
+  const auto taken = [&](HeardView cached) {
+    if (cached.view.from != ViewFrom::held) return cached;
+    std::tie(cached.view.from, cached.view.short_why) = converged_on(cached.view.hash, std::move(cached.view.short_why));
+    return cached;
+  };
+  if (auto cached = cached_view()) return taken(std::move(*cached));
   const auto read = read_record();
   const auto& record = read.record;
-  if (auto cached = cached_view()) return *cached;
+  if (auto cached = cached_view()) return taken(std::move(*cached));
   {
     // A commit in between can make what was just installed look stale. That is no
     // error: the coherent state just obtained serves, and the next read refreshes.
     Lock lock(_view_mutex);
-    if (_view_state && (_view_generation > record.generation || (_view_generation == record.generation && _view_hash >= record.hash)))
-      return {SpaceView{_view_generation, _view_revision, _view_hash, _view_state, _view_short}, _view_heard_from};
+    if (_view_state && (_view_generation > record.generation || (_view_generation == record.generation && _view_hash >= record.hash))) {
+      HeardView out{SpaceView{_view_generation, _view_revision, _view_hash, _view_state, _view_short}, _view_heard_from};
+      if (_view_from == ViewFrom::held && _view_record && _view_record->hash == _view_hash) {
+        held_to_converged_locked();
+        out.view.short_why = _view_short;
+      }
+      out.view.from = _view_from == ViewFrom::held ? ViewFrom::converged : _view_from;
+      return out;
+    }
   }
-  return {SpaceView{record.generation, 0, record.hash, state_of(record), read.short_why}, read.heard};
+  HeardView out{SpaceView{record.generation, 0, record.hash, state_of(record), read.short_why}, read.heard};
+  out.view.from = read.from;
+  return out;
+}
+
+std::pair<ViewFrom, std::string> Space::converged_on(const Hash256& hash, std::string short_why) {
+  Lock lock(_view_mutex);
+  if (_view_record && _view_record->hash == hash) {
+    if (_view_from == ViewFrom::held) held_to_converged_locked();
+    return {_view_from, _view_short};
+  }
+  // The view moved on since: this answer is labelled as the view it was would have been.
+  if (_replica->set_aside_generation() == 0) return {ViewFrom::converged, std::move(short_why)};
+  if (short_why.empty()) short_why = set_aside_why;
+  return {ViewFrom::own_head_after_failure, std::move(short_why)};
+}
+
+void Space::held_to_converged_locked() {
+  // A view a commit here installed is the converged answer, unless a head still stands aside: then it is
+  // this node's own head after a merge failed, as cache_record labels a converged read.
+  if (_replica->set_aside_generation() == 0) {
+    _view_from = ViewFrom::converged;
+    _view_aside_only = false;
+    return;
+  }
+  _view_from = ViewFrom::own_head_after_failure;
+  _view_aside = true;
+  _view_aside_only = _view_short.empty();
+  if (_view_short.empty()) _view_short = set_aside_why;
+}
+
+bool Space::set_aside_only(const Hash256& hash) const {
+  Lock lock(_view_mutex);
+  return _view_aside_only && _view_record && _view_record->hash == hash;
 }
 
 ComparedView Space::converged_by_majority(dannan::contract::TimePoint by) {
@@ -265,29 +317,32 @@ ComparedView Space::converged_by_majority(dannan::contract::TimePoint by) {
   // As read_uncached(): the same read, counted. Short of a majority it is the caller's to refuse.
   const auto record = maybe_reconfigure(head);
   if (_replica->recovery_required()) _replica->mark_recovered();
-  return {SpaceView{record.generation, 0, record.hash, state_of(record), {}}, compared, active, std::move(left_out)};
+  SpaceView view{record.generation, 0, record.hash, state_of(record), {}};
+  view.from = ViewFrom::converged;
+  return {std::move(view), compared, active, std::move(left_out)};
 }
 
 ConvergedRecord Space::read_record() {
-  if (auto cached = cached_record()) return *cached;
+  if (auto cached = cached_record()) {
+    if (cached->from == ViewFrom::held) std::tie(cached->from, cached->short_why) = converged_on(cached->record.hash, std::move(cached->short_why));
+    return *cached;
+  }
   // Before any peer is asked: one that speaks while the read is out may have answered it already.
   const auto heard = _services.remote ? std::optional(_services.remote().heard) : std::nullopt;
   // The view as installed: a newer one than this read's stands, with its own label.
-  const auto installed = [&](const Record& record, State state, std::string short_why, std::set<NodeId> heard_from) {
-    ConvergedRecord out{cache_record(record, std::move(state), short_why, heard, heard_from)};
-    if (out.record.hash == record.hash) {
-      out.short_why = std::move(short_why);
-      out.heard = std::move(heard_from);
-      return out;
-    }
+  // The view as installed, labelled by it: a newer one than this read's stands with its own label,
+  // and a converged one while a head stands aside is labelled this node's own (cache_record).
+  const auto installed = [&](const Record& record, State state, std::string short_why, std::set<NodeId> heard_from, ViewFrom from) {
+    ConvergedRecord out{cache_record(record, std::move(state), std::move(short_why), heard, heard_from, from)};
     Lock lock(_view_mutex);
     out.short_why = _view_short;
-    out.heard = _view_heard_from;
+    out.from = _view_from;
+    out.heard = out.record.hash == record.hash ? std::move(heard_from) : _view_heard_from;
     return out;
   };
   try {
     auto read = read_uncached();
-    return installed(read.record, state_of(read.record), std::move(read.short_why), std::move(read.heard));
+    return installed(read.record, state_of(read.record), std::move(read.short_why), std::move(read.heard), read.from);
   } catch (const MaintenanceStopping&) {
     throw;
   } catch (const std::exception& error) {
@@ -298,7 +353,7 @@ ConvergedRecord Space::read_record() {
       if (own.generation > 1) {
         auto why = std::string("this node's own head, the read having failed: ") + error.what();
         noted_short(why);
-        return installed(own, state_of(own), std::move(why), {});
+        return installed(own, state_of(own), std::move(why), {}, ViewFrom::own_head_after_failure);
       }
     }
     throw;
@@ -495,14 +550,26 @@ State Space::state_of(const Record& record) const {
   return _spec.codec->decode_full(record.payload);
 }
 
-Record Space::cache_record(const Record& record, State state, std::string short_why, std::optional<uint64_t> heard,
-                           std::optional<std::set<NodeId>> heard_from) {
+Record Space::cache_record(const Record& record, State state, std::string short_why, std::optional<uint64_t> heard, std::optional<std::set<NodeId>> heard_from,
+                           ViewFrom from) {
   if (_spec.on_head) _spec.on_head(state);
+  // The other head of a merge that failed stands aside, and this node's own serves instead.
+  const bool aside = from == ViewFrom::converged && _replica->set_aside_generation() > 0;
   Lock lock(_view_mutex);
   // Reads can complete out of order; never back to an older record.
   if (_view_record && newer_than(_view_record->generation, _view_record->hash, record)) return *_view_record;
+  const bool again = _view_record && _view_record->generation == record.generation && _view_record->hash == record.hash;
+  if (!again || from != ViewFrom::held) {
+    _view_short = std::move(short_why);
+    _view_from = from;
+    _view_aside = aside;
+    _view_aside_only = aside && _view_short.empty();
+    if (aside) {
+      _view_from = ViewFrom::own_head_after_failure;
+      if (_view_short.empty()) _view_short = set_aside_why;
+    }
+  }
   _view_record = record;
-  _view_short = std::move(short_why);
   if (heard_from) _view_heard_from = std::move(*heard_from);
   view_taken_locked();
   if (heard) _view_heard = std::max(_view_heard, *heard);
@@ -542,6 +609,7 @@ void Space::view_taken_locked() {
 bool Space::view_current_locked(uint64_t generation) const {
   if (_services.view_ttl && (_services.view_time ? _services.view_time : _time)->now() >= _view_until) return false;
   if (_replica->committed_generation() > generation) return false;
+  if (_view_aside && _replica->set_aside_generation() == 0) return false;
   if (_services.remote) {
     const auto remote = _services.remote();
     if (remote.epoch != _view_remote_epoch || remote.heard != _view_heard) return false;
@@ -556,6 +624,7 @@ std::optional<ConvergedRecord> Space::cached_record() const {
   if (!_view_record || !view_current_locked(_view_record->generation)) return std::nullopt;
   ConvergedRecord out{*_view_record, _view_short};
   out.heard = _view_heard_from;
+  out.from = _view_from;
   return out;
 }
 
@@ -565,7 +634,9 @@ std::optional<Space::HeardView> Space::cached_view() const {
   Lock lock(_view_mutex);
   if (!_view_record || !_view_state || _view_record->generation != _view_generation || _view_record->hash != _view_hash) return std::nullopt;
   if (!view_current_locked(_view_generation)) return std::nullopt;
-  return HeardView{SpaceView{_view_generation, _view_revision, _view_hash, _view_state, _view_short}, _view_heard_from};
+  HeardView out{SpaceView{_view_generation, _view_revision, _view_hash, _view_state, _view_short}, _view_heard_from};
+  out.view.from = _view_from;
+  return out;
 }
 
 std::unique_ptr<OpenPut> Space::open_put() {
@@ -1210,7 +1281,9 @@ SpaceView Space::view_of(const HeadIdentity& head) const {
   const auto held = _replica->materialized(head.hash);
   if (!held || held->record.generation != head.generation)
     throw HeadsNotReady("heads::Space::view_of: this node does not hold the head at generation " + std::to_string(head.generation));
-  return {held->record.generation, 0, held->record.hash, held->state, {}};
+  SpaceView view{held->record.generation, 0, held->record.hash, held->state, {}};
+  view.from = ViewFrom::named;
+  return view;
 }
 
 Space::ReadFailure Space::read_failure(std::span<const HeadIdentity> read, const std::exception& error) const {

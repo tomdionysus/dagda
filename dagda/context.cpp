@@ -1134,6 +1134,7 @@ void register_read(Node& node, const heads::SpaceId& space, std::optional<heads:
                          }
                          if (heads_read.empty()) heads_read.push_back({view->generation, view->hash});
                          if constexpr (requires { out.at; }) out.at = heads::HeadIdentity{view->generation, view->hash};
+                         if constexpr (requires { out.from; }) out.from = view->from;
                          const auto reader = found->reader();
                          read(out, *map, *view, *found, *reader);
                          out.finished = true;
@@ -1327,6 +1328,7 @@ void Context::Heads::read_tree(const heads::SpaceId& space, std::optional<heads:
                                     const auto reader = found->reader();
                                     read(*found, *view, *reader);
                                     out.at = heads::HeadIdentity{view->generation, view->hash};
+                                    out.from = view->from;
                                     out.finished = true;
                                   } catch (const std::exception& error) {
                                     auto failure = found->read_failure(heads_read, error);

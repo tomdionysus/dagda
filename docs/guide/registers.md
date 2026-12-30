@@ -652,6 +652,24 @@ those away among them: any of them may hold a write this view lacks. **A read is
 none of that: the space is merged, founded and written as ever, and that member's own head is
 merged when it is heard. Until it returns or is retired it is named in every converged read.
 
+Every view says where its answer came from in `SpaceView::from` (contract version 10), so a host
+never matches the words of `short_why` to tell a local answer from a converged one:
+
+| `from` | The answer |
+|---|---|
+| `held` | A head held here, as it stands: a local read, or a view a commit here installed that no converged read has stood on since. |
+| `converged` | A converged read's, and the reads of the current view after it. |
+| `named` | The head the caller named (`get_at`, `list_at`, `lookup` and `list` with `at`). |
+| `own_head_after_failure` | A converged read could not merge the heads, and this node's own head stands in; `short_why` says why. |
+
+A merge that cannot be made now sets the other head aside and serves this node's own head, labelled
+so in both fields for every read that view serves, the current view's included. Unlike a read cut
+short, that view is written on as ever, and its merge is maintenance's. The label goes with its
+cause, and only with it: a commit made here while a head stands aside is read as this node's own head
+too, not as `converged`. Once no head stands aside (a change of membership, or the set-aside expiring), the next
+converged read merges again and answers `converged`. `RegisterRead::from`, `RegisterList::from`,
+`HeadLookup::from` and `HeadListing::from` carry the source of the view they read.
+
 A view is reused for a moment (`ExchangeOptions::view_ttl`, 250 ms, unless a peer says something
 new, and longer while this node itself writes). It keeps what its read heard, and members away by
 now are named as well. The first commit into a space stands on a read of the peers' heads and may
@@ -696,8 +714,9 @@ and those offered to it as they were made.
 | `now()` | The expiry clock, wall nanoseconds. |
 
 `get`, `get_register` and `list` ask no peer. On a node that is cut off, or only behind, a key written
-elsewhere is finished with no value, and one removed elsewhere is still found; nothing in the answer
-says so. A host that refuses on finding nothing (a token check, say) then reads the space with
+elsewhere is finished with no value, and one removed elsewhere is still found. The answer's `from`
+says which view it read (`held`, `converged`, or `own_head_after_failure`), not whether that view
+is behind. A host that refuses on finding nothing (a token check, say) then reads the space with
 `HeadRead::converged` and, if `short_why` and `unheard` are both empty, the key again with `get_at` at
 that view's head. A member that is down stays in `unheard` until it returns or is retired.
 

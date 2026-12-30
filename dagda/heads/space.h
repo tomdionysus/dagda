@@ -399,6 +399,21 @@ struct DAGDA_EXPORT RemoteKnown {
   uint64_t heard = 0;       ///< Moves with every word of a peer's heads, and with nothing this node does.
 };
 
+/// Where a view's answer came from (contract version 10), for a caller that must not take a
+/// local answer for a converged one. SpaceView::short_why says the same for people.
+enum class ViewFrom : uint8_t {
+  /// A head held here, as it stands: nothing merged and no peer asked for it now (HeadRead::local,
+  /// a commit made here, a head a notice named). The default, so a view no path labels never
+  /// claims more than it is.
+  held,
+  converged,  ///< A converged read: the heads held here and those the peers told, merged.
+  named,      ///< The head the caller named, read as held here.
+  /// A converged read could not merge the heads (the owner's merge could not be made, or a
+  /// head could not be read), and this node's own head stands in for it; `short_why` says why.
+  /// Every read the same view serves says so, until the view changes.
+  own_head_after_failure,
+};
+
 /// What a space's reads are at: a head, its state, and the witness that moves when the
 /// tree does.
 struct DAGDA_EXPORT SpaceView {
@@ -420,6 +435,7 @@ struct DAGDA_EXPORT SpaceView {
   /// view no peer was asked for (Space::current, and Space::local where this node has a head), for a
   /// read by majority (ComparedView::left_out) and in a node-local space.
   std::vector<NodeId> unheard = {};
+  ViewFrom from = ViewFrom::held;  ///< Where the answer came from.
 };
 
 /// The views of one space that running operations hold, so what their heads name is kept once the head
@@ -472,7 +488,8 @@ struct ConvergedRecord {
   ConvergedRecord(Record read, std::string why = {}) : record(std::move(read)), short_why(std::move(why)) {}  // NOLINT(google-explicit-constructor)
   Record record;                                                                                              ///< The head read.
   std::string short_why;                                                                                      ///< Empty: the time point cut nothing.
-  std::set<NodeId> heard = {};  ///< The peers that said what they hold: what SpaceView::unheard is told from.
+  std::set<NodeId> heard = {};          ///< The peers that said what they hold: what SpaceView::unheard is told from.
+  ViewFrom from = ViewFrom::converged;  ///< Where the head came from (SpaceView::from).
 };
 
 /// The cluster's other nodes, as a space names those it has not heard.
@@ -1003,6 +1020,10 @@ class DAGDA_EXPORT Space {
   std::optional<Record> take_owed_head() DANNAN_EXCLUDES(_owed_mutex);
   /// Whether a head is owed.
   bool head_owed() const DANNAN_EXCLUDES(_owed_mutex);
+  /// Whether the view at `hash` was short of the converged answer only because a head stands
+  /// aside after a failed merge, and not also because a read of the peers failed or was cut
+  /// short. False when the view is no longer at `hash`. Waits on nothing; thread safe.
+  bool set_aside_only(const Hash256& hash) const DANNAN_EXCLUDES(_view_mutex);
   /// Commits whose claims are owed, and one more while a head is owed.
   size_t owed_commits() const DANNAN_EXCLUDES(_owed_mutex);
   /// What the peers are owed, for Status.
@@ -1180,8 +1201,16 @@ class DAGDA_EXPORT Space {
   // which leaves unread whatever they have said.
   // `heard_from` is ConvergedRecord::heard of the read behind the record; none from what asked no
   // peer, whose view stands on what the last read heard.
+  // `from` is the answer's source, SpaceView::from. A converged answer while a head stands set
+  // aside is this node's own head after a failed merge, and is labelled so, both ways, until
+  // no head stands aside. Caching the same record again as held keeps the label it has.
   Record cache_record(const Record& record, State state, std::string short_why = {}, std::optional<uint64_t> heard = std::nullopt,
-                      std::optional<std::set<NodeId>> heard_from = std::nullopt) DANNAN_EXCLUDES(_view_mutex);
+                      std::optional<std::set<NodeId>> heard_from = std::nullopt, ViewFrom from = ViewFrom::held) DANNAN_EXCLUDES(_view_mutex);
+  // A converged read that took the cached view of `hash` as its answer says so of it, and is given the
+  // label and the why it then carries: this node's own head while another stands aside (M4).
+  std::pair<ViewFrom, std::string> converged_on(const Hash256& hash, std::string short_why) DANNAN_EXCLUDES(_view_mutex);
+  // The label a held view takes as a converged answer, under the view lock.
+  void held_to_converged_locked() DANNAN_REQUIRES(_view_mutex);
   std::optional<ConvergedRecord> cached_record() const DANNAN_EXCLUDES(_view_mutex);
   // Counts a read that served less than a whole one, and keeps what it left.
   void noted_short(const std::string& why) DANNAN_EXCLUDES(_view_mutex);
@@ -1247,6 +1276,12 @@ class DAGDA_EXPORT Space {
   std::string _view_short DANNAN_GUARDED_BY(_view_mutex);
   // The peers the last read heard: nobody before one, or after one that failed.
   std::set<NodeId> _view_heard_from DANNAN_GUARDED_BY(_view_mutex);
+  // Where the view came from, and whether it stands on a head set aside: it goes stale when
+  // none stands aside, so its label goes with its cause.
+  ViewFrom _view_from DANNAN_GUARDED_BY(_view_mutex) = ViewFrom::held;
+  bool _view_aside DANNAN_GUARDED_BY(_view_mutex) = false;
+  // The view is short only because a head stands aside: the read itself heard the peers in full.
+  bool _view_aside_only DANNAN_GUARDED_BY(_view_mutex) = false;
   uint64_t _view_remote_generation DANNAN_GUARDED_BY(_view_mutex) = 0;
   std::string _converged_short_last DANNAN_GUARDED_BY(_view_mutex);
   std::atomic_uint64_t _converged_short{0};

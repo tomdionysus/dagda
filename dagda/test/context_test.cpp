@@ -775,5 +775,79 @@ TEST(Context, RegistersReadAtANamedHeadWhileTheSpaceMovesOn) {
   EXPECT_FALSE(missing.why.empty());
 }
 
+// Every read that hands back a head's content says where it came from, typed, so no caller
+// matches words to tell a local answer from a converged one (the maintainer, 2026-12-29: "Answer
+// says so"; the coordinator, the same day: heads::ViewFrom). A view a commit here installed is held;
+// a converged read's is converged, and the reads of the current view after it say so; a read at a
+// named head is named.
+TEST(Context, EveryReadSaysWhereItsAnswerCameFrom) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto deadline = std::chrono::milliseconds(10000);
+  const auto bytes = [](std::string_view text) { return store::Bytes(text.begin(), text.end()); };
+  auto options = Context::Registers::defaults();
+  options.hlc = &a.context().hlc();
+  const dannan::test::SteppedWall owner_wall;
+  const dannan::test::SteppedTime owner_time;
+  const heads::RegisterMap owner(options, owner_wall, owner_time);
+  const auto& tree = owner.tree();
+  const auto executor = a.context().time().executor();
+  const auto opened = a.api().registers().open("test/answer-source", Context::Registers::defaults(), deadline);
+  ASSERT_TRUE(opened.opened) << opened.why;
+  const auto space = opened.space;
+  const auto lookup = [&](std::optional<heads::HeadIdentity> at) {
+    std::promise<HeadLookup<heads::Register>> done;
+    auto future = done.get_future();
+    a.api().heads().lookup(tree, space, at, "p/1", deadline, executor, [&](HeadLookup<heads::Register> read) { done.set_value(std::move(read)); });
+    EXPECT_EQ(future.wait_for(std::chrono::seconds(30)), std::future_status::ready);
+    return future.get();
+  };
+  const auto listing = [&](std::optional<heads::HeadIdentity> at) {
+    std::promise<HeadListing<heads::Register>> done;
+    auto future = done.get_future();
+    a.api().heads().list(tree, space, at, "p/", {}, 100, deadline, executor, [&](HeadListing<heads::Register> read) { done.set_value(std::move(read)); });
+    EXPECT_EQ(future.wait_for(std::chrono::seconds(30)), std::future_status::ready);
+    return future.get();
+  };
+
+  ASSERT_TRUE(a.api().heads().read(space, HeadRead::converged, deadline).view);
+  const auto put = a.api().registers().commit(space, {heads::RegisterOp::put("p/1", bytes("a"))}, deadline);
+  ASSERT_TRUE(put.mutation.finished) << put.mutation.why;
+
+  // What a commit here installed, read before any converged read: held.
+  const auto held = a.api().heads().read(space, HeadRead::current, deadline);
+  ASSERT_TRUE(held.view);
+  EXPECT_EQ(held.view->from, heads::ViewFrom::held);
+  EXPECT_EQ(a.api().registers().get(space, "p/1", deadline).from, heads::ViewFrom::held);
+  EXPECT_EQ(a.api().heads().read(space, HeadRead::local, deadline).view->from, heads::ViewFrom::held);
+
+  // A converged read, and the reads of the current view after it.
+  const auto converged = a.api().heads().read(space, HeadRead::converged, deadline);
+  ASSERT_TRUE(converged.view);
+  EXPECT_EQ(converged.view->from, heads::ViewFrom::converged);
+  EXPECT_EQ(a.api().heads().read(space, HeadRead::current, deadline).view->from, heads::ViewFrom::converged);
+  const auto got = a.api().registers().get(space, "p/1", deadline);
+  ASSERT_TRUE(got.finished) << got.why;
+  EXPECT_EQ(got.from, heads::ViewFrom::converged);
+  EXPECT_EQ(a.api().registers().get_register(space, "p/1", deadline).from, heads::ViewFrom::converged);
+  EXPECT_EQ(a.api().registers().list(space, "p/", {}, 100, deadline).from, heads::ViewFrom::converged);
+  const auto looked = lookup(std::nullopt);
+  ASSERT_TRUE(looked.finished) << looked.why;
+  EXPECT_EQ(looked.from, heads::ViewFrom::converged);
+  EXPECT_EQ(listing(std::nullopt).from, heads::ViewFrom::converged);
+
+  // At a head the caller names.
+  const auto at = got.at;
+  const auto named = a.api().registers().get_at(space, at, "p/1", deadline);
+  ASSERT_TRUE(named.finished) << named.why;
+  EXPECT_EQ(named.from, heads::ViewFrom::named);
+  EXPECT_EQ(a.api().registers().get_register_at(space, at, "p/1", deadline).from, heads::ViewFrom::named);
+  EXPECT_EQ(a.api().registers().list_at(space, at, "p/", {}, 100, deadline).from, heads::ViewFrom::named);
+  EXPECT_EQ(lookup(at).from, heads::ViewFrom::named);
+  EXPECT_EQ(listing(at).from, heads::ViewFrom::named);
+}
+
 }  // namespace
 }  // namespace dagda

@@ -1399,7 +1399,7 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
       if (!materialized) throw HeadsNotReady("selected metadata head cannot be materialized");
       // A short read's head is the Space's to install, labelled.
       if (read && !read->left.empty()) return selected;
-      return _space->cache_record(selected, materialized->state, {}, std::nullopt, read ? std::optional(read->heard) : std::nullopt);
+      return _space->cache_record(selected, materialized->state, {}, std::nullopt, read ? std::optional(read->heard) : std::nullopt, ViewFrom::converged);
     }
 
     // A read falls back to this node's own head, as Macha's read_record does on any failure,
@@ -1655,7 +1655,7 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
   std::erase_if(answered, [&](const Peer& peer) { return missed.contains(peer.id) && peer.id != self(); });
   (void)publish_commit(answered, formed, {}, FrameType::control);
   _logger.info("metadata replica set formed active=" + std::to_string(active.size()));
-  return _space->cache_record(formed, std::move(state), {}, std::nullopt, std::move(heard));
+  return _space->cache_record(formed, std::move(state), {}, std::nullopt, std::move(heard), ViewFrom::converged);
 }
 
 ConvergedRecord Exchange::read_base(dannan::contract::TimePoint by) {
@@ -1913,8 +1913,21 @@ void Exchange::catch_up() {
     // The epoch moved, so this is a read of the peers, not the cached view.
     const auto view = _space->converged();
     // A short read that moved nothing has not fetched; one that moved the head has, and the
-    // caught-up signal tells again of whatever is still not covered.
-    if (!view.short_why.empty() && _space->replica().committed().hash == before) why = view.short_why;
+    // caught-up signal tells again of whatever is still not covered. A head set aside is
+    // fetched, its merge maintenance's, and asks no catch-up again; a read that also failed or
+    // was cut short does. So does one that moved nothing and did not hear a member that is
+    // not away: the read cut it off, and what it holds was not fetched.
+    const bool aside = _space->set_aside_only(view.hash);
+    const bool moved = _space->replica().committed().hash != before;
+    if (!view.short_why.empty() && !aside && !moved) why = view.short_why;
+    if (why.empty() && !moved && !view.unheard.empty()) {
+      const auto away = others().away;
+      for (const auto& id : view.unheard)
+        if (std::find(away.begin(), away.end(), id) == away.end()) {
+          why = "a member that is not away was not heard: " + dannan::identity::to_string(id);
+          break;
+        }
+    }
   } catch (const std::exception& error) {
     why = error.what();
   }

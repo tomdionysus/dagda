@@ -221,6 +221,14 @@ Changed:
 
 Added:
 
+- **A view says where its answer came from** (`heads::ViewFrom`, `SpaceView::from`, contract version 10). It is
+  `held`, `converged`, `named` or `own_head_after_failure`, and register reads, register lists, `Heads::lookup` and
+  `Heads::list` carry it as `from`. `short_why` stays, for people. A converged read whose merge cannot be made
+  now (the owner's merge gives no state, a head cannot be materialised or has no tree, a node keeps going away, or a
+  tree node no node can supply) sets the other head aside and serves this node's own. Before, it cached that head with
+  no label, so the read, and every read of the current view after it, looked like a merged answer until the set-aside
+  ended. Now each says `own_head_after_failure` and why, and the label goes once no head stands aside.
+  `docs/guide/registers.md`.
 - **An operator can ask which heads name an object nobody holds** (`Node::check_heads`, `dagda/heads/head_check.h`).
   Releases 0.5.0 to 0.8.6 could accept such a commit. The check reads every standing head of every open space, and an
   owner's state, asks every member, and reports each object as held by nobody or not known, with its space, its head and
@@ -341,6 +349,12 @@ Added:
 
 Fixed:
 
+- **A catch-up that did not hear the peer it is behind is retried.** A peer's notice that this node is behind starts
+  a catch-up read. When a member that is not away refused or failed every request for the whole read, the read left
+  it out, settled on this node's own head and gave no reason, and the catch-up counted itself done: the node stayed
+  behind until another notice or a maintenance round. Now such a read, one that moved nothing, counts as a failed
+  catch-up and is retried with the usual backoff, as is one that failed or was cut short while a head stands aside.
+  Members marked away are not waited for.
 - **A large claim batch holds at most 33 locks, not 65.** The claim guard has 32 stripes in place of 64, so
   ThreadSanitizer's deadlock detector, which tracks 64 locks a thread, no longer gives up on a host that claims a few
   hundred objects at once. In memory only: no format or message changes. Unrelated ids share a stripe more often.
