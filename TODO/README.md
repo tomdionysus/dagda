@@ -23,6 +23,7 @@ their state as of 2026-12-11:
 | `2026-12-27-collection-rethink.md` | The collection rule rethought (draft 3): old data safe, new data safe, the way back, the operator's check | The master for 0.9.0; tests first, product code not begun |
 | `2026-12-27-collection-rule.md` | The collection rule as it stood before the rethink, several heads included | Input to draft 3 |
 | `2026-12-28-macha-control-evidence.md` | What Macha changes to read a CONTROL claim's evidence | For Macha's session, when it opens; needs 0.9.0 |
+| `2026-12-30-real-clock-waits.md` | The survey of waits on the real clock (LDC's ask (b)): four kinds, every product site | Input to item 6, parts (1) to (3); sent to LDC |
 | `2026-12-11-repair-unnamed.md` | Repair of what nothing names, 0.8.6 | Accepted 2026-12-11; after the restore guard |
 | `2026-12-11-journal-damage.md` | Damage in the middle of a journal, 0.8.6 | Accepted 2026-12-11: the mend in 0.8.5, the rest second in 0.8.6 |
 
